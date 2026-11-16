@@ -1,0 +1,23 @@
+# IntelliJ IDEA local project files
+.idea/
+*.iml
+
+# Maven build output
+target/
+
+# Log files
+*.log
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Local application configuration
+application-local.yml
+application-local.yaml
+application-local.properties
