@@ -1,0 +1,947 @@
+openapi: 3.1.0
+info:
+  title: 运动场馆用户服务接口
+  version: 1.0.0
+  description: |
+    本文件是 v1.0 user-service 唯一的 HTTP 接口契约。Swagger UI 加载并展示本文件；禁用由代码生成的 OpenAPI 文档。所有有响应体的成功和失败响应均包含 code、message、data；字段校验错误可携带 details。业务码不替代 HTTP 状态码；退出成功的 204 不返回响应体。
+
+    v1.0 已确认：JWT 使用 HS256，访问令牌有效期 30 分钟；refresh token 有效期 7 天，在 Redis 会话中保存摘要并单次轮换。密码至少 8 个字符，使用 BCrypt cost 10，UTF-8 字节数超过 72 时拒绝。手机号只支持中国大陆 11 位数字。服务间内部接口使用 X-Service-Key 共享密钥请求头，不复用用户 JWT。刷新时校验账号状态和 token_version；失效会话必须撤销并拒绝签发新令牌。
+  x-contract-status: baseline-v1.0
+servers:
+  - url: http://localhost:8081
+    description: 本地 user-service
+tags:
+  - name: 认证
+  - name: 当前用户
+  - name: 平台管理
+  - name: 内部授权
+paths:
+  /api/v1/users:
+    post:
+      tags: [认证]
+      operationId: registerUser
+      summary: 注册普通用户
+      description: 公开注册仅授予 USER 角色，不能授予 PLATFORM_ADMIN。未提供 nickname 时，响应中返回系统生成的昵称。
+      x-idempotency: 手机号唯一约束可防止重复创建账号，但重复提交不保证返回原 session。若请求结果不确定，应先尝试登录，不要直接重复注册。
+      security: []
+      x-requirement-ids: [USR-001]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              phone: '13800138000'
+              password: 'example-only-not-a-real-password'
+              nickname: null
+      responses:
+        '201':
+          description: 账号已创建并自动登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: 手机号已注册
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+              example:
+                code: USER_PHONE_TAKEN
+                message: 手机号已注册
+                data: null
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/auth/sessions:
+    post:
+      tags: [认证]
+      operationId: createSession
+      summary: 使用手机号和密码登录
+      description: 每次登录成功都会创建独立的 session。重复调用登录接口可能创建另一个 session。
+      security: []
+      x-requirement-ids: [USR-002]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 已创建 session 并签发令牌
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: 登录凭证无效；不得透露该手机号是否已注册
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+        '403':
+          description: 账号已停用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+
+  /api/v1/auth/tokens/refresh:
+    post:
+      tags: [认证]
+      operationId: refreshTokens
+      summary: 轮换刷新令牌并签发新的访问令牌
+      description: |
+        v1.0 refresh token 为不透明值，有效期 7 天，每次成功刷新后仅可使用一次并立即轮换。Redis 会话只保存摘要；轮换不会延长 session 的绝对截止时间。重复使用旧 token 会被拒绝。若轮换后响应丢失，客户端必须重新登录。
+        此操作不支持重试幂等。签发令牌前，user-service 从数据库读取当前账号状态、token_version 和角色，并将 token_version 与 session 的 token_version_at_issue 比较。账号不存在、已停用或版本不匹配时，撤销整个 session family，并返回 401 AUTH_SESSION_STALE；响应中不得包含新令牌。刷新凭据通过 JSON 请求体传递。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: 已签发新的访问令牌和刷新令牌
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPairResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: 刷新令牌无效、已过期、已撤销或已使用，或所属 session 已失效/账号已停用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+
+  /api/v1/auth/sessions/current:
+    delete:
+      tags: [认证]
+      operationId: revokeCurrentSession
+      summary: 退出当前 session
+      description: 撤销当前 sid 及其刷新凭据，使该 sid 签发的所有访问令牌立即失效。sid 撤销标记保留至该 session 最近签发的访问令牌 exp；当前 jti 也会被拒绝至其 exp。重复退出已撤销的 session 不产生额外影响。Redis 或认证状态不可用时必须失败关闭，不得返回退出成功。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [USR-002]
+      responses:
+        '204':
+          description: 当前 session 已撤销
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+
+  /api/v1/users/me:
+    get:
+      tags: [当前用户]
+      operationId: getCurrentUser
+      summary: 查看当前用户资料
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [USR-003]
+      responses:
+        '200':
+          description: 当前账号资料
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+    patch:
+      tags: [当前用户]
+      operationId: updateCurrentNickname
+      summary: 修改当前用户昵称
+      description: 此资料接口只允许修改昵称，昵称可以重复。重复设置为当前值不产生额外业务影响。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [USR-003]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NicknameUpdateRequest'
+      responses:
+        '200':
+          description: 已更新的用户资料
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/users/me/phone:
+    patch:
+      tags: [当前用户]
+      operationId: changeCurrentPhone
+      summary: 验证当前密码后更换登录手机号
+      description: v1.0 不使用短信验证；手机号只支持中国大陆 11 位数字且全局唯一。先校验当前密码，再比较请求中的手机号。提交当前手机号时按成功的空操作处理；手机号已被其他账号使用时返回 409。实际更换成功后递增 token_version 并撤销该用户全部会话，使现有访问令牌和刷新令牌失效。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [USR-003]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneChangeRequest'
+      responses:
+        '200':
+          description: 手机号已更换
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: 访问令牌或当前密码无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+        '409':
+          description: 新手机号已被注册
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+        '503':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/admin/users:
+    get:
+      tags: [平台管理]
+      operationId: listUsers
+      summary: 查询用户列表
+      description: 仅平台管理员可调用。结果不包含密码摘要、refresh token 或 JWT。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-001]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: phone
+          in: query
+          schema:
+            $ref: '#/components/schemas/Phone'
+        - name: nickname
+          in: query
+          schema:
+            type: string
+            maxLength: 32
+        - name: accountStatus
+          in: query
+          schema:
+            $ref: '#/components/schemas/AccountStatus'
+      responses:
+        '200':
+          description: 分页账号摘要
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPageResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/admin/users/{userId}/status:
+    patch:
+      tags: [平台管理]
+      operationId: updateUserStatus
+      summary: 启用或停用账号
+      description: 仅平台管理员可调用，不删除账号历史。状态实际变化时递增 token_version，使该账号的现有访问令牌和刷新令牌失效；设置为当前状态时记录审计但不改变版本。账号更新与成功审计记录在同一数据库事务中提交。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-001]
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountStatusUpdateRequest'
+      responses:
+        '200':
+          description: 当前账号状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserAdminResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+
+  /api/v1/admin/users/{userId}/profile:
+    patch:
+      tags: [平台管理]
+      operationId: updateUserProfileAsAdmin
+      summary: 修改账号昵称
+      description: 仅平台管理员可调用。唯一允许修改的资料字段是 nickname；此接口不能修改密码、手机号或角色。账号更新与成功审计记录在同一数据库事务中提交；设置为当前昵称时记录审计但不产生业务变化。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-001]
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NicknameUpdateRequest'
+      responses:
+        '200':
+          description: 已更新的账号
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserAdminResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServerError'
+
+  /internal/v1/users/{userId}/authorization:
+    get:
+      tags: [内部授权]
+      operationId: getUserAuthorizationState
+      summary: 查询权威账号授权状态
+      description: 服务间接口，返回账号状态、全局角色和令牌版本，不返回商家主体状态。
+      security:
+        - serviceSharedSecretAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: 授权状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthorizationResult'
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServerError'
+
+  /internal/v1/users/{userId}/merchant-memberships:
+    get:
+      tags: [内部授权]
+      operationId: listUserMerchantMemberships
+      summary: 查询用户的全部有效商家授权范围
+      description: 用于订单服务批量授权等服务间场景。一次请求返回用户完整的商家授权范围；调用方不得按订单逐条远程查询。商家主体状态由 venue-service 管理，本接口不返回该状态。
+      security:
+        - serviceSharedSecretAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - name: includeHistoryRead
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: 有效的运营及历史查询授权范围
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipListResult'
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServerError'
+
+  /internal/v1/merchant-memberships:
+    post:
+      tags: [内部授权]
+      operationId: createPendingOwnerMembership
+      summary: 商家创建后建立待审核的 owner 成员关系
+      description: venue-service 调用的内部接口。以 Idempotency-Key 和 merchant ID 保证幂等；相同键和请求体重试时返回原成员关系。本接口不会创建登录账号或商家主体。
+      security:
+        - serviceSharedSecretAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMembershipRequest'
+      responses:
+        '201':
+          description: 已创建待审核的 owner 成员关系
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '404':
+          description: 用户账号不存在；商家是否存在由 venue-service 协作校验
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+        '409':
+          description: owner 冲突，或同一幂等键被用于不同请求内容
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+        '503':
+          $ref: '#/components/responses/ServerError'
+
+  /internal/v1/merchant-memberships/{membershipId}/status:
+    patch:
+      tags: [内部授权]
+      operationId: updateMembershipStatus
+      summary: 启用或撤销 owner 成员关系
+      description: venue-service 在商家审核或停用后调用的内部接口。重复设置当前状态是幂等操作。成员关系数据归 user-service 所有；商家主体生命周期仍由 venue-service 管理。
+      security:
+        - serviceSharedSecretAuth: []
+      parameters:
+        - name: membershipId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MembershipStatusUpdateRequest'
+      responses:
+        '200':
+          description: 当前成员关系状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServerError'
+
+components:
+  securitySchemes:
+    userBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 用户访问令牌；v1.0 使用 HS256，固定有效期 30 分钟。签名密钥只从本地未提交配置读取，仓库不设置默认密钥。
+    serviceSharedSecretAuth:
+      type: apiKey
+      in: header
+      name: X-Service-Key
+      description: 服务间调用使用单独配置注入的共享密钥；密钥不提交到仓库，不得使用用户 JWT 代替。
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    Page:
+      name: page
+      in: query
+      required: false
+      description: 从 1 开始的页码。
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      required: false
+      description: 每页记录数，默认 20，最大 100。
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 由调用方生成的稳定键。相同键和请求体返回原处理结果；相同键搭配不同请求体时返回 409。
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+  responses:
+    BadRequest:
+      description: 请求无效或字段校验失败
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    Unauthorized:
+      description: 用户访问令牌缺失、无效、过期或已撤销
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    Forbidden:
+      description: 当前用户身份有效，但缺少所需角色
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    NotFound:
+      description: 账号或成员关系不存在
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    ServerError:
+      description: 服务发生未预期错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    AuthUnavailable:
+      description: 无法验证认证状态；受保护操作必须失败关闭
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    ServiceUnauthorized:
+      description: 服务间共享密钥缺失或无效
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+  schemas:
+    ApiResult:
+      type: object
+      description: 统一响应体，对应 Java ApiResult<T>。code 是稳定业务标识，不表示 HTTP 状态码；HTTP 状态由接口语义决定。
+      additionalProperties: false
+      required:
+      - code
+      - message
+      - data
+      properties:
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+          description: 稳定字符串业务码。成功为 SUCCESS；失败使用具体错误业务码，不使用数字 HTTP 状态码。
+        message:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: 非空白说明，不得包含密码、令牌或内部异常堆栈。
+        data:
+          description: 成功时为接口对应的数据；失败时必须显式返回 null。
+        details:
+          type: array
+          description: 可选字段校验错误；没有错误详情时省略，不返回 null。
+          items:
+            $ref: '#/components/schemas/FieldError'
+    FieldError:
+      type: object
+      additionalProperties: false
+      description: 字段校验错误，对应 Java ApiResult.FieldError；不回显被拒绝的敏感输入。
+      required:
+      - field
+      - code
+      properties:
+        field:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: 校验失败的字段路径。
+        code:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: 字段校验错误码。
+        message:
+          type: string
+          description: 可选字段错误说明。
+    ApiSuccessResult:
+      description: 成功响应公共结构；具体接口继续约束 data 类型。成功不包含 details。
+      allOf:
+      - $ref: '#/components/schemas/ApiResult'
+      - type: object
+        properties:
+          code:
+            const: SUCCESS
+          details: false
+    ApiFailureResult:
+      description: 失败响应使用同一公共结构，data 固定为 null，可携带字段错误 details。
+      allOf:
+      - $ref: '#/components/schemas/ApiResult'
+      - type: object
+        properties:
+          code:
+            not:
+              const: SUCCESS
+            examples:
+            - VALIDATION_ERROR
+            - AUTH_INVALID_CREDENTIALS
+            - AUTH_SESSION_STALE
+            - ACCOUNT_DISABLED
+            - USER_PHONE_TAKEN
+            - FORBIDDEN
+            - RESOURCE_NOT_FOUND
+            - STATE_CONFLICT
+            - AUTH_STATE_UNAVAILABLE
+          data:
+            type: 'null'
+    TokenPairResult:
+      allOf:
+      - $ref: '#/components/schemas/ApiSuccessResult'
+      - type: object
+        properties:
+          data:
+            $ref: '#/components/schemas/TokenPair'
+    AuthResult:
+      allOf:
+      - $ref: '#/components/schemas/ApiSuccessResult'
+      - type: object
+        properties:
+          data:
+            type: object
+            required:
+            - user
+            - tokens
+            properties:
+              user:
+                $ref: '#/components/schemas/UserProfile'
+              tokens:
+                $ref: '#/components/schemas/TokenPair'
+    UserProfileResult:
+      allOf:
+      - $ref: '#/components/schemas/ApiSuccessResult'
+      - type: object
+        properties:
+          data:
+            $ref: '#/components/schemas/UserProfile'
+    UserAdminResult:
+      allOf:
+      - $ref: '#/components/schemas/ApiSuccessResult'
+      - type: object
+        properties:
+          data:
+            $ref: '#/components/schemas/UserAdmin'
+    UserPageResult:
+      allOf:
+      - $ref: '#/components/schemas/ApiSuccessResult'
+      - type: object
+        properties:
+          data:
+            type: object
+            required:
+            - items
+            - page
+            - pageSize
+            - total
+            properties:
+              items:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserAdmin'
+              page:
+                type: integer
+                minimum: 1
+              pageSize:
+                type: integer
+                minimum: 1
+                maximum: 100
+              total:
+                type: integer
+                minimum: 0
+    AuthorizationResult:
+      allOf:
+      - $ref: '#/components/schemas/ApiSuccessResult'
+      - type: object
+        properties:
+          data:
+            type: object
+            required:
+            - userId
+            - accountStatus
+            - roles
+            - tokenVersion
+            properties:
+              userId:
+                $ref: '#/components/schemas/Id'
+              accountStatus:
+                $ref: '#/components/schemas/AccountStatus'
+              roles:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoleCode'
+              tokenVersion:
+                type: integer
+                format: int64
+                minimum: 0
+    MembershipListResult:
+      allOf:
+      - $ref: '#/components/schemas/ApiSuccessResult'
+      - type: object
+        properties:
+          data:
+            type: object
+            required:
+            - items
+            properties:
+              items:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Membership'
+    MembershipResult:
+      allOf:
+      - $ref: '#/components/schemas/ApiSuccessResult'
+      - type: object
+        properties:
+          data:
+            $ref: '#/components/schemas/Membership'
+    Id:
+      type: string
+      pattern: '^[0-9]+$'
+      description: 无符号 64 位标识符，以十进制字符串序列化。
+      examples: ['9007199254740993']
+    Phone:
+      type: string
+      minLength: 11
+      maxLength: 11
+      pattern: '^[0-9]{11}$'
+      description: v1.0 登录手机号仅支持中国大陆 11 位数字；以该格式存储、查询和检查唯一性，不带空格、连字符或国家码前缀。
+      examples: ['13800138000']
+    Password:
+      type: string
+      format: password
+      minLength: 8
+      maxLength: 72
+      writeOnly: true
+      x-max-utf8-bytes: 72
+      description: 至少 8 个字符；按 UTF-8 编码超过 72 字节时拒绝，不能依赖 BCrypt 截断。使用 BCrypt cost 10。该字段不得在响应中返回或写入日志。
+    Nickname:
+      type: string
+      minLength: 2
+      maxLength: 32
+      description: 长度为 2 至 32 个 Unicode code point，只允许 Unicode 字母、数字、下划线和连字符；允许重复。注册时未提供昵称，则生成“用户”加 8 位密码学安全随机小写十六进制字符，共 10 个 Unicode code point。
+    AccountStatus:
+      type: string
+      enum: [ACTIVE, DISABLED]
+    RoleCode:
+      type: string
+      enum: [USER, PLATFORM_ADMIN]
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [phone, password]
+      properties:
+        phone:
+          $ref: '#/components/schemas/Phone'
+        password:
+          $ref: '#/components/schemas/Password'
+        nickname:
+          anyOf:
+            - $ref: '#/components/schemas/Nickname'
+            - type: 'null'
+          description: 省略此字段或传入 null 时，由系统生成昵称。
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [phone, password]
+      properties:
+        phone:
+          $ref: '#/components/schemas/Phone'
+        password:
+          $ref: '#/components/schemas/Password'
+    RefreshRequest:
+      type: object
+      description: refresh token 通过 JSON 请求体传输，便于 Swagger 和本地开发。
+      additionalProperties: false
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 32
+          maxLength: 512
+          writeOnly: true
+    TokenPair:
+      type: object
+      required: [tokenType, accessToken, accessTokenExpiresIn, refreshToken, refreshTokenExpiresIn]
+      properties:
+        tokenType:
+          type: string
+          const: Bearer
+        accessToken:
+          type: string
+          description: 已签名的 JWT；声明包含 iss、sub、aud、iat、exp、jti、sid、roles 和 ver。
+        accessTokenExpiresIn:
+          type: integer
+          minimum: 1
+          const: 1800
+          description: v1.0 固定为 1800 秒（30 分钟）。
+        refreshToken:
+          type: string
+          writeOnly: true
+          description: 不透明的一次性轮换凭据；v1.0 session 绝对有效期为 7 天，Redis 仅保存其摘要。
+        refreshTokenExpiresIn:
+          type: integer
+          minimum: 1
+          maximum: 604800
+          description: session 剩余绝对有效期，最多 604800 秒。
+    UserProfile:
+      type: object
+      required: [userId, phone, nickname, accountStatus, roles]
+      properties:
+        userId:
+          $ref: '#/components/schemas/Id'
+        phone:
+          $ref: '#/components/schemas/Phone'
+        nickname:
+          $ref: '#/components/schemas/Nickname'
+        accountStatus:
+          $ref: '#/components/schemas/AccountStatus'
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleCode'
+    NicknameUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [nickname]
+      properties:
+        nickname:
+          $ref: '#/components/schemas/Nickname'
+    PhoneChangeRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPhone]
+      properties:
+        currentPassword:
+          $ref: '#/components/schemas/Password'
+        newPhone:
+          $ref: '#/components/schemas/Phone'
+    UserAdmin:
+      type: object
+      required: [userId, phone, nickname, accountStatus, roles, createdAt]
+      properties:
+        userId:
+          $ref: '#/components/schemas/Id'
+        phone:
+          $ref: '#/components/schemas/Phone'
+        nickname:
+          $ref: '#/components/schemas/Nickname'
+        accountStatus:
+          $ref: '#/components/schemas/AccountStatus'
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleCode'
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC 时区的 RFC 3339 时间戳。
+    AccountStatusUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [accountStatus, reason]
+      properties:
+        accountStatus:
+          $ref: '#/components/schemas/AccountStatus'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: 实现时必填并用于审计；不得包含敏感凭据。
+    Membership:
+      type: object
+      required: [membershipId, merchantId, memberRole, accessScope, membershipStatus]
+      properties:
+        membershipId:
+          $ref: '#/components/schemas/Id'
+        merchantId:
+          $ref: '#/components/schemas/Id'
+        memberRole:
+          type: string
+          const: OWNER
+        accessScope:
+          type: string
+          enum: [OPERATE_AND_HISTORY, HISTORY_READ]
+        membershipStatus:
+          type: string
+          enum: [PENDING, ACTIVE, REVOKED]
+    CreateMembershipRequest:
+      type: object
+      additionalProperties: false
+      required: [userId, merchantId]
+      properties:
+        userId:
+          $ref: '#/components/schemas/Id'
+        merchantId:
+          $ref: '#/components/schemas/Id'
+        memberRole:
+          type: string
+          const: OWNER
+          default: OWNER
+    MembershipStatusUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [membershipStatus]
+      properties:
+        membershipStatus:
+          type: string
+          enum: [ACTIVE, REVOKED]
+        accessScope:
+          type: string
+          enum: [OPERATE_AND_HISTORY, HISTORY_READ]
+          description: 撤销运营权限但保留历史订单可见性时设置为 HISTORY_READ。

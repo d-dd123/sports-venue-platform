@@ -4,9 +4,11 @@ USE `sports_venue_user_db`;
 
 CREATE TABLE IF NOT EXISTS `user_account` (
   `user_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局用户ID，主键',
-  `phone` VARCHAR(32) NOT NULL COMMENT '登录手机号，当前数据库内唯一',
+  `phone` VARCHAR(11) NOT NULL COMMENT '登录手机号：中国大陆11位数字，当前数据库内唯一',
   `password_hash` VARCHAR(255) NOT NULL COMMENT '密码安全摘要，不存储明文密码',
+  `nickname` VARCHAR(32) NOT NULL COMMENT '用户昵称，可重复；2至32个Unicode字母/数字、下划线或连字符；默认昵称为“用户”加8位随机小写十六进制字符',
   `account_status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '账号状态：ACTIVE/DISABLED，由 user-service 负责',
+  `token_version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'JWT授权版本；账号停用、角色分配变更或成功更换手机号时递增以失效旧访问令牌和刷新会话',
   `created_by_user_id` BIGINT UNSIGNED NULL COMMENT '创建操作主体；逻辑引用 sports_venue_user_db.user_account.user_id（user-service），为空表示自助注册',
   `updated_by_user_id` BIGINT UNSIGNED NULL COMMENT '最近更新操作主体；逻辑引用 sports_venue_user_db.user_account.user_id（user-service）',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
@@ -14,6 +16,7 @@ CREATE TABLE IF NOT EXISTS `user_account` (
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   PRIMARY KEY (`user_id`),
   UNIQUE KEY `uk_user_account_phone` (`phone`),
+  CONSTRAINT `chk_user_account_phone_format` CHECK (`phone` REGEXP '^[0-9]{11}$'),
   CONSTRAINT `chk_user_account_status` CHECK (`account_status` IN ('ACTIVE', 'DISABLED'))
 ) ENGINE=InnoDB COMMENT='登录身份；不区分普通用户、商家或管理员账号类型';
 
