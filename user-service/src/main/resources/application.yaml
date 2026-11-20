@@ -21,10 +21,16 @@ management:
     health:
       show-details: never
 
-springdoc:
-  api-docs:
-    enabled: false
-  swagger-ui:
-    path: /swagger-ui.html
-    url: /openapi/user-service-v1.yaml
-    disable-swagger-default-url: true
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: assign_id
+
+security:
+  jwt:
+    issuer: user-service
+    audience: sports-venue-api
+    access-ttl: PT30M
+    refresh-ttl: P7D

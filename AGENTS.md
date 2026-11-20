@@ -17,6 +17,7 @@
 - 核心架构与交易协作：`docs/design/01-核心架构与交易协作.md`
 - 核心数据模型与表设计：`docs/design/02-核心数据模型与表设计.md`
 - user-service 接口与认证设计：`docs/design/03-user-service接口与认证设计.md`
+- user-service 用户注册接口流程图：`docs/design/04-user-service用户注册接口流程图.md`
 - 数据库建表说明：`database/README.md` 及四个服务 SQL 文件
 
 如文档之间出现差异，以已确认的 v1.0 需求和最新设计文档为准。未经用户明确要求，不扩展 v1.0 范围。
@@ -40,11 +41,11 @@
 - 首次执行时 user-service 表注释曾因客户端字符集错误乱码，现已修复表和字段注释。执行中文 SQL 文件时使用 `--default-character-set=utf8mb4`。
 - SQL 使用 `CREATE TABLE IF NOT EXISTS`；重复运行不会迁移或更新已有表结构。未经用户明确要求且未检查数据影响，不要删除或重建数据库。
 - 四个 Spring Boot 服务骨架（user、venue、booking、order）已创建，使用 Java 21、Spring Boot 3.5.3 和 Maven 多模块构建。
-- `mvn clean verify` 已通过；用户已启动四个服务并确认健康检查正常。当前服务仅为骨架，业务接口和业务逻辑尚未实现。
-- user-service OpenAPI 3.1 唯一契约位于 `user-service/src/main/resources/static/openapi/user-service-v1.yaml`，Swagger UI 加载该文件。v1.0 认证参数已确认：HS256、访问令牌 30 分钟、Redis refresh session 7 天单次轮换且只存摘要、BCrypt cost 10（至少 8 字符且最多 72 UTF-8 字节）、中国大陆 11 位手机号、手机号变更后撤销全部会话、内部接口使用独立 `X-Service-Key`。刷新校验账号状态与 `token_version`；浏览器 refresh token 存储策略留到前端接入阶段。
+- `mvn clean verify` 已通过；用户已启动四个服务并确认健康检查正常。user-service 已有注册接口实现，其他业务接口仍待开发。
+- user-service OpenAPI 3.1 唯一契约位于 `user-service/src/main/resources/static/openapi/user-service-v1.yaml`，供 Apifox 导入和调试；公开接口使用 `/api/...`，内部接口使用 `/internal/...`。v1.0 认证参数已确认：HS256、访问令牌 30 分钟、Redis refresh session 7 天单次轮换且只存摘要、BCrypt cost 10（至少 8 字符且最多 72 UTF-8 字节）、中国大陆 11 位手机号、手机号变更后撤销全部会话、内部接口使用独立 `X-Service-Key`。刷新校验账号状态与 `token_version`；浏览器 refresh token 存储策略留到前端接入阶段。
 - 已通过 `sports-venue` 登录路径只读检查并执行 `database/migrations/20261118_user_account_nickname_token_version.sql`：本机 `sports_venue_user_db.user_account` 已有 NOT NULL `nickname` 和默认 0 的 `token_version`；执行前账号数为 0，执行后账号数仍为 0，两个 ACTIVE 角色及原角色关系数据保留。该脚本仅适用于执行前确认两字段缺失的既有 schema；全量 `user-service.sql` 的 `CREATE TABLE IF NOT EXISTS` 不会更新旧表结构。
 - `database/user-service.sql` 将手机号限定为 `VARCHAR(11)` 并添加 11 位数字 CHECK。已通过 `sports-venue` 登录路径执行 `database/migrations/20261118_user_phone_china_mobile.sql`：执行前 `phone` 为 `VARCHAR(32)`，账号数为 0、格式异常数为 0 且 CHECK 缺失；执行后字段为 `VARCHAR(11)`、CHECK 已启用，账号数仍为 0。该非幂等脚本已执行，不得再次运行。
-- user-service 仍只有健康检查骨架，没有业务接口实现。认证设计、OpenAPI 契约和数据库手机号规则已按 v1.0 决策同步；本次只执行了上述手机号结构更新。业务实现与集成测试尚未开始。
+- user-service 已实现 `POST /api/users` 注册入口：包括 DTO 校验、MyBatis-Plus 账号和 USER 角色事务写入、JWT 签发及 Redis refresh session 创建。用户已报告注册代码与测试完成；接口契约仍由 OpenAPI YAML 维护。其他 user-service 业务接口和集成测试仍待后续实现/完善。
 
 ## 建议的下一步
 

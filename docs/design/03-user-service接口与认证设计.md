@@ -2,7 +2,9 @@
 
 ## 1. 文档边界
 
-本文承接 v1.0 的用户/权限边界和本轮确认的 JWT、资料范围决定。接口唯一契约为 [`user-service-v1.yaml`](../../user-service/src/main/resources/static/openapi/user-service-v1.yaml)。OpenAPI YAML 负责定义；Springdoc Swagger UI 只加载展示该 YAML，禁用代码生成的 `/v3/api-docs` 作为另一份规范。本文补充 YAML 难以表达的管理员初始化、失效策略和评审状态，不重复定义路径与字段。
+本文承接 v1.0 的用户/权限边界和本轮确认的 JWT、资料范围决定。接口唯一契约为 [`user-service-v1.yaml`](../../user-service/src/main/resources/static/openapi/user-service-v1.yaml)，供 Apifox 导入和调试。OpenAPI YAML 是唯一接口定义，不再配置代码生成的 `/v3/api-docs` 或 Swagger UI。本文补充 YAML 难以表达的管理员初始化和失效策略，不重复定义路径与字段。
+
+用户注册接口的实现流程、事务边界、Redis 会话创建及补偿路径见《[user-service 用户注册接口流程图](04-user-service用户注册接口流程图.md)》。
 
 user-service 是登录账号、全局角色、商家成员授权关系和其审计数据的唯一所有者。不得提供商家主体资料或生命周期接口；merchant 主体由 venue-service 拥有。
 
@@ -29,7 +31,7 @@ user-service 是登录账号、全局角色、商家成员授权关系和其审�
 - refresh token 使用高熵 opaque 值，有效期 7 天，存于 Redis session 并单次轮换；Redis 只保存 refresh token 摘要，不保存明文。轮换不延长 session 的绝对截止时间；旧令牌重放或轮换响应丢失时要求重新登录。当前通过 JSON 请求体传递 refresh token，便于 Swagger 与本地开发；浏览器持久化策略留到前端开发阶段决定，不阻塞后端接口实现。
 - 密码至少 8 个字符，使用 BCrypt、cost 10。按 UTF-8 编码后超过 72 字节的密码必须拒绝；不得依赖 BCrypt 截断。明文密码和密码摘要均不得出现在响应或日志中。
 - 登录手机号仅支持中国大陆 11 位数字，存储、查询及唯一性判断均使用该规范值。更换手机号时必须验证当前密码；实际更换成功后增加 `token_version` 并撤销该用户全部 refresh sessions，令既有访问及刷新令牌失效。同值请求为成功 no-op，不撤销会话。
-- 服务间 `/internal/v1` 接口使用单独注入的共享密钥请求头 `X-Service-Key`。不复用用户 JWT；密钥不提交到仓库，不在日志或错误响应中回显。用户授权状态仍以 user-service 数据库为权威。
+- 服务间 `/internal/...` 接口使用单独注入的共享密钥请求头 `X-Service-Key`。不复用用户 JWT；密钥不提交到仓库，不在日志或错误响应中回显。用户授权状态仍以 user-service 数据库为权威。
 - Redis 会话建议 key 空间：`auth:session:{sid}`、`auth:refresh:{tokenHash}`、`auth:user-sessions:{userId}`；账号索引仅用于批量撤销该用户的 refresh sessions。session 保存 user_id、签发时 token_version、绝对过期时间、当前 refresh 摘要及撤销状态。账号停用、角色变更、手机号变更均递增 `token_version` 并撤销该用户全部 session；刷新时必须读取数据库当前账号状态、角色及 token_version，只有账号 ACTIVE 且版本相同才签发新令牌。退出撤销当前 sid。
 
 ### 后续可升级项（非 v1.0 阻塞）
@@ -57,7 +59,7 @@ MySQL 和 Redis 不共享事务。刷新采用“先原子消费旧 refresh toke
 
 ### 接口共同约定
 
-- 公开 user-service HTTP 路径使用 `/api/v1`；服务间接口使用 `/internal/v1`，通过 `X-Service-Key` 请求头校验独立共享密钥，不能用终端用户 bearer token 代替。JWT、refresh token、密码和密码摘要不得进入响应、普通日志或审计详情。
+- 公开 user-service HTTP 路径使用 `/api`；服务间接口使用 `/internal`，通过 `X-Service-Key` 请求头校验独立共享密钥，不能用终端用户 bearer token 代替。JWT、refresh token、密码和密码摘要不得进入响应、普通日志或审计详情。
 - 有响应体的成功和失败结果均使用 Java `ApiResult<T>` 对应结构：`code`、`message`、`data`，字段校验错误可带 `details`；失败时 `data=null`。业务码为稳定字符串且不重复 HTTP 状态码。204 无响应体。401 表示凭据/令牌无效或失效，403 表示身份有效但缺少角色权限，409 表示唯一值或状态冲突，503 表示认证/授权依赖不可用，未知内部错误使用 500。
 - 注册由手机号唯一约束保证并发下至多创建一个账号；同手机号竞争失败返回 409。注册不承诺请求重放返回同一 token/session，结果不确定时应先登录。登录每次成功均创建独立 session。refresh token 单次消费且不支持幂等重放；消费后响应丢失则需重新登录。退出重复调用为幂等成功；手机号变更在凭证验证后允许同值成功 no-op；昵称、账号状态和成员状态采用赋值语义，设置为当前值不重复改变业务状态。
 - 管理员成功变更与 `admin_audit_log` 在同一 user-service 数据库事务提交。审计记录操作者、目标、动作、结果、原因、时间和 trace_id，不保存密码或 token。内部成员创建必须带 `Idempotency-Key`；同键同请求返回原结果，同键异请求返回 409；内部状态重复赋值无副作用。

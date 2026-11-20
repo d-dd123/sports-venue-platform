@@ -3,7 +3,7 @@ info:
   title: 运动场馆用户服务接口
   version: 1.0.0
   description: |
-    本文件是 v1.0 user-service 唯一的 HTTP 接口契约。Swagger UI 加载并展示本文件；禁用由代码生成的 OpenAPI 文档。所有有响应体的成功和失败响应均包含 code、message、data；字段校验错误可携带 details。业务码不替代 HTTP 状态码；退出成功的 204 不返回响应体。
+    本文件是 user-service 唯一的 HTTP 接口契约，供 Apifox 导入和调试。所有有响应体的成功和失败响应均包含 code、message、data；字段校验错误可携带 details。业务码不替代 HTTP 状态码；退出成功的 204 不返回响应体。
 
     v1.0 已确认：JWT 使用 HS256，访问令牌有效期 30 分钟；refresh token 有效期 7 天，在 Redis 会话中保存摘要并单次轮换。密码至少 8 个字符，使用 BCrypt cost 10，UTF-8 字节数超过 72 时拒绝。手机号只支持中国大陆 11 位数字。服务间内部接口使用 X-Service-Key 共享密钥请求头，不复用用户 JWT。刷新时校验账号状态和 token_version；失效会话必须撤销并拒绝签发新令牌。
   x-contract-status: baseline-v1.0
@@ -16,7 +16,7 @@ tags:
   - name: 平台管理
   - name: 内部授权
 paths:
-  /api/v1/users:
+  /api/users:
     post:
       tags: [认证]
       operationId: registerUser
@@ -57,7 +57,7 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
-  /api/v1/auth/sessions:
+  /api/auth/sessions:
     post:
       tags: [认证]
       operationId: createSession
@@ -95,7 +95,7 @@ paths:
         '503':
           $ref: '#/components/responses/AuthUnavailable'
 
-  /api/v1/auth/tokens/refresh:
+  /api/auth/tokens/refresh:
     post:
       tags: [认证]
       operationId: refreshTokens
@@ -128,7 +128,7 @@ paths:
         '503':
           $ref: '#/components/responses/AuthUnavailable'
 
-  /api/v1/auth/sessions/current:
+  /api/auth/sessions/current:
     delete:
       tags: [认证]
       operationId: revokeCurrentSession
@@ -145,7 +145,7 @@ paths:
         '503':
           $ref: '#/components/responses/AuthUnavailable'
 
-  /api/v1/users/me:
+  /api/users/me:
     get:
       tags: [当前用户]
       operationId: getCurrentUser
@@ -192,7 +192,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServerError'
 
-  /api/v1/users/me/phone:
+  /api/users/me/phone:
     patch:
       tags: [当前用户]
       operationId: changeCurrentPhone
@@ -231,7 +231,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServerError'
 
-  /api/v1/admin/users:
+  /api/admin/users:
     get:
       tags: [平台管理]
       operationId: listUsers
@@ -272,7 +272,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServerError'
 
-  /api/v1/admin/users/{userId}/status:
+  /api/admin/users/{userId}/status:
     patch:
       tags: [平台管理]
       operationId: updateUserStatus
@@ -307,7 +307,7 @@ paths:
         '503':
           $ref: '#/components/responses/AuthUnavailable'
 
-  /api/v1/admin/users/{userId}/profile:
+  /api/admin/users/{userId}/profile:
     patch:
       tags: [平台管理]
       operationId: updateUserProfileAsAdmin
@@ -342,7 +342,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServerError'
 
-  /internal/v1/users/{userId}/authorization:
+  /internal/users/{userId}/authorization:
     get:
       tags: [内部授权]
       operationId: getUserAuthorizationState
@@ -366,7 +366,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServerError'
 
-  /internal/v1/users/{userId}/merchant-memberships:
+  /internal/users/{userId}/merchant-memberships:
     get:
       tags: [内部授权]
       operationId: listUserMerchantMemberships
@@ -396,7 +396,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServerError'
 
-  /internal/v1/merchant-memberships:
+  /internal/merchant-memberships:
     post:
       tags: [内部授权]
       operationId: createPendingOwnerMembership
@@ -438,7 +438,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServerError'
 
-  /internal/v1/merchant-memberships/{membershipId}/status:
+  /internal/merchant-memberships/{membershipId}/status:
     patch:
       tags: [内部授权]
       operationId: updateMembershipStatus
