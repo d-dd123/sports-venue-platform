@@ -16,6 +16,12 @@
     <name>user-service</name>
 
     <dependencies>
+        <!-- 公共模块：提供跨服务共享的通用响应模型 -->
+        <dependency>
+            <groupId>com.sportsvenue</groupId>
+            <artifactId>common</artifactId>
+        </dependency>
+
         <!-- Lombok：生成 getter、构造方法等，项目已有编码约定 -->
         <dependency>
             <groupId>org.projectlombok</groupId>

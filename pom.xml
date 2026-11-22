@@ -13,6 +13,7 @@
     <name>sports-venue-platform</name>
 
     <modules>
+        <module>common</module>
         <module>user-service</module>
         <module>venue-service</module>
         <module>booking-service</module>
@@ -36,6 +37,11 @@
                 <version>${spring-boot.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.sportsvenue</groupId>
+                <artifactId>common</artifactId>
+                <version>${project.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

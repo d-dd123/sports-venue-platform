@@ -1,6 +1,6 @@
 package com.sportsvenue.user.registration.controller;
 
-import com.sportsvenue.user.common.response.ApiResult;
+import com.sportsvenue.common.response.ApiResult;
 import com.sportsvenue.user.registration.service.RegistrationService;
 import com.sportsvenue.user.registration.dto.RegistrationAuthResult;
 import com.sportsvenue.user.registration.dto.RegisterRequest;

@@ -1,4 +1,4 @@
-package com.sportsvenue.user.common.response;
+package com.sportsvenue.common.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Getter;

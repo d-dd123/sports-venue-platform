@@ -8,7 +8,7 @@
 
 本项目是用于 Java 后端简历展示的运动场馆预约与运营管理系统。当前 v1.0 聚焦场馆发现、商家运营、预约、模拟支付、订单超时处理和平台基础管理。
 
-规划技术栈：Java 21、Spring Boot 3、Spring Cloud、MySQL 8、Redis/Lua、RocketMQ、Maven 和 Vue 3。仓库已建立四个 Spring Boot Maven 服务骨架；目前仅提供健康检查入口，尚无 Java 业务接口实现。
+规划技术栈：Java 21、Spring Boot 3、Spring Cloud、MySQL 8、Redis/Lua、RocketMQ、Maven 和 Vue 3。仓库包含 `common` 普通 Maven JAR 模块及 user、venue、booking、order 四个 Spring Boot 服务；user-service 已实现注册接口，其余业务接口待开发。
 
 ## 文档索引
 
@@ -41,6 +41,8 @@
 - 首次执行时 user-service 表注释曾因客户端字符集错误乱码，现已修复表和字段注释。执行中文 SQL 文件时使用 `--default-character-set=utf8mb4`。
 - SQL 使用 `CREATE TABLE IF NOT EXISTS`；重复运行不会迁移或更新已有表结构。未经用户明确要求且未检查数据影响，不要删除或重建数据库。
 - 四个 Spring Boot 服务骨架（user、venue、booking、order）已创建，使用 Java 21、Spring Boot 3.5.3 和 Maven 多模块构建。
+- 根 Maven 工程已加入普通 JAR 模块 `common`；user-service 依赖该模块。通用响应类 `ApiResult<T>` 已迁移至 `common/src/main/java/com/sportsvenue/common/response/ApiResult.java`，保留 `code`、`message`、`data`、可选 `details`，不含 `traceId`。该模块仅依赖 Jackson annotations 和 provided 范围的 Lombok；其他服务暂未添加依赖。
+- 用户已报告 `mvn -pl user-service -am test` 构建及现有测试成功；未启动服务或连接数据库验证本次模块迁移。
 - `mvn clean verify` 已通过；用户已启动四个服务并确认健康检查正常。user-service 已有注册接口实现，其他业务接口仍待开发。
 - user-service OpenAPI 3.1 唯一契约位于 `user-service/src/main/resources/static/openapi/user-service-v1.yaml`，供 Apifox 导入和调试；公开接口使用 `/api/...`，内部接口使用 `/internal/...`。v1.0 认证参数已确认：HS256、访问令牌 30 分钟、Redis refresh session 7 天单次轮换且只存摘要、BCrypt cost 10（至少 8 字符且最多 72 UTF-8 字节）、中国大陆 11 位手机号、手机号变更后撤销全部会话、内部接口使用独立 `X-Service-Key`。刷新校验账号状态与 `token_version`；浏览器 refresh token 存储策略留到前端接入阶段。
 - 已通过 `sports-venue` 登录路径只读检查并执行 `database/migrations/20261118_user_account_nickname_token_version.sql`：本机 `sports_venue_user_db.user_account` 已有 NOT NULL `nickname` 和默认 0 的 `token_version`；执行前账号数为 0，执行后账号数仍为 0，两个 ACTIVE 角色及原角色关系数据保留。该脚本仅适用于执行前确认两字段缺失的既有 schema；全量 `user-service.sql` 的 `CREATE TABLE IF NOT EXISTS` 不会更新旧表结构。
@@ -49,7 +51,7 @@
 
 ## 建议的下一步
 
-依已确认的 user-service OpenAPI 契约实现用户账号/角色能力及测试；之后推进场馆运营能力，最后实现预约与订单交易闭环。浏览器 refresh token 存储策略在前端接入阶段确定。
+依已确认的 user-service OpenAPI 契约继续实现用户账号/角色能力及测试；之后推进场馆运营能力，最后实现预约与订单交易闭环。浏览器 refresh token 存储策略在前端接入阶段确定。
 
 ## 工作约束
 

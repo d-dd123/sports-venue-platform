@@ -1,6 +1,6 @@
 package com.sportsvenue.user.common.web;
 
-import com.sportsvenue.user.common.response.ApiResult;
+import com.sportsvenue.common.response.ApiResult;
 import com.sportsvenue.user.registration.exception.PhoneAlreadyRegisteredException;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
