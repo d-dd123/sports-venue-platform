@@ -1,0 +1,315 @@
+openapi: 3.1.0
+info:
+  title: 运动场馆商家申请接口
+  version: 1.0.0
+  description: |
+    商家主体申请与平台审核契约，供 Apifox 导入。申请者使用普通用户账号；本 API 不创建商家登录账号。
+servers:
+  - url: http://localhost:8082
+    description: 本地 venue-service
+tags:
+  - name: 商家申请
+  - name: 平台管理
+paths:
+  /api/merchants/applications:
+    post:
+      tags: [商家申请]
+      operationId: submitMerchantApplication
+      summary: 提交商家主体申请
+      description: |
+        当前登录用户申请成为该商家主体唯一 OWNER。venue-service 创建 PENDING merchant 主体，并通过内部接口在 user-service 建立 PENDING OWNER 成员授权；不创建新账号。使用 Idempotency-Key 保证重复提交收敛到同一申请。跨服务步骤未完成时主体保持不可运营，客户端重试须复用原键。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-001, VEN-009]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantApplicationRequest'
+      responses:
+        '201':
+          description: 申请已创建并等待审核
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/merchants/applications/me:
+    get:
+      tags: [商家申请]
+      operationId: getMyMerchantApplication
+      summary: 查询本人商家申请
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-009]
+      responses:
+        '200':
+          description: 本人申请信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: 本人没有商家申请
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/admin/merchant-applications:
+    get:
+      tags: [平台管理]
+      operationId: listMerchantApplications
+      summary: 查询商家申请列表
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-001]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/MerchantStatus'
+      responses:
+        '200':
+          description: 商家申请分页结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationPageSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/admin/merchant-applications/{merchantId}/review:
+    post:
+      tags: [平台管理]
+      operationId: reviewMerchantApplication
+      summary: 审核商家申请
+      description: |
+        仅 PLATFORM_ADMIN 可调用。批准时 venue-service 将 merchant 置为 ACTIVE 并调用 user-service 激活申请人的 OWNER 成员关系；两边状态确认后才开放运营。驳回时 merchant 置为 REJECTED 并撤销待审核成员关系。重试相同决定为幂等；相反决定返回 409。跨服务未收敛时不得报告商家功能已开通，应按 merchantId 重试/对账。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-001, VEN-009]
+      parameters:
+        - name: merchantId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantReviewRequest'
+      responses:
+        '200':
+          description: 审核结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+components:
+  securitySchemes:
+    userBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 普通登录访问令牌。管理操作另需 PLATFORM_ADMIN；商家运营另需 ACTIVE OWNER 成员授权。
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+  responses:
+    BadRequest:
+      description: 请求参数无效
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    Unauthorized:
+      description: 访问令牌无效或已失效
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    Forbidden:
+      description: 缺少平台管理员角色
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    NotFound:
+      description: 商家申请不存在
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    Conflict:
+      description: 申请状态或幂等键冲突
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+    Unavailable:
+      description: user-service 或持久化依赖不可用；操作不得报告成功
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiFailureResult'
+  schemas:
+    ApiResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+        message:
+          type: string
+        data: {}
+        details:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string }
+              code: { type: string }
+              message: { type: string }
+    ApiSuccessResult:
+      allOf:
+        - $ref: '#/components/schemas/ApiResult'
+        - type: object
+          properties:
+            code: { const: SUCCESS }
+    ApiFailureResult:
+      allOf:
+        - $ref: '#/components/schemas/ApiResult'
+        - type: object
+          properties:
+            code:
+              not: { const: SUCCESS }
+            data:
+              type: 'null'
+    ApplicationSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/MerchantApplication'
+    ApplicationPageSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [items, page, pageSize, total]
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/MerchantApplication'
+                page: { type: integer, minimum: 1 }
+                pageSize: { type: integer, minimum: 1, maximum: 100 }
+                total: { type: integer, minimum: 0 }
+    Id:
+      type: string
+      pattern: '^[0-9]+$'
+      description: 无符号 64 位 ID，以十进制字符串传输。
+    MerchantStatus:
+      type: string
+      enum: [PENDING, ACTIVE, REJECTED, DISABLED]
+    MerchantApplicationRequest:
+      type: object
+      additionalProperties: false
+      required: [businessName, contactName, contactPhone]
+      properties:
+        businessName: { type: string, minLength: 1, maxLength: 160 }
+        contactName: { type: string, minLength: 1, maxLength: 80 }
+        contactPhone: { type: string, minLength: 1, maxLength: 32 }
+    MerchantReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, reason]
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 512
+    MerchantApplication:
+      type: object
+      required: [merchantId, businessName, contactName, contactPhone, status, createdAt, updatedAt]
+      properties:
+        merchantId: { $ref: '#/components/schemas/Id' }
+        applicantUserId: { $ref: '#/components/schemas/Id' }
+        businessName: { type: string }
+        contactName: { type: string }
+        contactPhone: { type: string }
+        status: { $ref: '#/components/schemas/MerchantStatus' }
+        reviewReason: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt:
+          type: string
+          format: date-time
+          description: 最近修改时间；审核完成后反映最近一次审核状态更新时间。

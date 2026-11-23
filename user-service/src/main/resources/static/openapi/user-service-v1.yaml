@@ -5,7 +5,7 @@ info:
   description: |
     本文件是 user-service 唯一的 HTTP 接口契约，供 Apifox 导入和调试。所有有响应体的成功和失败响应均包含 code、message、data；字段校验错误可携带 details。业务码不替代 HTTP 状态码；退出成功的 204 不返回响应体。
 
-    v1.0 已确认：JWT 使用 HS256，访问令牌有效期 30 分钟；refresh token 有效期 7 天，在 Redis 会话中保存摘要并单次轮换。密码至少 8 个字符，使用 BCrypt cost 10，UTF-8 字节数超过 72 时拒绝。手机号只支持中国大陆 11 位数字。服务间内部接口使用 X-Service-Key 共享密钥请求头，不复用用户 JWT。刷新时校验账号状态和 token_version；失效会话必须撤销并拒绝签发新令牌。
+    v1.0 已确认：公开注册只创建 USER；商家用户使用相同账号并保留 USER，通过审核后激活的 OWNER 成员关系获得商家功能；管理员由系统初始化首个账号，之后由现有管理员授权其他用户。JWT 使用 HS256，访问令牌有效期 30 分钟；refresh token 有效期 7 天，在 Redis 会话中保存摘要并单次轮换。密码至少 8 个字符，使用 BCrypt cost 10，UTF-8 字节数超过 72 时拒绝。手机号只支持中国大陆 11 位数字。服务间内部接口使用 X-Service-Key 共享密钥请求头，不复用用户 JWT。刷新时校验账号状态和 token_version；失效会话必须撤销并拒绝签发新令牌。
   x-contract-status: baseline-v1.0
 servers:
   - url: http://localhost:8081
@@ -21,7 +21,7 @@ paths:
       tags: [认证]
       operationId: registerUser
       summary: 注册普通用户
-      description: 公开注册仅授予 USER 角色，不能授予 PLATFORM_ADMIN。未提供 nickname 时，响应中返回系统生成的昵称。
+      description: 公开注册只创建 USER。商家申请和审核通过后激活 OWNER 成员关系使用同一登录账号，不创建商家专用账号。未提供 nickname 时，响应中返回系统生成的昵称；注册响应中的全局 roles 为 USER，商家权限由成员授权单独决定。
       x-idempotency: 手机号唯一约束可防止重复创建账号，但重复提交不保证返回原 session。若请求结果不确定，应先尝试登录，不要直接重复注册。
       security: []
       x-requirement-ids: [USR-001]
@@ -62,7 +62,7 @@ paths:
       tags: [认证]
       operationId: createSession
       summary: 使用手机号和密码登录
-      description: 每次登录成功都会创建独立的 session。重复调用登录接口可能创建另一个 session。
+      description: 普通用户、已获批商家用户和平台管理员共用此登录接口。每次登录成功都会创建独立 session；响应中的 roles 仅表示全局角色，商家功能还需有效 OWNER 成员授权。
       security: []
       x-requirement-ids: [USR-002]
       requestBody:
@@ -342,12 +342,53 @@ paths:
         '503':
           $ref: '#/components/responses/ServerError'
 
+  /api/admin/users/{userId}/roles/platform-admin:
+    put:
+      tags: [平台管理]
+      operationId: setPlatformAdminRole
+      summary: 授予或撤销平台管理员角色
+      description: 仅当前有效平台管理员可调用，只能管理其他 ACTIVE 的已注册 USER，不能修改自己。授予或撤销角色均写入审计并递增目标 token_version，使其现有访问令牌和刷新会话失效。操作后必须至少保留一个 ACTIVE 平台管理员；违反保护规则返回 409。公开注册不能授予该角色。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-004]
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformAdminRoleUpdateRequest'
+      responses:
+        '200':
+          description: 目标账号的全局角色已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserAdminResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 最后管理员保护冲突或目标账号状态不允许
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+
   /internal/users/{userId}/authorization:
     get:
       tags: [内部授权]
       operationId: getUserAuthorizationState
       summary: 查询权威账号授权状态
-      description: 服务间接口，返回账号状态、全局角色和令牌版本，不返回商家主体状态。
+      description: 服务间接口，返回账号状态、全局角色和令牌版本，不返回商家主体状态。商家功能须另查 OWNER 成员授权。
       security:
         - serviceSharedSecretAuth: []
       parameters:
@@ -903,6 +944,20 @@ components:
           minLength: 1
           maxLength: 256
           description: 实现时必填并用于审计；不得包含敏感凭据。
+    PlatformAdminRoleUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [assignmentStatus, reason]
+      properties:
+        assignmentStatus:
+          type: string
+          enum: [ACTIVE, REVOKED]
+          description: ACTIVE 授予 PLATFORM_ADMIN；REVOKED 撤销该角色。
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: 必填审计原因，不得包含密码或令牌。
     Membership:
       type: object
       required: [membershipId, merchantId, memberRole, accessScope, membershipStatus]
