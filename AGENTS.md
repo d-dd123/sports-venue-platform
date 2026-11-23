@@ -1,61 +1,71 @@
 # 项目接手说明
 
-## 新对话从这里开始
+开始新任务前，先阅读本文件、用户最新请求并检查工作区。以需求和设计文档为业务事实来源；本文件记录长期约束及经核实的项目状态。完成重要里程碑后更新“当前状态”。
 
-开始新任务时，先阅读本文件和用户最新请求，并检查当前工作区，确认下面的进度记录仍然准确。需求和设计文档是详细内容的事实来源。本文件只保留长期有效的项目背景、关键约束和当前进度；重要里程碑完成后应更新进度。
+## 项目概况
 
-## 项目简介
+运动场馆预约与运营管理系统 v1.0，技术栈为 Java 21、Spring Boot 3、Maven、MySQL 8、Redis/Lua、RocketMQ 和 Vue 3。
 
-本项目是用于 Java 后端简历展示的运动场馆预约与运营管理系统。当前 v1.0 聚焦场馆发现、商家运营、预约、模拟支付、订单超时处理和平台基础管理。
+Maven 模块包括：
 
-规划技术栈：Java 21、Spring Boot 3、Spring Cloud、MySQL 8、Redis/Lua、RocketMQ、Maven 和 Vue 3。仓库包含 `common` 普通 Maven JAR 模块及 user、venue、booking、order 四个 Spring Boot 服务；user-service 已实现注册接口，其余业务接口待开发。
+- `common`：普通 JAR，存放跨服务共享的通用代码。
+- `user-service`、`venue-service`、`booking-service`、`order-service`：业务服务。
 
-## 文档索引
+## 文档入口
 
 - 项目介绍：`运动场馆预约与运营管理系统_项目介绍(初版参考).md`
-- v1.0 需求基线：`docs/requirements/01-项目需求总览.md` 至 `04-需求风险与待确认问题.md`
-- 核心架构与交易协作：`docs/design/01-核心架构与交易协作.md`
-- 核心数据模型与表设计：`docs/design/02-核心数据模型与表设计.md`
-- user-service 接口与认证设计：`docs/design/03-user-service接口与认证设计.md`
-- user-service 用户注册接口流程图：`docs/design/04-user-service用户注册接口流程图.md`
-- 数据库建表说明：`database/README.md` 及四个服务 SQL 文件
+- v1.0 需求：`docs/requirements/01-项目需求.md`
+- 架构与交易协作：`docs/design/01-核心架构与交易协作.md`
+- 数据模型：`docs/design/02-核心数据模型与表设计.md`
+- 注册流程：`docs/design/04-user-service用户注册接口流程图.md`
+- 文档导航：`docs/README.md`
+- 数据库说明及 DDL：`database/README.md`、`database/*.sql`、`database/migrations/`
+- user-service API 契约：`user-service/src/main/resources/static/openapi/user-service-v1.yaml`，供 Apifox 导入。
+- venue-service 商家申请/审核契约：`venue-service/src/main/resources/static/openapi/venue-service-v1.yaml`，供 Apifox 导入。
 
-如文档之间出现差异，以已确认的 v1.0 需求和最新设计文档为准。未经用户明确要求，不扩展 v1.0 范围。
+## 开发约定
 
-## 已确定的架构与业务规则
+- 保持 `user-service`、`venue-service`、`booking-service`、`order-service` 的业务边界。Gateway 属于基础设施；`notification-service` 不在 v1.0 范围内。
+- 每个服务拥有自己的数据，不得直接访问其他服务的数据表。表间关系通过逻辑 ID 及服务 API/消息校验；数据库不建物理外键。
+- `user_account` 是登录身份；商家主体归 venue-service 管理，商家成员授权关系归 user-service 管理，不另建商家登录账号。
+- `booking-service` 拥有预约状态和时间片占用；`order-service` 拥有订单状态和支付结果。跨服务协作须考虑幂等、事务边界和补偿。
+- 预约仅支持同一场地、同一营业日内连续的 60 分钟时间片；多片必须全成或全败。订单支付期限和临时占用期限为创建后 15 分钟，迟到支付不得重新激活已关闭订单。
+- 用 `occupancy_minute` 主键 `(court_id, minute_start_at_utc)` 防止重叠预约，不可只依赖 Redis TTL 释放数据库占用。订单保留创建时商家归属和逐片价格快照。
+- 主键和保证业务正确性的唯一约束不可随意移除；普通查询索引根据真实查询和压测评估。
+- 多个服务确实会共用的通用类型、工具或常量，优先放入 `common`，并保持其轻量、无业务领域依赖。服务专属的 Entity、Mapper、DTO、异常、认证和业务规则留在所属服务。新增多模块共用的依赖版本放根 POM 的 `dependencyManagement`；各模块只声明自己实际使用的依赖。
+- API 契约以 OpenAPI YAML 为准；公开接口使用 `/api/...`，服务间接口使用 `/internal/...`。成功/失败响应体使用 `ApiResult`，不包含 `traceId`；HTTP 状态码单独表达 HTTP 结果。
+- v1.0 认证基线：HS256 JWT，访问令牌 30 分钟；Redis refresh session 7 天、单次轮换、仅保存摘要；BCrypt cost 10，密码至少 8 个字符且不超过 72 个 UTF-8 字节；手机号为中国大陆 11 位数字。内部接口使用独立 `X-Service-Key`。密钥只从本机未提交配置读取，不得提交或输出凭据。
+- 未经用户明确要求，不扩展 v1.0 范围，不提交本机数据库配置。DDL 成功不等同于业务实现或测试通过。
 
-- 保留 `user-service`、`venue-service`、`booking-service`、`order-service` 四个业务边界。Gateway 属于基础设施；`notification-service` 不纳入 v1.0。
-- 各服务拥有自己的数据，不得直接读写其他服务的数据表。数据库不建物理外键，表间关系通过逻辑 ID 和服务/API 校验维护。
-- `user_account` 表示登录身份；商家经营主体由 venue-service 管理，账号与商家的授权关系由 user-service 的成员关系管理。不要为商家再建一套登录账号。
-- booking-service 拥有预约状态和时间片占用；order-service 拥有订单状态和支付结果。两者通过 API/消息协作，并保持幂等和补偿处理。
-- v1.0 预约只允许同一场地、同一营业日内连续的 60 分钟时间片，多个时间片必须全部成功或全部失败。支付期限和临时占用期限为订单创建后 15 分钟；迟到支付不能重新激活已关闭订单。
-- 用 `occupancy_minute` 主键 `(court_id, minute_start_at_utc)` 防止重叠预约。不能只依赖 Redis TTL 释放数据库占用。
-- 订单保存创建时的商家归属和逐片价格快照。场馆转让或价格变化不能改写历史订单。
-- 保留主键和保证正确性的唯一约束，包括一个预约最多一张订单、一个订单最多一条成功支付记录。普通查询索引可在有实际查询和压测结果后增加。
+## 包与类管理规则
 
-## 当前进度
+以 user-service 为参考，其他服务照此组织：
 
-- v1.0 需求、核心架构和数据设计已记录在 `docs/`。
-- 本机 MySQL 8.0.46 已创建四个 schema：`sports_venue_user_db`（5 张表）、`sports_venue_venue_db`（8 张）、`sports_venue_booking_db`（8 张）、`sports_venue_order_db`（6 张），合计 27 张表。
-- 已初始化 `USER` 和 `PLATFORM_ADMIN` 两个角色；没有创建示例用户或商家。
-- 首次执行时 user-service 表注释曾因客户端字符集错误乱码，现已修复表和字段注释。执行中文 SQL 文件时使用 `--default-character-set=utf8mb4`。
-- SQL 使用 `CREATE TABLE IF NOT EXISTS`；重复运行不会迁移或更新已有表结构。未经用户明确要求且未检查数据影响，不要删除或重建数据库。
-- 四个 Spring Boot 服务骨架（user、venue、booking、order）已创建，使用 Java 21、Spring Boot 3.5.3 和 Maven 多模块构建。
-- 根 Maven 工程已加入普通 JAR 模块 `common`；user-service 依赖该模块。通用响应类 `ApiResult<T>` 已迁移至 `common/src/main/java/com/sportsvenue/common/response/ApiResult.java`，保留 `code`、`message`、`data`、可选 `details`，不含 `traceId`。该模块仅依赖 Jackson annotations 和 provided 范围的 Lombok；其他服务暂未添加依赖。
-- 用户已报告 `mvn -pl user-service -am test` 构建及现有测试成功；未启动服务或连接数据库验证本次模块迁移。
-- `mvn clean verify` 已通过；用户已启动四个服务并确认健康检查正常。user-service 已有注册接口实现，其他业务接口仍待开发。
-- user-service OpenAPI 3.1 唯一契约位于 `user-service/src/main/resources/static/openapi/user-service-v1.yaml`，供 Apifox 导入和调试；公开接口使用 `/api/...`，内部接口使用 `/internal/...`。v1.0 认证参数已确认：HS256、访问令牌 30 分钟、Redis refresh session 7 天单次轮换且只存摘要、BCrypt cost 10（至少 8 字符且最多 72 UTF-8 字节）、中国大陆 11 位手机号、手机号变更后撤销全部会话、内部接口使用独立 `X-Service-Key`。刷新校验账号状态与 `token_version`；浏览器 refresh token 存储策略留到前端接入阶段。
-- 已通过 `sports-venue` 登录路径只读检查并执行 `database/migrations/20261118_user_account_nickname_token_version.sql`：本机 `sports_venue_user_db.user_account` 已有 NOT NULL `nickname` 和默认 0 的 `token_version`；执行前账号数为 0，执行后账号数仍为 0，两个 ACTIVE 角色及原角色关系数据保留。该脚本仅适用于执行前确认两字段缺失的既有 schema；全量 `user-service.sql` 的 `CREATE TABLE IF NOT EXISTS` 不会更新旧表结构。
-- `database/user-service.sql` 将手机号限定为 `VARCHAR(11)` 并添加 11 位数字 CHECK。已通过 `sports-venue` 登录路径执行 `database/migrations/20261118_user_phone_china_mobile.sql`：执行前 `phone` 为 `VARCHAR(32)`，账号数为 0、格式异常数为 0 且 CHECK 缺失；执行后字段为 `VARCHAR(11)`、CHECK 已启用，账号数仍为 0。该非幂等脚本已执行，不得再次运行。
-- user-service 已实现 `POST /api/users` 注册入口：包括 DTO 校验、MyBatis-Plus 账号和 USER 角色事务写入、JWT 签发及 Redis refresh session 创建。用户已报告注册代码与测试完成；接口契约仍由 OpenAPI YAML 维护。其他 user-service 业务接口和集成测试仍待后续实现/完善。
+```
+com.sportsvenue.<service>
+├── <Service>Application
+├── config/       服务级配置（如全局 Clock）
+├── shared/       服务内跨业务共享：web（全局异常处理）、exception（BusinessException）、validation
+├── security/     令牌与凭据基础能力（jwt、session、password、dto），不依赖任何业务包
+└── <业务能力>/   如 user-service 的 auth、account、role；后续如 membership
+```
 
-## 建议的下一步
+- 一级包按业务能力划分；二级包只能从固定词表选：`controller / service / dto / entity / mapper / exception / constant / support / config`。层级不超过三级（例如不出现 `auth.session.service`），只在有类时建包。
+- 表的拥有者唯一：Entity 与 Mapper 放在拥有该表的业务包（`user_account` 归 `account`，`role` 和 `user_role` 归 `role`）。其他包可以只读调用其 Mapper，写操作经拥有者的 Service。Mapper 加 `@Mapper`，由启动类的 `@MapperScan(annotationClass = Mapper.class)` 扫描。
+- 依赖单向：`controller → service → mapper`；业务包之间单向依赖，`security` 和 `shared` 不得依赖业务包。出现双向依赖时，把共用部分下沉到 `security` 或 `shared`。
+- 共享范围决定位置：只有一个业务用 → 放所属业务包；服务内多个业务用 → `shared`；多个服务都用 → `common` 模块。服务内不使用 `common` 作包名。
+- 一个 OpenAPI schema 对应一个 Java 类，类名与 schema 名一致，不同接口复用同一个类（如注册和登录都返回 `AuthResult`）。
+- 后缀统一：`XxxRequest`、`XxxController`、`XxxService`、`XxxEntity`、`XxxMapper`、`XxxProperties`、`XxxConfiguration`、`XxxException`。响应 DTO 和内部值对象用 `record`；含密码的请求 DTO 用 class，且不生成 `toString`。
+- Entity 转 DTO 用 DTO 上的静态工厂（如 `UserProfile.from(account, roles)`）。状态码和角色码使用 `constant` 包的常量，不在业务代码中硬编码字符串。
+- 可预期业务异常继承 `shared.exception.BusinessException(HttpStatus, code, message)`，全局异常处理器统一转换，新增异常不需要修改处理器。`message` 会返回给客户端，不得包含敏感信息。
+- 测试类的包路径与被测类一致。
 
-依已确认的 user-service OpenAPI 契约继续实现用户账号/角色能力及测试；之后推进场馆运营能力，最后实现预约与订单交易闭环。浏览器 refresh token 存储策略在前端接入阶段确定。
+## 当前状态
 
-## 工作约束
-
-- 所有实现与 v1.0 范围及现有服务/数据归属保持一致。
-- 不编造密码、不在对话或提交内容中泄露凭据，也不提交本机数据库登录配置。
-- DDL 执行成功不代表业务功能已实现或测试通过。
-- 每次完成重要里程碑后，更新“当前进度”和“建议的下一步”，只记录已核实的信息。保持本文件精简，详细规则链接到对应文档，不重复抄写。
+- 四个业务服务和 `common` 模块已建立，使用 Java 21、Spring Boot 3.5.3。`common` 当前提供 `ApiResult<T>`，user-service 已依赖该模块。
+- user-service 已实现 `POST /api/users` 注册和 `POST /api/auth/sessions` 登录，包括 DTO 校验、MyBatis-Plus 读写账号和 USER 角色、JWT 签发及 Redis refresh session 创建；两者共用 `AuthResult` / `UserProfile` 响应模型。其他业务接口仍待开发。包结构已按“包与类管理规则”重构。
+- 需求文档已精简合并为 `docs/requirements/01-项目需求.md`；架构文档仅维护整体架构、服务职责、数据归属和协作边界。旧需求分册及重复的 user-service 认证设计说明已删除；接口契约以各服务 OpenAPI YAML 为准。核心数据模型、数据库文件和注册流程图保留。
+- 账号权限决策：公开注册只授予 USER；商家用户申请 venue-service 主体并经平台审核，获批后激活 user-service OWNER 成员关系；商家仍保留 USER 能力。首个 PLATFORM_ADMIN 由系统初始化创建，后续管理员由现有管理员授权。商家申请/审核及管理员授权的 OpenAPI 契约已补充，新增接口尚未实现。
+- 本机 MySQL 8.0.46 已建立四个 schema、合计 27 张表；`USER` 和 `PLATFORM_ADMIN` 角色已初始化，没有示例用户或商家。
+- 本机 user schema 的昵称、`token_version` 和手机号字段更新已执行。对应增量脚本在 `database/migrations/`，均为有前置检查要求的历史脚本；不要重复执行，也不要重建 schema/表或清空数据。`CREATE TABLE IF NOT EXISTS` 不会迁移已有表结构。
+- 最近验证：`mvn -o clean verify` 通过，user-service 4 个单元测试通过（昵称生成、密码摘要、`UserProfile` 的 userId 字符串序列化）。重构后尚未重新启动服务做接口联调。
