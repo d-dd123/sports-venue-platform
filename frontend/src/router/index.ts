@@ -1,0 +1,115 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
+import { appEnv } from '@/config/env';
+import { useAuthStore } from '@/stores/auth';
+import type { RoleCode } from '@/types/auth';
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    title?: string;
+    requiresAuth?: boolean;
+    guestOnly?: boolean;
+    roles?: RoleCode[];
+  }
+}
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('@/views/auth/LoginView.vue'),
+    meta: {
+      title: '登录',
+      guestOnly: true,
+    },
+  },
+  {
+    path: '/register',
+    name: 'register',
+    component: () => import('@/views/auth/RegisterView.vue'),
+    meta: {
+      title: '注册账号',
+      guestOnly: true,
+    },
+  },
+  {
+    path: '/',
+    component: () => import('@/layouts/MainLayout.vue'),
+    meta: {
+      requiresAuth: true,
+    },
+    redirect: '/dashboard',
+    children: [
+      {
+        path: 'dashboard',
+        name: 'dashboard',
+        component: () => import('@/views/dashboard/DashboardView.vue'),
+        meta: {
+          title: '系统首页',
+          requiresAuth: true,
+        },
+      },
+    ],
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/dashboard',
+  },
+];
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+  scrollBehavior: () => ({ top: 0 }),
+});
+
+/**
+ * 校验 redirect 查询参数，仅允许站内相对路径，防止开放重定向漏洞。
+ */
+export function resolveSafeRedirect(rawRedirect: unknown): string {
+  if (typeof rawRedirect !== 'string') {
+    return '/dashboard';
+  }
+  const trimmed = rawRedirect.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return '/dashboard';
+  }
+  return trimmed;
+}
+
+router.beforeEach(async (to) => {
+  const authStore = useAuthStore();
+
+  // 首次导航先尝试从本地存储与 GET /api/users/me 恢复认证会话
+  if (!authStore.initialized) {
+    await authStore.bootstrap();
+  }
+
+  const requiresAuth = to.matched.some((record) => record.meta.requiresAuth);
+  const guestOnly = to.matched.some((record) => record.meta.guestOnly);
+
+  if (requiresAuth && !authStore.isAuthenticated) {
+    return {
+      name: 'login',
+      query: to.fullPath && to.fullPath !== '/dashboard' ? { redirect: to.fullPath } : undefined,
+    };
+  }
+
+  if (guestOnly && authStore.isAuthenticated) {
+    return { name: 'dashboard' };
+  }
+
+  // 预留角色级页面访问控制：当前端后续接入 /admin/** 等角色页面时生效
+  const requiredRoles = to.matched.flatMap((record) => record.meta.roles ?? []);
+  if (requiredRoles.length > 0 && authStore.user && !authStore.hasRole(requiredRoles)) {
+    return { name: 'dashboard' };
+  }
+
+  return true;
+});
+
+router.afterEach((to) => {
+  const pageTitle = to.meta.title;
+  document.title = pageTitle ? `${pageTitle} - ${appEnv.appTitle}` : appEnv.appTitle;
+});
+
+export default router;

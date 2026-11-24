@@ -1,0 +1,60 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--svp-font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--svp-text-primary);
+  background-color: var(--svp-bg-page);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: var(--svp-primary);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--svp-primary-hover);
+}
+
+.mono-text {
+  font-family: var(--svp-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.svp-card {
+  background-color: var(--svp-bg-card);
+  border: 1px solid var(--svp-border);
+  border-radius: var(--svp-radius-lg);
+  box-shadow: var(--svp-shadow-xs);
+}
+
+.el-button {
+  font-weight: 500;
+}
+
+.el-input__wrapper {
+  box-shadow: 0 0 0 1px var(--svp-border) inset;
+}
+
+.el-input__wrapper:hover {
+  box-shadow: 0 0 0 1px var(--svp-border-strong) inset;
+}
+
+.el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 1px var(--svp-primary) inset;
+}

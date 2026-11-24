@@ -1,0 +1,88 @@
+import type { RoleCode } from '@/types/auth';
+
+export interface NavItemConfig {
+  id: string;
+  label: string;
+  path: string;
+  icon: 'HomeFilled' | 'OfficeBuilding' | 'Calendar' | 'Tickets' | 'Shop' | 'Setting';
+  status: 'active' | 'planned';
+  description: string;
+  roles?: RoleCode[];
+}
+
+export interface NavGroupConfig {
+  groupLabel: string;
+  items: NavItemConfig[];
+}
+
+/**
+ * 集中式侧边栏导航配置：
+ * 第一阶段开放“系统首页”，后续新增场馆发现、场地预约、订单管理、商家运营与平台管理时，
+ * 只需补充对应路由并将 status 切换为 active 即可无缝挂载。
+ */
+export const navigationGroups: NavGroupConfig[] = [
+  {
+    groupLabel: '工作台',
+    items: [
+      {
+        id: 'dashboard',
+        label: '系统首页',
+        path: '/dashboard',
+        icon: 'HomeFilled',
+        status: 'active',
+        description: '个人账户资料、当前登录会话状态与功能工作区总览',
+      },
+    ],
+  },
+  {
+    groupLabel: '运动服务',
+    items: [
+      {
+        id: 'venues',
+        label: '场馆发现',
+        path: '/venues',
+        icon: 'OfficeBuilding',
+        status: 'planned',
+        description: '按运动类型与城市区域浏览已上架场馆、场地与价格规则',
+      },
+      {
+        id: 'bookings',
+        label: '场地预约',
+        path: '/bookings',
+        icon: 'Calendar',
+        status: 'planned',
+        description: '查询 60 分钟连续可预约时间片并创建临时占用预约',
+      },
+      {
+        id: 'orders',
+        label: '订单管理',
+        path: '/orders',
+        icon: 'Tickets',
+        status: 'planned',
+        description: '查看订单逐片价格快照、模拟支付或取消未支付订单',
+      },
+    ],
+  },
+  {
+    groupLabel: '运营与管理',
+    items: [
+      {
+        id: 'merchant',
+        label: '商家中心',
+        path: '/merchant',
+        icon: 'Shop',
+        status: 'planned',
+        description: '申请入驻商家主体、管理授权场馆排期、价格规则与商家订单',
+      },
+      {
+        id: 'admin',
+        label: '平台管理',
+        path: '/admin',
+        icon: 'Setting',
+        status: 'planned',
+        description: '平台用户启停、商家入驻审核、场馆上下架与管理员授权',
+        roles: ['PLATFORM_ADMIN'],
+      },
+    ],
+  },
+];

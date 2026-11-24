@@ -1,0 +1,63 @@
+:root {
+  /* 品牌主色：沉稳深青蓝，适合体育场馆运营管理后台 */
+  --svp-primary: #0f4c81;
+  --svp-primary-hover: #0c3d68;
+  --svp-primary-soft: #eef4fa;
+  --svp-primary-border: #c5d9ec;
+
+  /* 中性表面与层次 */
+  --svp-bg-page: #f4f6f9;
+  --svp-bg-card: #ffffff;
+  --svp-bg-subtle: #f8fafc;
+  --svp-bg-sidebar: #111827;
+  --svp-bg-sidebar-hover: #1f2937;
+  --svp-bg-sidebar-active: #1d3557;
+
+  /* 边框与分割线 */
+  --svp-border: #e2e8f0;
+  --svp-border-strong: #cbd5e1;
+  --svp-sidebar-border: #1f2937;
+
+  /* 文字色阶 */
+  --svp-text-primary: #0f172a;
+  --svp-text-secondary: #475569;
+  --svp-text-muted: #64748b;
+  --svp-text-inverse: #f8fafc;
+  --svp-text-sidebar: #cbd5e1;
+
+  /* 语义状态色 */
+  --svp-success: #15803d;
+  --svp-success-bg: #f0fdf4;
+  --svp-warning: #b45309;
+  --svp-warning-bg: #fffbeb;
+  --svp-danger: #b91c1c;
+  --svp-danger-bg: #fef2f2;
+
+  /* 排版、圆角与克制阴影 */
+  --svp-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --svp-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --svp-radius-sm: 4px;
+  --svp-radius-md: 6px;
+  --svp-radius-lg: 8px;
+  --svp-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --svp-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+
+  /* 统一覆盖 Element Plus 主题变量，保持原生组件与系统设计一致 */
+  --el-color-primary: var(--svp-primary);
+  --el-color-primary-light-3: #3b6f9c;
+  --el-color-primary-light-5: #6c94b8;
+  --el-color-primary-light-7: #9eb9d3;
+  --el-color-primary-light-8: #becfe0;
+  --el-color-primary-light-9: var(--svp-primary-soft);
+  --el-color-primary-dark-2: var(--svp-primary-hover);
+  --el-color-success: var(--svp-success);
+  --el-color-warning: var(--svp-warning);
+  --el-color-danger: var(--svp-danger);
+  --el-border-radius-base: var(--svp-radius-md);
+  --el-border-color: var(--svp-border);
+  --el-border-color-light: var(--svp-border);
+  --el-text-color-primary: var(--svp-text-primary);
+  --el-text-color-regular: var(--svp-text-secondary);
+  --el-text-color-secondary: var(--svp-text-muted);
+  --el-font-family: var(--svp-font-sans);
+}
