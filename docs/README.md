@@ -12,6 +12,7 @@
 - [核心数据模型与表设计](design/02-核心数据模型与表设计.md)：核心实体、各服务表、约束及数据一致性设计。
 - [user-service 用户注册流程图](design/04-user-service用户注册接口流程图.md)：注册处理流程、事务边界和 Redis 会话创建补偿说明。
 - [user-service 用户登录流程图](design/05-user-service用户登录接口流程图.md)：登录校验顺序、防账号枚举、多端独立会话创建与异常映射说明。
+- [user-service 鉴权与当前用户资料流程图](design/06-user-service鉴权与当前用户资料接口流程图.md)：基于 Spring Security Filter Chain 的 JWT 权威鉴权架构与 `GET /api/users/me` 流程说明（[离线交互式 HTML 图](design/diagrams/06-user-service-auth-flow.html)）。
 
 ## API 契约与数据库
 

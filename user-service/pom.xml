@@ -48,10 +48,10 @@
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
 
-        <!-- BCrypt：只引入密码摘要模块，不引入完整 Spring Security -->
+        <!-- Spring Security：提供安全过滤链、SecurityContextHolder、方法级鉴权与 BCrypt 密码编码 -->
         <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-crypto</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
 
         <!-- MyBatis-Plus：Spring Boot 3 专用 starter -->

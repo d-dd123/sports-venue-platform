@@ -1,5 +1,6 @@
 package com.sportsvenue.user.shared.exception;
 
+import lombok.Getter;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -7,6 +8,7 @@ import org.springframework.http.HttpStatus;
  * 子类只描述“发生了什么”，由全局异常处理器统一转换为 {@code ApiResult} 失败响应。
  * message 会原样返回给客户端，不得包含密码、令牌、SQL 等敏感信息。
  */
+@Getter
 public abstract class BusinessException extends RuntimeException {
 
     private final HttpStatus status;
@@ -18,11 +20,4 @@ public abstract class BusinessException extends RuntimeException {
         this.code = code;
     }
 
-    public HttpStatus getStatus() {
-        return status;
-    }
-
-    public String getCode() {
-        return code;
-    }
 }

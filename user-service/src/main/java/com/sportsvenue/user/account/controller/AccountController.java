@@ -1,0 +1,36 @@
+package com.sportsvenue.user.account.controller;
+
+import com.sportsvenue.common.response.ApiResult;
+import com.sportsvenue.user.account.dto.UserProfile;
+import com.sportsvenue.user.account.service.AccountService;
+import com.sportsvenue.user.shared.web.AuthenticatedUser;
+import com.sportsvenue.user.shared.web.CurrentUser;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 当前登录用户账号资料控制器；接口访问权限由 Spring Security Filter Chain 统一保护。
+ */
+@RestController
+@RequestMapping("/api/users")
+public class AccountController {
+
+    private final AccountService accountService;
+
+    public AccountController(AccountService accountService) {
+        this.accountService = accountService;
+    }
+
+    /**
+     * 查看当前已认证用户资料（GET /api/users/me）。
+     */
+    @GetMapping("/me")
+    public ResponseEntity<ApiResult<UserProfile>> getCurrentUser(
+            @CurrentUser AuthenticatedUser currentUser
+    ) {
+        UserProfile profile = accountService.getCurrentUser(currentUser);
+        return ResponseEntity.ok(ApiResult.success(profile));
+    }
+}

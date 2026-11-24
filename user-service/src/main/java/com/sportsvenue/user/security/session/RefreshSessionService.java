@@ -129,6 +129,28 @@ public class RefreshSessionService {
         );
     }
 
+    /**
+     * 检查访问令牌所属会话（sid）或令牌本身（jti）是否已被显式撤销。
+     * Redis 不可用时按 fail-closed 原则抛出 {@link RefreshSessionUnavailableException}，拒绝放行受保护请求。
+     */
+    public boolean isAccessTokenRevoked(String sessionId, String tokenId) {
+        try {
+            Boolean sessionRevoked = redis.hasKey(revokedSessionKey(sessionId));
+            if (Boolean.TRUE.equals(sessionRevoked)) {
+                return true;
+            }
+            Boolean tokenRevoked = redis.hasKey(revokedTokenKey(tokenId));
+            return Boolean.TRUE.equals(tokenRevoked);
+        } catch (RuntimeException exception) {
+            log.error(
+                    "校验令牌撤销状态失败，sessionId={}，错误类型={}",
+                    sessionId,
+                    exception.getClass().getSimpleName()
+            );
+            throw new RefreshSessionUnavailableException();
+        }
+    }
+
     private String newRefreshToken() {
         byte[] bytes = new byte[32];
         secureRandom.nextBytes(bytes);
@@ -174,5 +196,15 @@ public class RefreshSessionService {
 
     private String userSessionsKey(Long userId) {
         return "auth:user-sessions:" + userId;
+    }
+
+    /** 已退出或已撤销会话的拒绝键，TTL 至少覆盖该会话最近签发访问令牌的剩余有效期。 */
+    private String revokedSessionKey(String sessionId) {
+        return "auth:revoked:session:" + sessionId;
+    }
+
+    /** 单个被撤销访问令牌（jti）的拒绝键，TTL 覆盖其剩余有效期。 */
+    private String revokedTokenKey(String tokenId) {
+        return "auth:revoked:jti:" + tokenId;
     }
 }

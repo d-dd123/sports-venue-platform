@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>user-service 鉴权流程图（Spring Security Filter Chain）</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-inner: #0e1420;
+      --border: #243045;
+      --border-dashed: #32415c;
+      --text: #e6edf7;
+      --text-muted: #93a3bc;
+      --code: #7dd3fc;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+      --accent: #a855f7;
+      --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-inner: #f8fafc;
+      --border: #d8e0ec;
+      --border-dashed: #b8c5da;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --code: #0369a1;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+      --accent: #7c3aed;
+      --shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 24px 20px 36px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--code);
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .pill {
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .theme-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--primary);
+      transform: translateY(-1px);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .scenario-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .scenario-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .scenario-summary {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    .scenario-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .scenario-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-inner);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .scenario-btn:hover {
+      border-color: var(--primary);
+    }
+
+    .scenario-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+      font-weight: 500;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (min-width: 960px) {
+      .main-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(300px, 4fr);
+      }
+    }
+
+    .diagram-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .center-row {
+      display: flex;
+      justify-content: center;
+    }
+
+    .arrow-line {
+      display: flex;
+      justify-content: center;
+      color: var(--text-muted);
+      transition: opacity 0.2s ease;
+    }
+
+    .arrow-dim {
+      opacity: 0.2;
+    }
+
+    .layer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .layer-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .dot-primary { background: var(--primary); }
+    .dot-success { background: var(--success); }
+
+    .mono-muted {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .security-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    @media (min-width: 720px) {
+      .security-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(210px, 4fr);
+      }
+    }
+
+    .pipeline {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .substeps-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    @media (min-width: 560px) {
+      .substeps-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .mvc-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    @media (min-width: 720px) {
+      .mvc-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    .error-rail {
+      background: var(--surface-inner);
+      border: 1px dashed var(--border-dashed);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .error-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .flow-node {
+      width: 100%;
+      text-align: left;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 12px;
+      color: var(--text);
+      font-family: inherit;
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.2s ease, border-color 0.2s ease;
+    }
+
+    .flow-node.client-node {
+      max-width: 480px;
+      background: var(--surface);
+    }
+
+    .flow-node.sub-node {
+      background: var(--surface);
+      padding: 9px 10px;
+    }
+
+    .flow-node.err-node {
+      background: var(--surface);
+      padding: 9px 10px;
+    }
+
+    .flow-node:hover {
+      transform: translateY(-1px);
+    }
+
+    .node-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .node-title {
+      font-weight: 600;
+      font-size: 13.5px;
+    }
+
+    .node-sub-title {
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .node-desc {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .node-dim { opacity: 0.3; }
+
+    .node-active {
+      opacity: 1;
+      border-color: var(--primary) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 55%, transparent);
+    }
+
+    .node-success {
+      opacity: 1;
+      border-color: var(--success) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 55%, transparent);
+    }
+
+    .node-error {
+      opacity: 1;
+      border-color: var(--error) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 55%, transparent);
+    }
+
+    .node-warning {
+      opacity: 1;
+      border-color: var(--warning) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 55%, transparent);
+    }
+
+    .node-selected {
+      outline: 2px dashed var(--accent);
+      outline-offset: 2px;
+    }
+
+    .text-success { color: var(--success); }
+    .text-error { color: var(--error); }
+    .text-warning { color: var(--warning); }
+
+    .inspector-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    @media (min-width: 960px) {
+      .inspector-col {
+        position: sticky;
+        top: 18px;
+      }
+    }
+
+    .detail-title {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .detail-file {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--code);
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      word-break: break-all;
+      margin-bottom: 10px;
+    }
+
+    .detail-desc {
+      margin: 0 0 12px;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--text);
+    }
+
+    .detail-list-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .detail-bullets {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      line-height: 1.5;
+    }
+
+    .dep-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .dep-box strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <header class="header">
+      <div>
+        <div class="header-meta">
+          <span class="pill">user-service</span>
+          <span>Spring Security Filter Chain · Stateless JWT · SecurityContextHolder</span>
+        </div>
+        <h1>访问令牌鉴权与当前用户资料（GET /api/users/me）交互式流程图</h1>
+      </div>
+      <div class="header-actions">
+        <span class="hint">点击场景切换路径 · 点击节点查看实现细节</span>
+        <button type="button" id="themeToggle" class="theme-btn">切换浅色主题</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="scenario-header">
+        <span class="scenario-title">模拟请求场景（一键高亮执行路径）</span>
+        <span id="scenarioSummary" class="scenario-summary"></span>
+      </div>
+      <div class="scenario-bar" id="scenarioBar"></div>
+    </section>
+
+    <div class="main-grid">
+
+      <div class="diagram-col">
+        <!-- Client -->
+        <div class="center-row">
+          <button type="button" data-node="client" class="flow-node client-node">
+            <div class="node-head">
+              <span class="node-title">0. 客户端 HTTP 请求</span>
+              <span class="pill">Client</span>
+            </div>
+            <p class="node-desc">
+              发送 <code>GET /api/users/me</code>，请求头携带 <code>Authorization: Bearer &lt;accessToken&gt;</code>
+            </p>
+          </button>
+        </div>
+
+        <div class="arrow-line" data-arrow="client-filterChain">
+          <svg width="24" height="20" viewBox="0 0 24 20">
+            <line x1="12" y1="0" x2="12" y2="14" stroke="currentColor" stroke-width="2" />
+            <polygon points="7,12 17,12 12,19" fill="currentColor" />
+          </svg>
+        </div>
+
+        <!-- Spring Security Filter Chain -->
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-primary"></span>
+              <span>Spring Security Filter Chain（Servlet Filter 层）</span>
+            </div>
+            <span class="mono-muted">SecurityConfiguration · STATELESS</span>
+          </div>
+
+          <div class="security-grid">
+            <div class="pipeline">
+              <button type="button" data-node="jwtFilter" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">1. JwtAuthenticationFilter</span>
+                  <span class="mono-muted">OncePerRequestFilter</span>
+                </div>
+                <p class="node-desc">
+                  <code>shouldNotFilter</code> 跳过非 <code>/api/**</code> 及注册/登录/刷新公开端点；有 <code>Authorization</code> 头则送入认证，无头则放行交由授权规则裁决。
+                </p>
+              </button>
+
+              <div class="arrow-line" data-arrow="jwtFilter-authService">
+                <svg width="24" height="16" viewBox="0 0 24 16">
+                  <line x1="12" y1="0" x2="12" y2="10" stroke="currentColor" stroke-width="2" />
+                  <polygon points="7,8 17,8 12,15" fill="currentColor" />
+                </svg>
+              </div>
+
+              <div data-node="authService" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">2. AccessTokenAuthService（五步权威认证）</span>
+                  <span class="mono-muted">auth.service</span>
+                </div>
+                <div class="substeps-grid">
+                  <button type="button" data-node="stepJwt" class="flow-node sub-node">
+                    <div class="node-sub-title">① Bearer 提取 + JWT 验签</div>
+                    <p class="node-desc">HS256 / alg / iss / aud / exp / 必填声明</p>
+                  </button>
+                  <button type="button" data-node="stepRedis" class="flow-node sub-node">
+                    <div class="node-sub-title">② Redis 撤销黑名单检查</div>
+                    <p class="node-desc">查 revoked:session:{sid} &amp; jti（Fail-Closed）</p>
+                  </button>
+                  <button type="button" data-node="stepDbAccount" class="flow-node sub-node">
+                    <div class="node-sub-title">③ MySQL 账号与版本核对</div>
+                    <p class="node-desc">account_status=ACTIVE 且 token_version=ver</p>
+                  </button>
+                  <button type="button" data-node="stepDbRoles" class="flow-node sub-node">
+                    <div class="node-sub-title">④ 加载最新全局角色</div>
+                    <p class="node-desc">联查 user_role + role，构造 AuthenticatedUser</p>
+                  </button>
+                </div>
+              </div>
+
+              <div class="arrow-line" data-arrow="authService-securityContext">
+                <svg width="24" height="16" viewBox="0 0 24 16">
+                  <line x1="12" y1="0" x2="12" y2="10" stroke="currentColor" stroke-width="2" />
+                  <polygon points="7,8 17,8 12,15" fill="currentColor" />
+                </svg>
+              </div>
+
+              <button type="button" data-node="securityContext" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">3. 写入 SecurityContextHolder</span>
+                  <span class="mono-muted">ROLE_* Authorities</span>
+                </div>
+                <p class="node-desc">
+                  构造 <code>UsernamePasswordAuthenticationToken</code>（principal=<code>AuthenticatedUser</code>，authorities=<code>ROLE_*</code>），通过 <code>createEmptyContext()</code> 写入当前线程上下文。
+                </p>
+              </button>
+
+              <div class="arrow-line" data-arrow="securityContext-authz">
+                <svg width="24" height="16" viewBox="0 0 24 16">
+                  <line x1="12" y1="0" x2="12" y2="10" stroke="currentColor" stroke-width="2" />
+                  <polygon points="7,8 17,8 12,15" fill="currentColor" />
+                </svg>
+              </div>
+
+              <button type="button" data-node="authz" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">4. AuthorizationFilter（路由 &amp; 方法授权）</span>
+                  <span class="mono-muted">@EnableMethodSecurity</span>
+                </div>
+                <p class="node-desc">
+                  公开端点 <code>permitAll</code> · <code>/api/admin/**</code> 需 <code>ROLE_PLATFORM_ADMIN</code> · 其余 <code>authenticated()</code>。
+                </p>
+              </button>
+            </div>
+
+            <!-- Error Rail -->
+            <aside class="error-rail">
+              <div>
+                <div class="node-sub-title" style="color: var(--text-muted); margin-bottom: 6px;">异常中断出口（统一 JSON）</div>
+                <p class="node-desc" style="margin-top: 0;">
+                  Filter 层早于 <code>DispatcherServlet</code>，统一由 <code>SecurityErrorResponseWriter</code> 写出 <code>ApiResult</code>。
+                </p>
+              </div>
+              <div class="error-list">
+                <button type="button" data-node="err401Token" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 401</span>
+                    <span class="mono-muted">AUTH_INVALID_TOKEN</span>
+                  </div>
+                  <p class="node-desc">缺 Token / 格式错误 / 验签失败 / 过期</p>
+                </button>
+                <button type="button" data-node="err401Stale" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 401</span>
+                    <span class="mono-muted">AUTH_SESSION_STALE</span>
+                  </div>
+                  <p class="node-desc">已退出撤销 / 账号停用 / token_version 变更</p>
+                </button>
+                <button type="button" data-node="err503" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-warning">HTTP 503</span>
+                    <span class="mono-muted">AUTH_STATE_UNAVAILABLE</span>
+                  </div>
+                  <p class="node-desc">Redis / MySQL 故障或无有效角色（Fail-Closed）</p>
+                </button>
+                <button type="button" data-node="err403" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 403</span>
+                    <span class="mono-muted">FORBIDDEN</span>
+                  </div>
+                  <p class="node-desc">已认证但缺少目标角色（如 PLATFORM_ADMIN）</p>
+                </button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <div class="arrow-line" data-arrow="authz-mvc">
+          <svg width="24" height="20" viewBox="0 0 24 20">
+            <line x1="12" y1="0" x2="12" y2="14" stroke="currentColor" stroke-width="2" />
+            <polygon points="7,12 17,12 12,19" fill="currentColor" />
+          </svg>
+        </div>
+
+        <!-- Spring MVC & Business -->
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-success"></span>
+              <span>Spring MVC 与业务层（与 Spring Security 解耦）</span>
+            </div>
+            <span class="mono-muted">AuthWebConfiguration · account</span>
+          </div>
+
+          <div class="mvc-grid">
+            <button type="button" data-node="resolver" class="flow-node">
+              <div class="node-title">5. CurrentUserArgumentResolver</div>
+              <p class="node-desc">
+                从 <code>SecurityContextHolder</code> 取出 <code>AuthenticatedUser</code>，自动注入 <code>@CurrentUser</code> 参数。
+              </p>
+            </button>
+
+            <button type="button" data-node="controller" class="flow-node">
+              <div class="node-title">6. AccountController → Service</div>
+              <p class="node-desc">
+                按可信 <code>currentUser.userId()</code> 查 <code>user_account</code>，复用最新角色构造 <code>UserProfile</code>。
+              </p>
+            </button>
+
+            <button type="button" data-node="resp200" class="flow-node">
+              <div class="node-title text-success">7. HTTP 200 SUCCESS</div>
+              <p class="node-desc">
+                返回 <code>ApiResult&lt;UserProfile&gt;</code>（<code>userId</code> 字符串化），请求结束自动清空 <code>SecurityContext</code>。
+              </p>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Inspector -->
+      <aside class="inspector-col">
+        <section class="card">
+          <div class="layer-head">
+            <span class="node-title">节点实现详情</span>
+            <span id="detailBadge" class="pill"></span>
+          </div>
+          <h2 id="detailTitle" class="detail-title"></h2>
+          <div id="detailFile" class="detail-file"></div>
+          <p id="detailDesc" class="detail-desc"></p>
+          <div class="detail-list-label">关键要点</div>
+          <ul id="detailBullets" class="detail-bullets"></ul>
+        </section>
+
+        <section class="card">
+          <div class="node-title" style="margin-bottom: 10px;">包依赖单向边界（零循环依赖）</div>
+          <div class="dep-box">
+            <div><strong>shared.web</strong> → 无业务/安全依赖</div>
+            <div><strong>security.*</strong> → shared</div>
+            <div><strong>account.*</strong>  → shared（不依赖 auth / Security）</div>
+            <div><strong>auth.*</strong>     → shared, security, account, role</div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const NODE_INFO = {
+      client: {
+        badge: 'HTTP 入口',
+        title: '0. 客户端 HTTP 请求',
+        file: 'GET /api/users/me  |  Header: Authorization: Bearer <JWT>',
+        desc: '客户端在登录或注册拿到 30 分钟有效的 accessToken 后，访问任意受保护接口时通过 Authorization 请求头携带 Bearer 令牌。',
+        bullets: [
+          '不信任客户端在参数或请求体中传入的 userId',
+          '公开接口（注册、登录、刷新）无需携带 Bearer Token'
+        ]
+      },
+      jwtFilter: {
+        badge: 'Filter',
+        title: '1. JwtAuthenticationFilter',
+        file: 'com.sportsvenue.user.auth.support.JwtAuthenticationFilter',
+        desc: '挂载在 Spring Security Filter Chain 中 UsernamePasswordAuthenticationFilter 之前，负责提取 Authorization 请求头并触发认证。',
+        bullets: [
+          '不标注 @Component，由 SecurityConfiguration 手动 new 并挂载，防止被 Servlet 容器重复执行两次',
+          'shouldNotFilter 跳过非 /api/**（如 /internal/**、/actuator/**）和注册/登录/刷新公开端点',
+          '未携带 Authorization 头时直接放行，交给后续 AuthorizationFilter 裁决'
+        ]
+      },
+      authService: {
+        badge: 'Service',
+        title: '2. AccessTokenAuthService（五步权威认证）',
+        file: 'com.sportsvenue.user.auth.service.AccessTokenAuthService',
+        desc: '串联完整的无状态+权威状态联合校验，输出不可变的 AuthenticatedUser 对象。',
+        bullets: [
+          '依次校验 Bearer 格式 → JWT 签名与声明 → Redis 撤销黑名单 → MySQL 账号状态与 token_version → 数据库最新角色',
+          '任意一步抛出 BusinessException（401 / 503），Filter 清空上下文并直接写出统一 ApiResult JSON'
+        ]
+      },
+      stepJwt: {
+        badge: 'Step ①',
+        title: 'Bearer 提取 + JwtTokenService.parse',
+        file: 'com.sportsvenue.user.security.jwt.JwtTokenService',
+        desc: '使用 JJWT 0.12.6 和本地密钥验证 HS256 签名，核对算法、签发者、受众和有效期。',
+        bullets: [
+          '显式校验 header.alg == HS256，防止算法降级或混淆攻击',
+          '使用注入的统一 Clock 校验 exp，避免时间源分散',
+          '解析出 sub(userId)、sid、jti、ver(tokenVersion)、roles、exp；失败抛 401 AUTH_INVALID_TOKEN'
+        ]
+      },
+      stepRedis: {
+        badge: 'Step ②',
+        title: 'Redis 撤销黑名单检查',
+        file: 'com.sportsvenue.user.security.session.RefreshSessionService#isAccessTokenRevoked',
+        desc: '检查当前会话（sid）或令牌（jti）是否已被显式退出撤销，弥补纯无状态 JWT 30 分钟内无法主动失效的短板。',
+        bullets: [
+          '查询 auth:revoked:session:{sid} 与 auth:revoked:jti:{jti}',
+          '命中任一撤销键即抛出 401 AUTH_SESSION_STALE',
+          'Redis 连接故障时严格 fail-closed，抛出 503 AUTH_STATE_UNAVAILABLE'
+        ]
+      },
+      stepDbAccount: {
+        badge: 'Step ③',
+        title: 'MySQL 账号状态与 token_version 核对',
+        file: 'com.sportsvenue.user.account.mapper.UserAccountMapper',
+        desc: '从 user_account 表读取数据库权威状态，确保停用账号、改角色或换手机号后旧令牌立即失效。',
+        bullets: [
+          '要求账号存在、account_status == ACTIVE 且 account.tokenVersion == JWT.ver',
+          '不匹配抛出 401 AUTH_SESSION_STALE；数据库访问异常按 fail-closed 抛出 503'
+        ]
+      },
+      stepDbRoles: {
+        badge: 'Step ④',
+        title: '加载数据库最新有效全局角色',
+        file: 'com.sportsvenue.user.role.mapper.UserRoleMapper#findActiveRoleCodesByUserId',
+        desc: '联查本地 user_role 与 role 表获取当前生效的全局角色（USER / PLATFORM_ADMIN），不盲信 JWT 内签发时的旧角色。',
+        bullets: [
+          '商家 OWNER 权限归 merchant_membership 管理，不混入全局 roles',
+          '若 ACTIVE 账号异常查不到任何有效角色，按 fail-closed 抛 503 AUTH_STATE_UNAVAILABLE'
+        ]
+      },
+      securityContext: {
+        badge: 'Context',
+        title: '3. 写入 SecurityContextHolder',
+        file: 'org.springframework.security.core.context.SecurityContextHolder',
+        desc: '将认证通过的 AuthenticatedUser 作为 principal、带 ROLE_ 前缀的全局角色作为 authorities，写入当前请求线程的安全上下文。',
+        bullets: [
+          '角色自动拼接 ROLE_ 前缀（如 ROLE_PLATFORM_ADMIN），开箱兼容 hasRole 与 @PreAuthorize',
+          '采用 createEmptyContext() 避免多线程竞态污染；请求结束后由 Spring Security 自动 clearContext()'
+        ]
+      },
+      authz: {
+        badge: 'AuthZ',
+        title: '4. AuthorizationFilter 路由与方法授权',
+        file: 'com.sportsvenue.user.auth.config.SecurityConfiguration',
+        desc: '按 SecurityFilterChain 集中配置的 URL 规则与 @EnableMethodSecurity 注解进行访问裁决。',
+        bullets: [
+          'POST /api/users、/api/auth/sessions、/api/auth/tokens/refresh 与健康检查 permitAll()',
+          '/api/admin/** 统一要求 hasRole(RoleCode.PLATFORM_ADMIN)，缺角色走 AccessDeniedHandler 返回 403',
+          '其余请求默认 authenticated()，未认证走 AuthenticationEntryPoint 返回 401'
+        ]
+      },
+      resolver: {
+        badge: 'MVC',
+        title: '5. CurrentUserArgumentResolver',
+        file: 'com.sportsvenue.user.auth.support.CurrentUserArgumentResolver',
+        desc: '通过 AuthWebConfiguration 注册的 Spring MVC 参数解析器，识别 @CurrentUser AuthenticatedUser 参数。',
+        bullets: [
+          '从 SecurityContextHolder.getContext().getAuthentication().getPrincipal() 提取 AuthenticatedUser',
+          '业务 Controller 无需直接调用 Spring Security API，保持 account 包零依赖 auth'
+        ]
+      },
+      controller: {
+        badge: 'Business',
+        title: '6. AccountController → AccountService',
+        file: 'com.sportsvenue.user.account.controller.AccountController / AccountService',
+        desc: '接收已注入的 AuthenticatedUser，按 currentUser.userId() 查询 user_account 最新资料并返回 UserProfile。',
+        bullets: [
+          '复用刚查出的权威 roles，避免同一次请求重复查询 user_role 表',
+          '再次核对账号为 ACTIVE 且 token_version 未变更，兜住极短并发停用窗口'
+        ]
+      },
+      resp200: {
+        badge: '200 OK',
+        title: '7. 返回 HTTP 200 ApiResult<UserProfile>',
+        file: 'com.sportsvenue.user.account.dto.UserProfile',
+        desc: '响应体统一使用 common 模块的 ApiResult，data 包含 userId（十进制字符串）、phone、nickname、accountStatus 和 roles。',
+        bullets: [
+          'userId 使用 ToStringSerializer 序列化为字符串，防前端 JS 64 位整数失精度',
+          '不含 passwordHash、tokenVersion 或 traceId'
+        ]
+      },
+      err401Token: {
+        badge: '401',
+        title: 'HTTP 401 AUTH_INVALID_TOKEN',
+        file: 'com.sportsvenue.user.auth.support.SecurityErrorResponseWriter',
+        desc: '当请求未携带 Authorization 头访问受保护接口，或 Bearer 格式非法、JWT 签名错误、算法不符、已过期时返回。',
+        bullets: [
+          '响应体：{"code":"AUTH_INVALID_TOKEN","message":"访问令牌无效或已过期","data":null}',
+          '由 JwtAuthenticationFilter 或 AuthenticationEntryPoint 统一输出'
+        ]
+      },
+      err401Stale: {
+        badge: '401',
+        title: 'HTTP 401 AUTH_SESSION_STALE',
+        file: 'com.sportsvenue.user.auth.exception.AuthSessionStaleException',
+        desc: 'JWT 本身验签合法且未过 30 分钟，但会话已被退出撤销、账号已被停用或 token_version 已递增时返回。',
+        bullets: [
+          '响应体：{"code":"AUTH_SESSION_STALE","message":"登录状态已失效，请重新登录","data":null}',
+          '提示客户端清理本地凭证并引导重新登录'
+        ]
+      },
+      err503: {
+        badge: '503',
+        title: 'HTTP 503 AUTH_STATE_UNAVAILABLE',
+        file: 'com.sportsvenue.user.auth.exception.AuthStateUnavailableException',
+        desc: '遵循安全 Fail-Closed（失败关闭）原则：当 Redis 或 MySQL 不可用、无法确认令牌是否有效时，拒绝放行。',
+        bullets: [
+          '响应体：{"code":"AUTH_STATE_UNAVAILABLE","message":"认证服务暂时不可用","data":null}',
+          '日志仅记录异常类型与必要标识，严禁输出明文令牌或密钥'
+        ]
+      },
+      err403: {
+        badge: '403',
+        title: 'HTTP 403 FORBIDDEN',
+        file: 'SecurityConfiguration#accessDeniedHandler',
+        desc: '用户已完成有效 JWT 认证，但缺少访问目标路由（如 /api/admin/**）所需的全局角色时返回。',
+        bullets: [
+          '响应体：{"code":"FORBIDDEN","message":"当前账号无权访问该资源","data":null}',
+          '清晰区分 401（身份未认证/已失效）与 403（身份有效但权限不足）'
+        ]
+      }
+    };
+
+    const SCENARIOS = [
+      {
+        id: 'ok',
+        label: '① 正常访问 /api/users/me (200)',
+        summary: 'GET /api/users/me + 合法 Bearer JWT → 200 SUCCESS',
+        active: ['client', 'jwtFilter', 'authService', 'stepJwt', 'stepRedis', 'stepDbAccount', 'stepDbRoles', 'securityContext', 'authz', 'resolver', 'controller'],
+        success: ['resp200'],
+        error: [],
+        warning: [],
+        arrows: ['client-filterChain', 'jwtFilter-authService', 'authService-securityContext', 'securityContext-authz', 'authz-mvc'],
+        focus: 'resp200'
+      },
+      {
+        id: 'public',
+        label: '② 公开接口 登录/注册 (跳过 JWT Filter)',
+        summary: 'POST /api/auth/sessions → shouldNotFilter 跳过 → permitAll() 放行',
+        active: ['client', 'jwtFilter', 'authz'],
+        success: ['resp200'],
+        error: [],
+        warning: [],
+        arrows: ['client-filterChain', 'authz-mvc'],
+        focus: 'jwtFilter'
+      },
+      {
+        id: 'invalidToken',
+        label: '③ 未带或篡改 Token (401)',
+        summary: '缺失 Authorization 或签名非法/过期 → 401 AUTH_INVALID_TOKEN',
+        active: ['client', 'jwtFilter', 'authService', 'stepJwt'],
+        success: [],
+        error: ['err401Token'],
+        warning: [],
+        arrows: ['client-filterChain', 'jwtFilter-authService'],
+        focus: 'err401Token'
+      },
+      {
+        id: 'staleSession',
+        label: '④ 已退出 / 停用 / 版本变更 (401)',
+        summary: 'Redis 撤销命中或 MySQL ACTIVE/token_version 不匹配 → 401 AUTH_SESSION_STALE',
+        active: ['client', 'jwtFilter', 'authService', 'stepJwt', 'stepRedis', 'stepDbAccount'],
+        success: [],
+        error: ['err401Stale'],
+        warning: [],
+        arrows: ['client-filterChain', 'jwtFilter-authService'],
+        focus: 'err401Stale'
+      },
+      {
+        id: 'forbidden',
+        label: '⑤ 普通用户访问 /api/admin/** (403)',
+        summary: '认证通过（仅有 ROLE_USER）→ AuthorizationFilter 拦截 → 403 FORBIDDEN',
+        active: ['client', 'jwtFilter', 'authService', 'stepJwt', 'stepRedis', 'stepDbAccount', 'stepDbRoles', 'securityContext', 'authz'],
+        success: [],
+        error: ['err403'],
+        warning: [],
+        arrows: ['client-filterChain', 'jwtFilter-authService', 'authService-securityContext', 'securityContext-authz'],
+        focus: 'err403'
+      },
+      {
+        id: 'unavailable',
+        label: '⑥ Redis / MySQL 故障 (503 Fail-Closed)',
+        summary: '无法校验撤销状态或账号状态 → 失败关闭 503 AUTH_STATE_UNAVAILABLE',
+        active: ['client', 'jwtFilter', 'authService', 'stepJwt', 'stepRedis', 'stepDbAccount'],
+        success: [],
+        error: [],
+        warning: ['err503'],
+        arrows: ['client-filterChain', 'jwtFilter-authService'],
+        focus: 'err503'
+      }
+    ];
+
+    const scenarioBar = document.getElementById('scenarioBar');
+    const scenarioSummary = document.getElementById('scenarioSummary');
+    const allNodes = document.querySelectorAll('[data-node]');
+    const allArrows = document.querySelectorAll('[data-arrow]');
+    const themeToggle = document.getElementById('themeToggle');
+
+    function selectNode(nodeId) {
+      const info = NODE_INFO[nodeId];
+      if (!info) return;
+      allNodes.forEach(el => el.classList.toggle('node-selected', el.dataset.node === nodeId));
+      document.getElementById('detailBadge').textContent = info.badge;
+      document.getElementById('detailTitle').textContent = info.title;
+      document.getElementById('detailFile').textContent = info.file;
+      document.getElementById('detailDesc').textContent = info.desc;
+      const ul = document.getElementById('detailBullets');
+      ul.innerHTML = '';
+      info.bullets.forEach(text => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        ul.appendChild(li);
+      });
+    }
+
+    function applyScenario(scenarioId) {
+      const sc = SCENARIOS.find(s => s.id === scenarioId) || SCENARIOS[0];
+      scenarioSummary.textContent = sc.summary;
+
+      document.querySelectorAll('.scenario-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.scenario === sc.id);
+      });
+
+      allNodes.forEach(el => {
+        const id = el.dataset.node;
+        el.classList.remove('node-dim', 'node-active', 'node-success', 'node-error', 'node-warning');
+        if (sc.success.includes(id)) {
+          el.classList.add('node-success');
+        } else if (sc.error.includes(id)) {
+          el.classList.add('node-error');
+        } else if (sc.warning.includes(id)) {
+          el.classList.add('node-warning');
+        } else if (sc.active.includes(id)) {
+          el.classList.add('node-active');
+        } else {
+          el.classList.add('node-dim');
+        }
+      });
+
+      allArrows.forEach(el => {
+        el.classList.toggle('arrow-dim', !sc.arrows.includes(el.dataset.arrow));
+      });
+
+      selectNode(sc.focus);
+    }
+
+    SCENARIOS.forEach(sc => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.scenario = sc.id;
+      btn.textContent = sc.label;
+      btn.className = 'scenario-btn';
+      btn.addEventListener('click', () => applyScenario(sc.id));
+      scenarioBar.appendChild(btn);
+    });
+
+    allNodes.forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectNode(el.dataset.node);
+      });
+    });
+
+    themeToggle.addEventListener('click', () => {
+      const html = document.documentElement;
+      const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      html.setAttribute('data-theme', next);
+      themeToggle.textContent = next === 'dark' ? '切换浅色主题' : '切换深色主题';
+    });
+
+    applyScenario('ok');
+  </script>
+</body>
+</html>

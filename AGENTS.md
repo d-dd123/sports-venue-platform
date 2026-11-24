@@ -63,9 +63,9 @@ com.sportsvenue.<service>
 ## 当前状态
 
 - 四个业务服务和 `common` 模块已建立，使用 Java 21、Spring Boot 3.5.3。`common` 当前提供 `ApiResult<T>`，user-service 已依赖该模块。
-- user-service 已实现 `POST /api/users` 注册和 `POST /api/auth/sessions` 登录，包括 DTO 校验、MyBatis-Plus 读写账号和 USER 角色、JWT 签发及 Redis refresh session 创建；两者共用 `AuthResult` / `UserProfile` 响应模型。其他业务接口仍待开发。包结构已按“包与类管理规则”重构。
+- user-service 已实现 `POST /api/users` 注册、`POST /api/auth/sessions` 登录和 `GET /api/users/me` 查看当前用户资料，并已接入基于 Spring Security Filter Chain 的无状态 JWT 权威鉴权（`JwtAuthenticationFilter`、`AccessTokenAuthService`、`SecurityContextHolder` 与 `@CurrentUser` 参数注入）；注册与登录共用 `AuthResult` / `UserProfile` 响应模型。刷新令牌轮换、退出会话及其他业务接口仍待开发。包结构已按“包与类管理规则”重构。
 - 需求文档已精简合并为 `docs/requirements/01-项目需求.md`；架构文档仅维护整体架构、服务职责、数据归属和协作边界。旧需求分册及重复的 user-service 认证设计说明已删除；接口契约以各服务 OpenAPI YAML 为准。核心数据模型、数据库文件和注册流程图保留。
 - 账号权限决策：公开注册只授予 USER；商家用户申请 venue-service 主体并经平台审核，获批后激活 user-service OWNER 成员关系；商家仍保留 USER 能力。首个 PLATFORM_ADMIN 由系统初始化创建，后续管理员由现有管理员授权。商家申请/审核及管理员授权的 OpenAPI 契约已补充，新增接口尚未实现。
 - 本机 MySQL 8.0.46 已建立四个 schema、合计 27 张表；`USER` 和 `PLATFORM_ADMIN` 角色已初始化，没有示例用户或商家。
 - 本机 user schema 的昵称、`token_version` 和手机号字段更新已执行。对应增量脚本在 `database/migrations/`，均为有前置检查要求的历史脚本；不要重复执行，也不要重建 schema/表或清空数据。`CREATE TABLE IF NOT EXISTS` 不会迁移已有表结构。
-- 最近验证：`mvn -o clean verify` 通过，user-service 4 个单元测试通过（昵称生成、密码摘要、`UserProfile` 的 userId 字符串序列化）。重构后尚未重新启动服务做接口联调。
+- 最近验证：登录接口已完成本地联调；`mvn clean verify` 通过，user-service 4 个单元测试通过（昵称生成、密码摘要、`UserProfile` 的 userId 字符串序列化）。Spring Security 鉴权改造与 `GET /api/users/me` 待本地启动联调。
