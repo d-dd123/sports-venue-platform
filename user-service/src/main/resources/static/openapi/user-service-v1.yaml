@@ -101,8 +101,8 @@ paths:
       operationId: refreshTokens
       summary: 轮换刷新令牌并签发新的访问令牌
       description: |
-        v1.0 refresh token 为不透明值，有效期 7 天，每次成功刷新后仅可使用一次并立即轮换。Redis 会话只保存摘要；轮换不会延长 session 的绝对截止时间。重复使用旧 token 会被拒绝。若轮换后响应丢失，客户端必须重新登录。
-        此操作不支持重试幂等。签发令牌前，user-service 从数据库读取当前账号状态、token_version 和角色，并将 token_version 与 session 的 token_version_at_issue 比较。账号不存在、已停用或版本不匹配时，撤销整个 session family，并返回 401 AUTH_SESSION_STALE；响应中不得包含新令牌。刷新凭据通过 JSON 请求体传递。
+        v1.0 refresh token 为不透明值，有效期 7 天，每次成功刷新后仅可使用一次并立即轮换。Redis 会话只保存摘要；轮换保持原 sid 与绝对截止时间不变，仅替换新旧 refresh token 映射。重复使用旧 token 会被拒绝；刷新后旧访问令牌可继续使用至其自身 JWT 过期。若轮换后响应丢失，客户端必须重新登录。
+        此操作不支持重试幂等。签发令牌前，user-service 从数据库读取当前账号状态、token_version 和角色，并将 token_version 与 session 的 token_version_at_issue 比较。账号不存在、已停用或版本不匹配时，删除当前会话并返回 401 AUTH_SESSION_STALE；响应中不得包含新令牌。刷新凭据通过 JSON 请求体传递。
       security: []
       requestBody:
         required: true
@@ -133,7 +133,7 @@ paths:
       tags: [认证]
       operationId: revokeCurrentSession
       summary: 退出当前 session
-      description: 撤销当前 sid 及其刷新凭据，使该 sid 签发的所有访问令牌立即失效。sid 撤销标记保留至该 session 最近签发的访问令牌 exp；当前 jti 也会被拒绝至其 exp。重复退出已撤销的 session 不产生额外影响。Redis 或认证状态不可用时必须失败关闭，不得返回退出成功。
+      description: 原子删除当前 sid 对应的 Redis Session 及其刷新凭据映射，使该会话此前签发的访问令牌因 Session 不存在而立即失效，不影响同一用户的其他设备会话。重复退出不存在的 session 幂等返回 204。Redis 不可用时必须失败关闭，不得返回退出成功。
       security:
         - userBearerAuth: []
       x-requirement-ids: [USR-002]

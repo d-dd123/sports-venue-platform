@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>user-service 用户注册交互式流程图</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-inner: #0e1420;
+      --border: #243045;
+      --border-dashed: #32415c;
+      --text: #e6edf7;
+      --text-muted: #93a3bc;
+      --code: #7dd3fc;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+      --accent: #a855f7;
+      --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-inner: #f8fafc;
+      --border: #d8e0ec;
+      --border-dashed: #b8c5da;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --code: #0369a1;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+      --accent: #7c3aed;
+      --shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 24px 20px 36px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--code);
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .pill {
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .theme-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--primary);
+      transform: translateY(-1px);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .scenario-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .scenario-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .scenario-summary {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    .scenario-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .scenario-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-inner);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .scenario-btn:hover { border-color: var(--primary); }
+
+    .scenario-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+      font-weight: 500;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (min-width: 960px) {
+      .main-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(300px, 4fr);
+      }
+    }
+
+    .diagram-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .center-row {
+      display: flex;
+      justify-content: center;
+    }
+
+    .arrow-line {
+      display: flex;
+      justify-content: center;
+      color: var(--text-muted);
+      transition: opacity 0.2s ease;
+    }
+
+    .arrow-dim { opacity: 0.2; }
+
+    .layer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .layer-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .dot-primary { background: var(--primary); }
+    .dot-success { background: var(--success); }
+
+    .mono-muted {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .split-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    @media (min-width: 720px) {
+      .split-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(210px, 4fr);
+      }
+    }
+
+    .pipeline {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .substeps-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    @media (min-width: 560px) {
+      .substeps-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .error-rail {
+      background: var(--surface-inner);
+      border: 1px dashed var(--border-dashed);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .error-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .flow-node {
+      width: 100%;
+      text-align: left;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 12px;
+      color: var(--text);
+      font-family: inherit;
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.2s ease, border-color 0.2s ease;
+    }
+
+    .flow-node.client-node {
+      max-width: 520px;
+      background: var(--surface);
+    }
+
+    .flow-node.sub-node,
+    .flow-node.err-node {
+      background: var(--surface);
+      padding: 9px 10px;
+    }
+
+    .flow-node:hover { transform: translateY(-1px); }
+
+    .node-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .node-title {
+      font-weight: 600;
+      font-size: 13.5px;
+    }
+
+    .node-sub-title {
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .node-desc {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .node-dim { opacity: 0.3; }
+
+    .node-active {
+      opacity: 1;
+      border-color: var(--primary) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 55%, transparent);
+    }
+
+    .node-success {
+      opacity: 1;
+      border-color: var(--success) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 55%, transparent);
+    }
+
+    .node-error {
+      opacity: 1;
+      border-color: var(--error) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 55%, transparent);
+    }
+
+    .node-warning {
+      opacity: 1;
+      border-color: var(--warning) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 55%, transparent);
+    }
+
+    .node-selected {
+      outline: 2px dashed var(--accent);
+      outline-offset: 2px;
+    }
+
+    .text-success { color: var(--success); }
+    .text-error { color: var(--error); }
+    .text-warning { color: var(--warning); }
+
+    .inspector-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    @media (min-width: 960px) {
+      .inspector-col {
+        position: sticky;
+        top: 18px;
+      }
+    }
+
+    .detail-title {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .detail-file {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--code);
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      word-break: break-all;
+      margin-bottom: 10px;
+    }
+
+    .detail-desc {
+      margin: 0 0 12px;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--text);
+    }
+
+    .detail-list-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .detail-bullets {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      line-height: 1.5;
+    }
+
+    .dep-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .dep-box strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <header class="header">
+      <div>
+        <div class="header-meta">
+          <span class="pill">user-service</span>
+          <span>POST /api/users · MySQL 事务 + Redis 会话补偿</span>
+        </div>
+        <h1>用户注册交互式流程图</h1>
+      </div>
+      <div class="header-actions">
+        <span class="hint">点击场景切换路径 · 点击节点查看实现细节</span>
+        <button type="button" id="themeToggle" class="theme-btn">切换浅色主题</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="scenario-header">
+        <span class="scenario-title">模拟请求场景（一键高亮执行路径）</span>
+        <span id="scenarioSummary" class="scenario-summary"></span>
+      </div>
+      <div class="scenario-bar" id="scenarioBar"></div>
+    </section>
+
+    <div class="main-grid">
+
+      <div class="diagram-col">
+        <!-- Client -->
+        <div class="center-row">
+          <button type="button" data-node="client" class="flow-node client-node">
+            <div class="node-head">
+              <span class="node-title">0. 客户端注册请求</span>
+              <span class="pill">Public API</span>
+            </div>
+            <p class="node-desc">
+              发送 <code>POST /api/users</code>，提交 <code>phone</code>、<code>password</code> 与可选 <code>nickname</code>（公开接口跳过 JWT Filter）
+            </p>
+          </button>
+        </div>
+
+        <div class="arrow-line" data-arrow="client-mvc">
+          <svg width="24" height="20" viewBox="0 0 24 20">
+            <line x1="12" y1="0" x2="12" y2="14" stroke="currentColor" stroke-width="2" />
+            <polygon points="7,12 17,12 12,19" fill="currentColor" />
+          </svg>
+        </div>
+
+        <!-- Controller & Transaction Pipeline -->
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-primary"></span>
+              <span>参数校验与注册事务编排（MySQL + Redis 跨存储补偿）</span>
+            </div>
+            <span class="mono-muted">@Transactional(rollbackFor = Exception.class)</span>
+          </div>
+
+          <div class="split-grid">
+            <div class="pipeline">
+              <button type="button" data-node="controller" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">1. UserRegistrationController 参数校验</span>
+                  <span class="mono-muted">@Valid RegisterRequest</span>
+                </div>
+                <p class="node-desc">
+                  校验 11 位数字手机号、密码至少 8 字符且 UTF-8 ≤ 72 字节、昵称 2–32 code point；不通过直接拦截。
+                </p>
+              </button>
+
+              <div class="arrow-line" data-arrow="controller-tx">
+                <svg width="24" height="16" viewBox="0 0 24 16">
+                  <line x1="12" y1="0" x2="12" y2="10" stroke="currentColor" stroke-width="2" />
+                  <polygon points="7,8 17,8 12,15" fill="currentColor" />
+                </svg>
+              </div>
+
+              <div data-node="txService" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">2. RegistrationService 本地事务写入</span>
+                  <span class="mono-muted">auth.service</span>
+                </div>
+                <div class="substeps-grid">
+                  <button type="button" data-node="stepRole" class="flow-node sub-node">
+                    <div class="node-sub-title">① 查询 ACTIVE USER 角色</div>
+                    <p class="node-desc">RoleMapper 查唯一生效 USER 字典行</p>
+                  </button>
+                  <button type="button" data-node="stepPrep" class="flow-node sub-node">
+                    <div class="node-sub-title">② 生成昵称与 BCrypt 摘要</div>
+                    <p class="node-desc">缺省生成 用户+8位hex；BCrypt cost 10</p>
+                  </button>
+                  <button type="button" data-node="stepAccount" class="flow-node sub-node">
+                    <div class="node-sub-title">③ 插入 user_account</div>
+                    <p class="node-desc">ASSIGN_ID 主键；uk_user_account_phone 防重</p>
+                  </button>
+                  <button type="button" data-node="stepAssign" class="flow-node sub-node">
+                    <div class="node-sub-title">④ 插入 user_role 分配</div>
+                    <p class="node-desc">公开注册仅授予 USER，不写审计表</p>
+                  </button>
+                </div>
+              </div>
+
+              <div class="arrow-line" data-arrow="tx-redis">
+                <svg width="24" height="16" viewBox="0 0 24 16">
+                  <line x1="12" y1="0" x2="12" y2="10" stroke="currentColor" stroke-width="2" />
+                  <polygon points="7,8 17,8 12,15" fill="currentColor" />
+                </svg>
+              </div>
+
+              <button type="button" data-node="redisCreate" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">3. RefreshSessionService.create（签发并写 Redis）</span>
+                  <span class="mono-muted">TTL 7 天</span>
+                </div>
+                <p class="node-desc">
+                  签发 30 分钟 HS256 JWT，计算 32 字节 refresh token 的 SHA-256 摘要，写入 <code>auth:session:{sid}</code> 与 <code>auth:refresh:{refreshHash}</code>（失败自动清理并回滚事务）。
+                </p>
+              </button>
+
+              <div class="arrow-line" data-arrow="redis-sync">
+                <svg width="24" height="16" viewBox="0 0 24 16">
+                  <line x1="12" y1="0" x2="12" y2="10" stroke="currentColor" stroke-width="2" />
+                  <polygon points="7,8 17,8 12,15" fill="currentColor" />
+                </svg>
+              </div>
+
+              <button type="button" data-node="txCommit" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">4. 注册事务同步器 &amp; 提交 MySQL 事务</span>
+                  <span class="mono-muted">TransactionSynchronization</span>
+                </div>
+                <p class="node-desc">
+                  注册 <code>afterCompletion</code>：仅当 MySQL 最终 <code>STATUS_COMMITTED</code> 时保留 Redis 会话；若提交失败则补偿删除已创建的 session 与 refresh 键。
+                </p>
+              </button>
+            </div>
+
+            <!-- Error Rail -->
+            <aside class="error-rail">
+              <div>
+                <div class="node-sub-title" style="color: var(--text-muted); margin-bottom: 6px;">异常出口（统一 ApiResult）</div>
+                <p class="node-desc" style="margin-top: 0;">
+                  由 <code>ApiExceptionHandler</code> 统一转换为标准失败体，<code>data = null</code>，严禁泄露密码或摘要。
+                </p>
+              </div>
+              <div class="error-list">
+                <button type="button" data-node="err400" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 400</span>
+                    <span class="mono-muted">VALIDATION_ERROR</span>
+                  </div>
+                  <p class="node-desc">手机号、密码字节数或昵称格式不合法（含 details）</p>
+                </button>
+                <button type="button" data-node="err409" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 409</span>
+                    <span class="mono-muted">USER_PHONE_TAKEN</span>
+                  </div>
+                  <p class="node-desc">并发或重复注册同一手机号，触发唯一键冲突</p>
+                </button>
+                <button type="button" data-node="err503" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-warning">HTTP 503</span>
+                    <span class="mono-muted">AUTH_STATE_UNAVAILABLE</span>
+                  </div>
+                  <p class="node-desc">Redis 会话写入失败，清理已写键并回滚 MySQL</p>
+                </button>
+                <button type="button" data-node="err500" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 500</span>
+                    <span class="mono-muted">INTERNAL_ERROR / ROLE</span>
+                  </div>
+                  <p class="node-desc">缺少 ACTIVE USER 角色或 MySQL 事务提交失败</p>
+                </button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <div class="arrow-line" data-arrow="commit-resp">
+          <svg width="24" height="20" viewBox="0 0 24 20">
+            <line x1="12" y1="0" x2="12" y2="14" stroke="currentColor" stroke-width="2" />
+            <polygon points="7,12 17,12 12,19" fill="currentColor" />
+          </svg>
+        </div>
+
+        <!-- Success Output -->
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-success"></span>
+              <span>HTTP 响应（自动登录态）</span>
+            </div>
+            <span class="mono-muted">201 Created</span>
+          </div>
+          <button type="button" data-node="resp201" class="flow-node">
+            <div class="node-head">
+              <span class="node-title text-success">5. 返回 HTTP 201 ApiResult&lt;AuthResult&gt;</span>
+              <span class="mono-muted">UserProfile + TokenPair</span>
+            </div>
+            <p class="node-desc">
+              返回 <code>user</code>（<code>userId</code> 字符串化、<code>roles = ["USER"]</code>）与 <code>tokens</code>（30 分钟 JWT + 7 天刷新令牌），不含 <code>passwordHash</code> 与 <code>traceId</code>。
+            </p>
+          </button>
+        </section>
+      </div>
+
+      <!-- Inspector -->
+      <aside class="inspector-col">
+        <section class="card">
+          <div class="layer-head">
+            <span class="node-title">节点实现详情</span>
+            <span id="detailBadge" class="pill"></span>
+          </div>
+          <h2 id="detailTitle" class="detail-title"></h2>
+          <div id="detailFile" class="detail-file"></div>
+          <p id="detailDesc" class="detail-desc"></p>
+          <div class="detail-list-label">关键要点</div>
+          <ul id="detailBullets" class="detail-bullets"></ul>
+        </section>
+
+        <section class="card">
+          <div class="node-title" style="margin-bottom: 10px;">包依赖单向边界 &amp; Redis Key</div>
+          <div class="dep-box">
+            <div><strong>auth.*</strong> → shared, security, account, role</div>
+            <div><strong>security.*</strong> → shared（无业务包依赖）</div>
+            <div><strong>Redis Key</strong> → 仅 auth:session:{sid} 与 auth:refresh:{hash}</div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const NODE_INFO = {
+      client: {
+        badge: 'HTTP 入口',
+        title: '0. 客户端注册请求',
+        file: 'POST /api/users  |  Content-Type: application/json',
+        desc: '未登录用户提交手机号、密码和可选昵称完成普通用户注册。SecurityConfiguration 与 JwtAuthenticationFilter 均放行该端点。',
+        bullets: [
+          '公开注册仅授予 USER 角色，商家主体需后续单独申请审核',
+          '重复提交同一手机号不保证幂等返回原 session，不确定结果应转登录'
+        ]
+      },
+      controller: {
+        badge: 'Controller',
+        title: '1. UserRegistrationController 参数校验',
+        file: 'com.sportsvenue.user.auth.controller.UserRegistrationController',
+        desc: '接收 RegisterRequest 并触发 Jakarta Bean Validation 校验，校验失败不进入 Service 与数据库事务。',
+        bullets: [
+          'phone：必须为 11 位 ASCII 数字（^[0-9]{11}$）',
+          'password：至少 8 个 Unicode code point 且 UTF-8 字节长度 ≤ 72（防 BCrypt 静默截断）',
+          'nickname：可省略或 null；提供时需满足 2–32 code point，仅允许字母/数字/下划线/连字符',
+          'RegisterRequest 不生成 toString，避免明文密码落盘日志'
+        ]
+      },
+      txService: {
+        badge: 'Transaction',
+        title: '2. RegistrationService 本地事务编排',
+        file: 'com.sportsvenue.user.auth.service.RegistrationService#register',
+        desc: '在单一 MySQL 本地事务内完成角色查询、账号创建、角色分配，并衔接 Redis 会话创建与事务提交后置补偿。',
+        bullets: [
+          '标注 @Transactional(rollbackFor = Exception.class)，任一数据库或 Redis 异常整体回滚',
+          '普通自助注册不写 admin_audit_log'
+        ]
+      },
+      stepRole: {
+        badge: 'Step ①',
+        title: '查询 ACTIVE USER 角色字典',
+        file: 'com.sportsvenue.user.role.mapper.RoleMapper',
+        desc: '查询本地 role 表中 role_code = USER 且 role_status = ACTIVE 的角色记录。',
+        bullets: [
+          '若角色字典未初始化或被停用，抛出 UserRoleUnavailableException',
+          '此时未创建账号行，事务安全终止'
+        ]
+      },
+      stepPrep: {
+        badge: 'Step ②',
+        title: '生成默认昵称与 BCrypt 摘要',
+        file: 'DefaultNicknameGenerator / PasswordHasher',
+        desc: '当请求未提供 nickname 时，用 SecureRandom 生成“用户”+ 8 位小写十六进制字符（允许重复）；密码采用 BCrypt cost 10 哈希。',
+        bullets: [
+          '昵称共 10 个 Unicode code point，符合格式校验规则',
+          'PasswordHasher 二次兜底校验密码长度与 72 字节 UTF-8 上限'
+        ]
+      },
+      stepAccount: {
+        badge: 'Step ③',
+        title: '插入 user_account 账号记录',
+        file: 'com.sportsvenue.user.account.mapper.UserAccountMapper',
+        desc: '构造初始状态为 ACTIVE、token_version = 0 的账号实体，通过 MyBatis-Plus ASSIGN_ID 生成 64 位整数主键并写入 MySQL。',
+        bullets: [
+          '并发注册同一手机号时，由数据库唯一约束 uk_user_account_phone 裁决',
+          '捕获 DuplicateKeyException 且匹配 uk_user_account_phone 时转为 409 USER_PHONE_TAKEN'
+        ]
+      },
+      stepAssign: {
+        badge: 'Step ④',
+        title: '插入 user_role 角色分配',
+        file: 'com.sportsvenue.user.role.mapper.UserRoleMapper',
+        desc: '在同一 MySQL 事务内写入 user_id 与 USER role_id 的 ACTIVE 分配记录。',
+        bullets: [
+          '保证账号与基础 USER 角色同成同败，不产生无角色账号',
+          '若插入失败抛出运行时异常，自动回滚账号写入'
+        ]
+      },
+      redisCreate: {
+        badge: 'Redis',
+        title: '3. RefreshSessionService.create',
+        file: 'com.sportsvenue.user.security.session.RefreshSessionService#create',
+        desc: '注册成功后自动签发登录凭证：生成独立 sid、32 字节随机 Refresh Token（仅存 SHA-256 摘要）及 30 分钟 HS256 Access Token。',
+        bullets: [
+          '仅写入 auth:session:{sid} 与 auth:refresh:{refreshHash} 两项键，TTL 均为 7 天',
+          '第一版不写 auth:user-sessions:{userId} 集合索引，也不写任何撤销标记',
+          '写入失败时尽力清理已写键并抛出 RefreshSessionUnavailableException（503），触发 MySQL 回滚'
+        ]
+      },
+      txCommit: {
+        badge: 'Commit',
+        title: '4. TransactionSynchronization 补偿与事务提交',
+        file: 'org.springframework.transaction.support.TransactionSynchronizationManager',
+        desc: '在 Redis 会话写入成功后注册事务同步回调，兜底处理“Redis 成功但 MySQL 最终 COMMIT 失败”的跨存储不一致场景。',
+        bullets: [
+          'afterCompletion 中若 status != STATUS_COMMITTED，调用 removeCreatedSession 清理 session 与 refresh 键',
+          'Redis TTL 7 天同时作为进程突发宕机时的最终兜底清理'
+        ]
+      },
+      resp201: {
+        badge: '201 Created',
+        title: '5. 返回 HTTP 201 ApiResult<AuthResult>',
+        file: 'com.sportsvenue.user.auth.dto.AuthResult',
+        desc: 'MySQL 事务提交成功后，返回 201 Created 及统一成功包装体，客户端直接进入已登录状态。',
+        bullets: [
+          '复用与登录完全一致的 AuthResult(UserProfile, TokenPair) 模型',
+          'UserProfile.userId 序列化为十进制字符串，不含 passwordHash 与 traceId'
+        ]
+      },
+      err400: {
+        badge: '400',
+        title: 'HTTP 400 VALIDATION_ERROR',
+        file: 'com.sportsvenue.user.shared.web.ApiExceptionHandler',
+        desc: 'Bean Validation 或 JSON 格式解析失败时直接拦截返回 400，不携带被拒绝的明文密码。',
+        bullets: [
+          '携带 details 字段级错误数组（field, code, message）',
+          'data 固定为 null'
+        ]
+      },
+      err409: {
+        badge: '409',
+        title: 'HTTP 409 USER_PHONE_TAKEN',
+        file: 'com.sportsvenue.user.account.exception.PhoneAlreadyRegisteredException',
+        desc: '数据库 uk_user_account_phone 唯一键冲突时返回 409 Conflict。',
+        bullets: [
+          '响应体：{"code":"USER_PHONE_TAKEN","message":"手机号已注册","data":null}',
+          '并发请求注册同一手机号时，仅一方成功，其余全部返回 409'
+        ]
+      },
+      err503: {
+        badge: '503',
+        title: 'HTTP 503 AUTH_STATE_UNAVAILABLE',
+        file: 'com.sportsvenue.user.security.session.RefreshSessionUnavailableException',
+        desc: 'Redis 写入会话失败时尽力删除本次残留键，并向外抛出异常使 MySQL 注册事务回滚。',
+        bullets: [
+          '确保绝不会出现“数据库已落盘用户但未发放有效会话却报错”的分裂状态',
+          '日志仅记录 sessionId 与异常类型'
+        ]
+      },
+      err500: {
+        badge: '500',
+        title: 'HTTP 500 服务端错误',
+        file: 'UserRoleUnavailableException / ApiExceptionHandler',
+        desc: '当系统缺少 ACTIVE USER 角色，或 MySQL 提交阶段发生非预期异常时返回 500。',
+        bullets: [
+          '若 Redis 已先写入，TransactionSynchronization.afterCompletion 会补偿删除对应的 session 与 refresh 键',
+          '不向客户端暴露 SQL 参数或异常堆栈'
+        ]
+      }
+    };
+
+    const SCENARIOS = [
+      {
+        id: 'ok',
+        label: '① 正常注册并自动登录 (201)',
+        summary: 'POST /api/users → 校验通过 → MySQL 落盘账号与 USER 角色 → 写 Redis 两键 → 201 Created',
+        active: ['client', 'controller', 'txService', 'stepRole', 'stepPrep', 'stepAccount', 'stepAssign', 'redisCreate', 'txCommit'],
+        success: ['resp201'],
+        error: [],
+        warning: [],
+        arrows: ['client-mvc', 'controller-tx', 'tx-redis', 'redis-sync', 'commit-resp'],
+        focus: 'resp201'
+      },
+      {
+        id: 'badReq',
+        label: '② 参数校验失败 (400)',
+        summary: '手机号格式或密码 UTF-8 超 72 字节 → Bean Validation 拒绝 → 400 VALIDATION_ERROR',
+        active: ['client', 'controller'],
+        success: [],
+        error: ['err400'],
+        warning: [],
+        arrows: ['client-mvc'],
+        focus: 'err400'
+      },
+      {
+        id: 'phoneTaken',
+        label: '③ 手机号已注册/并发冲突 (409)',
+        summary: 'uk_user_account_phone 唯一键冲突 → 事务回滚 → 409 USER_PHONE_TAKEN',
+        active: ['client', 'controller', 'txService', 'stepRole', 'stepPrep', 'stepAccount'],
+        success: [],
+        error: ['err409'],
+        warning: [],
+        arrows: ['client-mvc', 'controller-tx'],
+        focus: 'err409'
+      },
+      {
+        id: 'noRole',
+        label: '④ 缺少 ACTIVE USER 角色 (500)',
+        summary: 'RoleMapper 未查到有效 USER 字典 → UserRoleUnavailableException → 500',
+        active: ['client', 'controller', 'txService', 'stepRole'],
+        success: [],
+        error: ['err500'],
+        warning: [],
+        arrows: ['client-mvc', 'controller-tx'],
+        focus: 'err500'
+      },
+      {
+        id: 'redisFail',
+        label: '⑤ Redis 会话写入失败 (503 回滚)',
+        summary: 'RefreshSessionService 清理残留键并抛 503 → MySQL 注册事务整体回滚',
+        active: ['client', 'controller', 'txService', 'stepRole', 'stepPrep', 'stepAccount', 'stepAssign', 'redisCreate'],
+        success: [],
+        error: [],
+        warning: ['err503'],
+        arrows: ['client-mvc', 'controller-tx', 'tx-redis'],
+        focus: 'err503'
+      },
+      {
+        id: 'commitFail',
+        label: '⑥ MySQL 提交失败触发补偿 (500)',
+        summary: 'Redis 写入后 MySQL COMMIT 异常 → afterCompletion 补偿删 Redis 两键 → 500 INTERNAL_ERROR',
+        active: ['client', 'controller', 'txService', 'stepRole', 'stepPrep', 'stepAccount', 'stepAssign', 'redisCreate', 'txCommit'],
+        success: [],
+        error: ['err500'],
+        warning: [],
+        arrows: ['client-mvc', 'controller-tx', 'tx-redis', 'redis-sync'],
+        focus: 'txCommit'
+      }
+    ];
+
+    const scenarioBar = document.getElementById('scenarioBar');
+    const scenarioSummary = document.getElementById('scenarioSummary');
+    const allNodes = document.querySelectorAll('[data-node]');
+    const allArrows = document.querySelectorAll('[data-arrow]');
+    const themeToggle = document.getElementById('themeToggle');
+
+    function selectNode(nodeId) {
+      const info = NODE_INFO[nodeId];
+      if (!info) return;
+      allNodes.forEach(el => el.classList.toggle('node-selected', el.dataset.node === nodeId));
+      document.getElementById('detailBadge').textContent = info.badge;
+      document.getElementById('detailTitle').textContent = info.title;
+      document.getElementById('detailFile').textContent = info.file;
+      document.getElementById('detailDesc').textContent = info.desc;
+      const ul = document.getElementById('detailBullets');
+      ul.innerHTML = '';
+      info.bullets.forEach(text => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        ul.appendChild(li);
+      });
+    }
+
+    function applyScenario(scenarioId) {
+      const sc = SCENARIOS.find(s => s.id === scenarioId) || SCENARIOS[0];
+      scenarioSummary.textContent = sc.summary;
+
+      document.querySelectorAll('.scenario-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.scenario === sc.id);
+      });
+
+      allNodes.forEach(el => {
+        const id = el.dataset.node;
+        el.classList.remove('node-dim', 'node-active', 'node-success', 'node-error', 'node-warning');
+        if (sc.success.includes(id)) {
+          el.classList.add('node-success');
+        } else if (sc.error.includes(id)) {
+          el.classList.add('node-error');
+        } else if (sc.warning.includes(id)) {
+          el.classList.add('node-warning');
+        } else if (sc.active.includes(id)) {
+          el.classList.add('node-active');
+        } else {
+          el.classList.add('node-dim');
+        }
+      });
+
+      allArrows.forEach(el => {
+        el.classList.toggle('arrow-dim', !sc.arrows.includes(el.dataset.arrow));
+      });
+
+      selectNode(sc.focus);
+    }
+
+    SCENARIOS.forEach(sc => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.scenario = sc.id;
+      btn.textContent = sc.label;
+      btn.className = 'scenario-btn';
+      btn.addEventListener('click', () => applyScenario(sc.id));
+      scenarioBar.appendChild(btn);
+    });
+
+    allNodes.forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectNode(el.dataset.node);
+      });
+    });
+
+    themeToggle.addEventListener('click', () => {
+      const html = document.documentElement;
+      const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      html.setAttribute('data-theme', next);
+      themeToggle.textContent = next === 'dark' ? '切换浅色主题' : '切换深色主题';
+    });
+
+    applyScenario('ok');
+  </script>
+</body>
+</html>

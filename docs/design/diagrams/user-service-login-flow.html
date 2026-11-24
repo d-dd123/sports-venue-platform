@@ -1,0 +1,956 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>user-service 用户登录交互式流程图</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-inner: #0e1420;
+      --border: #243045;
+      --border-dashed: #32415c;
+      --text: #e6edf7;
+      --text-muted: #93a3bc;
+      --code: #7dd3fc;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+      --accent: #a855f7;
+      --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-inner: #f8fafc;
+      --border: #d8e0ec;
+      --border-dashed: #b8c5da;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --code: #0369a1;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+      --accent: #7c3aed;
+      --shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 24px 20px 36px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--code);
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .pill {
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .theme-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--primary);
+      transform: translateY(-1px);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .scenario-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .scenario-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .scenario-summary {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    .scenario-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .scenario-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-inner);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .scenario-btn:hover { border-color: var(--primary); }
+
+    .scenario-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+      font-weight: 500;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (min-width: 960px) {
+      .main-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(300px, 4fr);
+      }
+    }
+
+    .diagram-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .center-row {
+      display: flex;
+      justify-content: center;
+    }
+
+    .arrow-line {
+      display: flex;
+      justify-content: center;
+      color: var(--text-muted);
+      transition: opacity 0.2s ease;
+    }
+
+    .arrow-dim { opacity: 0.2; }
+
+    .layer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .layer-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .dot-primary { background: var(--primary); }
+    .dot-success { background: var(--success); }
+
+    .mono-muted {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .split-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    @media (min-width: 720px) {
+      .split-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(210px, 4fr);
+      }
+    }
+
+    .pipeline {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .substeps-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    @media (min-width: 560px) {
+      .substeps-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .error-rail {
+      background: var(--surface-inner);
+      border: 1px dashed var(--border-dashed);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .error-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .flow-node {
+      width: 100%;
+      text-align: left;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 12px;
+      color: var(--text);
+      font-family: inherit;
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.2s ease, border-color 0.2s ease;
+    }
+
+    .flow-node.client-node {
+      max-width: 520px;
+      background: var(--surface);
+    }
+
+    .flow-node.sub-node,
+    .flow-node.err-node {
+      background: var(--surface);
+      padding: 9px 10px;
+    }
+
+    .flow-node:hover { transform: translateY(-1px); }
+
+    .node-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .node-title {
+      font-weight: 600;
+      font-size: 13.5px;
+    }
+
+    .node-sub-title {
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .node-desc {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .node-dim { opacity: 0.3; }
+
+    .node-active {
+      opacity: 1;
+      border-color: var(--primary) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 55%, transparent);
+    }
+
+    .node-success {
+      opacity: 1;
+      border-color: var(--success) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 55%, transparent);
+    }
+
+    .node-error {
+      opacity: 1;
+      border-color: var(--error) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 55%, transparent);
+    }
+
+    .node-warning {
+      opacity: 1;
+      border-color: var(--warning) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 55%, transparent);
+    }
+
+    .node-selected {
+      outline: 2px dashed var(--accent);
+      outline-offset: 2px;
+    }
+
+    .text-success { color: var(--success); }
+    .text-error { color: var(--error); }
+    .text-warning { color: var(--warning); }
+
+    .inspector-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    @media (min-width: 960px) {
+      .inspector-col {
+        position: sticky;
+        top: 18px;
+      }
+    }
+
+    .detail-title {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .detail-file {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--code);
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      word-break: break-all;
+      margin-bottom: 10px;
+    }
+
+    .detail-desc {
+      margin: 0 0 12px;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--text);
+    }
+
+    .detail-list-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .detail-bullets {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      line-height: 1.5;
+    }
+
+    .dep-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .dep-box strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <header class="header">
+      <div>
+        <div class="header-meta">
+          <span class="pill">user-service</span>
+          <span>POST /api/auth/sessions · 多端独立会话 · 无写事务</span>
+        </div>
+        <h1>用户登录交互式流程图</h1>
+      </div>
+      <div class="header-actions">
+        <span class="hint">点击场景切换路径 · 点击节点查看实现细节</span>
+        <button type="button" id="themeToggle" class="theme-btn">切换浅色主题</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="scenario-header">
+        <span class="scenario-title">模拟请求场景（一键高亮执行路径）</span>
+        <span id="scenarioSummary" class="scenario-summary"></span>
+      </div>
+      <div class="scenario-bar" id="scenarioBar"></div>
+    </section>
+
+    <div class="main-grid">
+
+      <div class="diagram-col">
+        <div class="center-row">
+          <button type="button" data-node="client" class="flow-node client-node">
+            <div class="node-head">
+              <span class="node-title">0. 客户端登录请求</span>
+              <span class="pill">Public API</span>
+            </div>
+            <p class="node-desc">
+              普通用户、商家 OWNER、平台管理员共用 <code>POST /api/auth/sessions</code>，提交 <code>phone</code> 与 <code>password</code>
+            </p>
+          </button>
+        </div>
+
+        <div class="arrow-line" data-arrow="client-ctrl">
+          <svg width="24" height="20" viewBox="0 0 24 20">
+            <line x1="12" y1="0" x2="12" y2="14" stroke="currentColor" stroke-width="2" />
+            <polygon points="7,12 17,12 12,19" fill="currentColor" />
+          </svg>
+        </div>
+
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-primary"></span>
+              <span>认证校验与独立会话签发（不开启 MySQL 写事务）</span>
+            </div>
+            <span class="mono-muted">AuthSessionController → AuthSessionService</span>
+          </div>
+
+          <div class="split-grid">
+            <div class="pipeline">
+              <button type="button" data-node="controller" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">1. AuthSessionController 参数校验</span>
+                  <span class="mono-muted">@Valid LoginRequest</span>
+                </div>
+                <p class="node-desc">
+                  校验 11 位 ASCII 数字手机号与 8 字符且 UTF-8 ≤ 72 字节密码；不通过直接返回 400。
+                </p>
+              </button>
+
+              <div class="arrow-line" data-arrow="ctrl-service">
+                <svg width="24" height="16" viewBox="0 0 24 16">
+                  <line x1="12" y1="0" x2="12" y2="10" stroke="currentColor" stroke-width="2" />
+                  <polygon points="7,8 17,8 12,15" fill="currentColor" />
+                </svg>
+              </div>
+
+              <div data-node="authService" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">2. AuthSessionService.login（只读查库 + 密码状态校验）</span>
+                  <span class="mono-muted">auth.service</span>
+                </div>
+                <div class="substeps-grid">
+                  <button type="button" data-node="stepAccount" class="flow-node sub-node">
+                    <div class="node-sub-title">① 按 phone 查 user_account</div>
+                    <p class="node-desc">纯读查询，避免 BCrypt 期间占用写事务</p>
+                  </button>
+                  <button type="button" data-node="stepPassword" class="flow-node sub-node">
+                    <div class="node-sub-title">② 先验密码（BCrypt cost 10）</div>
+                    <p class="node-desc">账号不存在或密码错统一 401，防枚举</p>
+                  </button>
+                  <button type="button" data-node="stepStatus" class="flow-node sub-node">
+                    <div class="node-sub-title">③ 检查账号 ACTIVE 状态</div>
+                    <p class="node-desc">密码通过后才判停用，DISABLED 抛 403</p>
+                  </button>
+                  <button type="button" data-node="stepRoles" class="flow-node sub-node">
+                    <div class="node-sub-title">④ 加载有效全局角色</div>
+                    <p class="node-desc">联查 user_role + role（不含商家授权）</p>
+                  </button>
+                </div>
+              </div>
+
+              <div class="arrow-line" data-arrow="service-redis">
+                <svg width="24" height="16" viewBox="0 0 24 16">
+                  <line x1="12" y1="0" x2="12" y2="10" stroke="currentColor" stroke-width="2" />
+                  <polygon points="7,8 17,8 12,15" fill="currentColor" />
+                </svg>
+              </div>
+
+              <button type="button" data-node="redisCreate" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">3. RefreshSessionService.create（创建独立会话）</span>
+                  <span class="mono-muted">多端互不互踢</span>
+                </div>
+                <p class="node-desc">
+                  生成全新 <code>sid</code> 与 32 字节 <code>refreshToken</code>，签发 30 分钟 HS256 JWT（含当前 <code>token_version</code>），写入 <code>auth:session:{sid}</code> 与 <code>auth:refresh:{refreshHash}</code>（TTL 7 天）。
+                </p>
+              </button>
+            </div>
+
+            <!-- Error Rail -->
+            <aside class="error-rail">
+              <div>
+                <div class="node-sub-title" style="color: var(--text-muted); margin-bottom: 6px;">异常出口（统一 ApiResult）</div>
+                <p class="node-desc" style="margin-top: 0;">
+                  继承 <code>BusinessException</code>，由 <code>ApiExceptionHandler</code> 转换为对应 HTTP 状态与业务码。
+                </p>
+              </div>
+              <div class="error-list">
+                <button type="button" data-node="err400" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 400</span>
+                    <span class="mono-muted">VALIDATION_ERROR</span>
+                  </div>
+                  <p class="node-desc">手机号或密码格式不满足校验规则</p>
+                </button>
+                <button type="button" data-node="err401" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 401</span>
+                    <span class="mono-muted">AUTH_INVALID_CREDENTIALS</span>
+                  </div>
+                  <p class="node-desc">手机号未注册或密码错误（统一话术防探测）</p>
+                </button>
+                <button type="button" data-node="err403" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 403</span>
+                    <span class="mono-muted">ACCOUNT_DISABLED</span>
+                  </div>
+                  <p class="node-desc">密码正确，但账号已被平台管理员停用</p>
+                </button>
+                <button type="button" data-node="err503" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-warning">HTTP 503</span>
+                    <span class="mono-muted">AUTH_STATE_UNAVAILABLE</span>
+                  </div>
+                  <p class="node-desc">MySQL/Redis 不可用或账号异常缺少全局角色</p>
+                </button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <div class="arrow-line" data-arrow="redis-resp">
+          <svg width="24" height="20" viewBox="0 0 24 20">
+            <line x1="12" y1="0" x2="12" y2="14" stroke="currentColor" stroke-width="2" />
+            <polygon points="7,12 17,12 12,19" fill="currentColor" />
+          </svg>
+        </div>
+
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-success"></span>
+              <span>HTTP 响应</span>
+            </div>
+            <span class="mono-muted">200 OK</span>
+          </div>
+          <button type="button" data-node="resp200" class="flow-node">
+            <div class="node-head">
+              <span class="node-title text-success">4. 返回 HTTP 200 ApiResult&lt;AuthResult&gt;</span>
+              <span class="mono-muted">UserProfile + TokenPair</span>
+            </div>
+            <p class="node-desc">
+              返回 <code>user</code>（<code>userId</code> 字符串化、全局 <code>roles</code>）与全新会话的 <code>tokens</code>，不含 <code>passwordHash</code> 与 <code>traceId</code>。
+            </p>
+          </button>
+        </section>
+      </div>
+
+      <!-- Inspector -->
+      <aside class="inspector-col">
+        <section class="card">
+          <div class="layer-head">
+            <span class="node-title">节点实现详情</span>
+            <span id="detailBadge" class="pill"></span>
+          </div>
+          <h2 id="detailTitle" class="detail-title"></h2>
+          <div id="detailFile" class="detail-file"></div>
+          <p id="detailDesc" class="detail-desc"></p>
+          <div class="detail-list-label">关键要点</div>
+          <ul id="detailBullets" class="detail-bullets"></ul>
+        </section>
+
+        <section class="card">
+          <div class="node-title" style="margin-bottom: 10px;">包依赖单向边界 &amp; Redis Key</div>
+          <div class="dep-box">
+            <div><strong>auth.*</strong> → shared, security, account, role</div>
+            <div><strong>security.*</strong> → shared（无业务包依赖）</div>
+            <div><strong>Redis Key</strong> → 仅 auth:session:{sid} 与 auth:refresh:{hash}</div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const NODE_INFO = {
+      client: {
+        badge: 'HTTP 入口',
+        title: '0. 客户端登录请求',
+        file: 'POST /api/auth/sessions  |  Content-Type: application/json',
+        desc: '平台所有用户类型（USER、商家 OWNER、PLATFORM_ADMIN）均使用同一登录接口；不单独存在商家账号体系。',
+        bullets: [
+          'SecurityConfiguration permitAll 放行，JwtAuthenticationFilter.shouldNotFilter 跳过',
+          '商家运营能力在业务服务通过 user_id + merchant_membership 单独鉴权'
+        ]
+      },
+      controller: {
+        badge: 'Controller',
+        title: '1. AuthSessionController 参数校验',
+        file: 'com.sportsvenue.user.auth.controller.AuthSessionController#login',
+        desc: '接收 LoginRequest 并执行 Bean Validation，拦截格式非法的手机号或超长密码。',
+        bullets: [
+          'LoginRequest 不生成 toString，防止日志泄露明文密码',
+          '成功返回 HTTP 200（区别于注册的 201）'
+        ]
+      },
+      authService: {
+        badge: 'Service',
+        title: '2. AuthSessionService.login',
+        file: 'com.sportsvenue.user.auth.service.AuthSessionService#login',
+        desc: '编排只读查库、密码验证、状态校验、角色加载与会话签发；刻意不加 @Transactional 写事务。',
+        bullets: [
+          '避免在耗时的 BCrypt CPU 运算与 Redis 网络调用期间占用数据库连接',
+          '不写 admin_audit_log，不查询 merchant_membership，不跨服务调用 venue-service'
+        ]
+      },
+      stepAccount: {
+        badge: 'Step ①',
+        title: '按手机号查询 user_account',
+        file: 'com.sportsvenue.user.account.mapper.UserAccountMapper',
+        desc: '使用 LambdaQueryWrapper 按唯一索引字段 phone 查询账号记录。',
+        bullets: [
+          '数据库访问异常（DataAccessException）捕获后转为 503 AUTH_STATE_UNAVAILABLE',
+          '账号不存在时不立即返回，而是与密码错误合并处理'
+        ]
+      },
+      stepPassword: {
+        badge: 'Step ②',
+        title: 'PasswordHasher.matches 密码校验',
+        file: 'com.sportsvenue.user.security.password.PasswordHasher#matches',
+        desc: '使用 BCrypt cost 10 校验明文密码与数据库 password_hash 是否一致；先验密码再检查账号状态。',
+        bullets: [
+          '输入超过 72 UTF-8 字节直接判定不匹配，避免 BCrypt 截断误判',
+          '账号不存在或密码错误统一抛出 InvalidCredentialsException（401）',
+          '停用账号输错密码时同样返回 401，防止未认证请求探测账号禁用状态'
+        ]
+      },
+      stepStatus: {
+        badge: 'Step ③',
+        title: '检查账号 AccountStatus.ACTIVE 状态',
+        file: 'com.sportsvenue.user.account.constant.AccountStatus',
+        desc: '密码验证通过后，核对 account_status 是否为 ACTIVE。',
+        bullets: [
+          '若为 DISABLED，抛出 AccountDisabledException（403 ACCOUNT_DISABLED）',
+          '与 401 清晰区分：401 表示凭据无效，403 表示凭据正确但账号被禁用'
+        ]
+      },
+      stepRoles: {
+        badge: 'Step ④',
+        title: '加载当前生效的全局角色',
+        file: 'com.sportsvenue.user.role.mapper.UserRoleMapper#findActiveRoleCodesByUserId',
+        desc: '联查本地 user_role 与 role 表，获取 assignment_status = ACTIVE 且 role_status = ACTIVE 的全局角色编码。',
+        bullets: [
+          '仅包含 USER / PLATFORM_ADMIN 全局角色，不包含商家 OWNER 成员角色',
+          '若 ACTIVE 账号异常查不到任何有效全局角色，按 fail-closed 抛 503 AUTH_STATE_UNAVAILABLE'
+        ]
+      },
+      redisCreate: {
+        badge: 'Redis',
+        title: '3. RefreshSessionService.create',
+        file: 'com.sportsvenue.user.security.session.RefreshSessionService#create',
+        desc: '每次登录生成独立 sid，签发 30 分钟 HS256 JWT（携带当前 tokenVersion 与 roles），并在 Redis 写入两个键。',
+        bullets: [
+          '仅写 auth:session:{sid}（含 userId, tokenVersionAtIssue, sessionId, refreshTokenHash, expiresAtEpochMs）与 auth:refresh:{refreshHash}，TTL 7 天',
+          '第一版不维护 auth:user-sessions:{userId} 集合索引，多端登录天然独立、互不覆盖',
+          '并发极端窗口内若管理员刚好递增 token_version，旧 ver 令牌会在后续鉴权/刷新时被拦截'
+        ]
+      },
+      resp200: {
+        badge: '200 OK',
+        title: '4. 返回 HTTP 200 ApiResult<AuthResult>',
+        file: 'com.sportsvenue.user.auth.dto.AuthResult',
+        desc: '返回用户信息（UserProfile）与全新签发的令牌对（TokenPair）。',
+        bullets: [
+          'UserProfile.from(account, roles) 保证不暴露 passwordHash 或 tokenVersion',
+          'userId 序列化为十进制字符串；不含 traceId'
+        ]
+      },
+      err400: {
+        badge: '400',
+        title: 'HTTP 400 VALIDATION_ERROR',
+        file: 'com.sportsvenue.user.shared.web.ApiExceptionHandler',
+        desc: '手机号非 11 位数字或密码不符合长度/字节要求时返回 400。',
+        bullets: ['data 固定为 null，details 列出字段校验错误']
+      },
+      err401: {
+        badge: '401',
+        title: 'HTTP 401 AUTH_INVALID_CREDENTIALS',
+        file: 'com.sportsvenue.user.auth.exception.InvalidCredentialsException',
+        desc: '手机号不存在、密码不匹配（包括停用账号输错密码）统一返回 401，不透露手机号是否已注册。',
+        bullets: ['响应体：{"code":"AUTH_INVALID_CREDENTIALS","message":"手机号或密码错误","data":null}']
+      },
+      err403: {
+        badge: '403',
+        title: 'HTTP 403 ACCOUNT_DISABLED',
+        file: 'com.sportsvenue.user.auth.exception.AccountDisabledException',
+        desc: '密码验证通过但账号处于 DISABLED 状态时返回 403，拒绝签发令牌与创建会话。',
+        bullets: ['响应体：{"code":"ACCOUNT_DISABLED","message":"账号已停用","data":null}']
+      },
+      err503: {
+        badge: '503',
+        title: 'HTTP 503 AUTH_STATE_UNAVAILABLE',
+        file: 'AuthStateUnavailableException / RefreshSessionUnavailableException',
+        desc: 'MySQL 查询异常、账号缺失有效全局角色或 Redis 写入会话失败时，按 Fail-Closed 返回 503。',
+        bullets: [
+          'Redis 写入失败时尽力清理已写入键，确保不留半成品会话',
+          '日志仅输出错误类型与必要 sid，严禁记录密码或令牌原文'
+        ]
+      }
+    };
+
+    const SCENARIOS = [
+      {
+        id: 'ok',
+        label: '① 正常多端登录 (200)',
+        summary: 'POST /api/auth/sessions → 校验密码与 ACTIVE → 加载全局角色 → 写 Redis 两键 → 200 OK',
+        active: ['client', 'controller', 'authService', 'stepAccount', 'stepPassword', 'stepStatus', 'stepRoles', 'redisCreate'],
+        success: ['resp200'],
+        error: [],
+        warning: [],
+        arrows: ['client-ctrl', 'ctrl-service', 'service-redis', 'redis-resp'],
+        focus: 'resp200'
+      },
+      {
+        id: 'badReq',
+        label: '② 请求参数非法 (400)',
+        summary: '手机号或密码格式校验失败 → @Valid 拦截 → 400 VALIDATION_ERROR',
+        active: ['client', 'controller'],
+        success: [],
+        error: ['err400'],
+        warning: [],
+        arrows: ['client-ctrl'],
+        focus: 'err400'
+      },
+      {
+        id: 'invalidCred',
+        label: '③ 手机号未注册或密码错误 (401)',
+        summary: '查无账号或密码不匹配（含停用账号输错密码）→ 统一 401 AUTH_INVALID_CREDENTIALS',
+        active: ['client', 'controller', 'authService', 'stepAccount', 'stepPassword'],
+        success: [],
+        error: ['err401'],
+        warning: [],
+        arrows: ['client-ctrl', 'ctrl-service'],
+        focus: 'err401'
+      },
+      {
+        id: 'disabled',
+        label: '④ 密码正确但账号已停用 (403)',
+        summary: 'BCrypt 校验通过 → account_status = DISABLED → 403 ACCOUNT_DISABLED',
+        active: ['client', 'controller', 'authService', 'stepAccount', 'stepPassword', 'stepStatus'],
+        success: [],
+        error: ['err403'],
+        warning: [],
+        arrows: ['client-ctrl', 'ctrl-service'],
+        focus: 'err403'
+      },
+      {
+        id: 'dbOrRoleFail',
+        label: '⑤ 无有效全局角色或 MySQL 故障 (503)',
+        summary: 'MySQL 访问异常或 ACTIVE 账号缺失全局角色 → Fail-Closed 503 AUTH_STATE_UNAVAILABLE',
+        active: ['client', 'controller', 'authService', 'stepAccount', 'stepPassword', 'stepStatus', 'stepRoles'],
+        success: [],
+        error: [],
+        warning: ['err503'],
+        arrows: ['client-ctrl', 'ctrl-service'],
+        focus: 'err503'
+      },
+      {
+        id: 'redisFail',
+        label: '⑥ Redis 写入会话失败 (503)',
+        summary: 'RefreshSessionService.create 失败 → 尽力清理残留键 → 503 AUTH_STATE_UNAVAILABLE',
+        active: ['client', 'controller', 'authService', 'stepAccount', 'stepPassword', 'stepStatus', 'stepRoles', 'redisCreate'],
+        success: [],
+        error: [],
+        warning: ['err503'],
+        arrows: ['client-ctrl', 'ctrl-service', 'service-redis'],
+        focus: 'redisCreate'
+      }
+    ];
+
+    const scenarioBar = document.getElementById('scenarioBar');
+    const scenarioSummary = document.getElementById('scenarioSummary');
+    const allNodes = document.querySelectorAll('[data-node]');
+    const allArrows = document.querySelectorAll('[data-arrow]');
+    const themeToggle = document.getElementById('themeToggle');
+
+    function selectNode(nodeId) {
+      const info = NODE_INFO[nodeId];
+      if (!info) return;
+      allNodes.forEach(el => el.classList.toggle('node-selected', el.dataset.node === nodeId));
+      document.getElementById('detailBadge').textContent = info.badge;
+      document.getElementById('detailTitle').textContent = info.title;
+      document.getElementById('detailFile').textContent = info.file;
+      document.getElementById('detailDesc').textContent = info.desc;
+      const ul = document.getElementById('detailBullets');
+      ul.innerHTML = '';
+      info.bullets.forEach(text => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        ul.appendChild(li);
+      });
+    }
+
+    function applyScenario(scenarioId) {
+      const sc = SCENARIOS.find(s => s.id === scenarioId) || SCENARIOS[0];
+      scenarioSummary.textContent = sc.summary;
+
+      document.querySelectorAll('.scenario-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.scenario === sc.id);
+      });
+
+      allNodes.forEach(el => {
+        const id = el.dataset.node;
+        el.classList.remove('node-dim', 'node-active', 'node-success', 'node-error', 'node-warning');
+        if (sc.success.includes(id)) {
+          el.classList.add('node-success');
+        } else if (sc.error.includes(id)) {
+          el.classList.add('node-error');
+        } else if (sc.warning.includes(id)) {
+          el.classList.add('node-warning');
+        } else if (sc.active.includes(id)) {
+          el.classList.add('node-active');
+        } else {
+          el.classList.add('node-dim');
+        }
+      });
+
+      allArrows.forEach(el => {
+        el.classList.toggle('arrow-dim', !sc.arrows.includes(el.dataset.arrow));
+      });
+
+      selectNode(sc.focus);
+    }
+
+    SCENARIOS.forEach(sc => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.scenario = sc.id;
+      btn.textContent = sc.label;
+      btn.className = 'scenario-btn';
+      btn.addEventListener('click', () => applyScenario(sc.id));
+      scenarioBar.appendChild(btn);
+    });
+
+    allNodes.forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectNode(el.dataset.node);
+      });
+    });
+
+    themeToggle.addEventListener('click', () => {
+      const html = document.documentElement;
+      const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      html.setAttribute('data-theme', next);
+      themeToggle.textContent = next === 'dark' ? '切换浅色主题' : '切换深色主题';
+    });
+
+    applyScenario('ok');
+  </script>
+</body>
+</html>

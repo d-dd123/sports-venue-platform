@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>user-service 退出当前会话交互式流程图</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-inner: #0e1420;
+      --border: #243045;
+      --border-dashed: #32415c;
+      --text: #e6edf7;
+      --text-muted: #93a3bc;
+      --code: #7dd3fc;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+      --accent: #a855f7;
+      --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-inner: #f8fafc;
+      --border: #d8e0ec;
+      --border-dashed: #b8c5da;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --code: #0369a1;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+      --accent: #7c3aed;
+      --shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 24px 20px 36px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--code);
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .pill {
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .theme-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--primary);
+      transform: translateY(-1px);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .scenario-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .scenario-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .scenario-summary {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    .scenario-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .scenario-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-inner);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .scenario-btn:hover { border-color: var(--primary); }
+
+    .scenario-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+      font-weight: 500;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (min-width: 960px) {
+      .main-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(300px, 4fr);
+      }
+    }
+
+    .diagram-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .center-row {
+      display: flex;
+      justify-content: center;
+    }
+
+    .arrow-line {
+      display: flex;
+      justify-content: center;
+      color: var(--text-muted);
+      transition: opacity 0.2s ease;
+    }
+
+    .arrow-dim { opacity: 0.2; }
+
+    .layer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .layer-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .dot-primary { background: var(--primary); }
+    .dot-success { background: var(--success); }
+
+    .mono-muted {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .split-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    @media (min-width: 720px) {
+      .split-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(210px, 4fr);
+      }
+    }
+
+    .pipeline {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .substeps-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    @media (min-width: 560px) {
+      .substeps-grid {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+
+    .mvc-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    @media (min-width: 720px) {
+      .mvc-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    .error-rail {
+      background: var(--surface-inner);
+      border: 1px dashed var(--border-dashed);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .error-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .flow-node {
+      width: 100%;
+      text-align: left;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 12px;
+      color: var(--text);
+      font-family: inherit;
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.2s ease, border-color 0.2s ease;
+    }
+
+    .flow-node.client-node {
+      max-width: 520px;
+      background: var(--surface);
+    }
+
+    .flow-node.sub-node,
+    .flow-node.err-node {
+      background: var(--surface);
+      padding: 9px 10px;
+    }
+
+    .flow-node:hover { transform: translateY(-1px); }
+
+    .node-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .node-title {
+      font-weight: 600;
+      font-size: 13.5px;
+    }
+
+    .node-sub-title {
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .node-desc {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .node-dim { opacity: 0.3; }
+
+    .node-active {
+      opacity: 1;
+      border-color: var(--primary) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 55%, transparent);
+    }
+
+    .node-success {
+      opacity: 1;
+      border-color: var(--success) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 55%, transparent);
+    }
+
+    .node-error {
+      opacity: 1;
+      border-color: var(--error) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 55%, transparent);
+    }
+
+    .node-warning {
+      opacity: 1;
+      border-color: var(--warning) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 55%, transparent);
+    }
+
+    .node-selected {
+      outline: 2px dashed var(--accent);
+      outline-offset: 2px;
+    }
+
+    .text-success { color: var(--success); }
+    .text-error { color: var(--error); }
+    .text-warning { color: var(--warning); }
+
+    .inspector-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    @media (min-width: 960px) {
+      .inspector-col {
+        position: sticky;
+        top: 18px;
+      }
+    }
+
+    .detail-title {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .detail-file {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--code);
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      word-break: break-all;
+      margin-bottom: 10px;
+    }
+
+    .detail-desc {
+      margin: 0 0 12px;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--text);
+    }
+
+    .detail-list-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .detail-bullets {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      line-height: 1.5;
+    }
+
+    .dep-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .dep-box strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <header class="header">
+      <div>
+        <div class="header-meta">
+          <span class="pill">user-service</span>
+          <span>DELETE /api/auth/sessions/current · Redis Lua 原子删除会话 · 多端隔离</span>
+        </div>
+        <h1>退出当前会话交互式流程图</h1>
+      </div>
+      <div class="header-actions">
+        <span class="hint">点击场景切换路径 · 点击节点查看实现细节</span>
+        <button type="button" id="themeToggle" class="theme-btn">切换浅色主题</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="scenario-header">
+        <span class="scenario-title">模拟请求场景（一键高亮执行路径）</span>
+        <span id="scenarioSummary" class="scenario-summary"></span>
+      </div>
+      <div class="scenario-bar" id="scenarioBar"></div>
+    </section>
+
+    <div class="main-grid">
+
+      <div class="diagram-col">
+        <div class="center-row">
+          <button type="button" data-node="client" class="flow-node client-node">
+            <div class="node-head">
+              <span class="node-title">0. 客户端退出当前会话请求</span>
+              <span class="pill">Protected API</span>
+            </div>
+            <p class="node-desc">
+              发送 <code>DELETE /api/auth/sessions/current</code>，携带 <code>Authorization: Bearer &lt;accessToken&gt;</code>
+            </p>
+          </button>
+        </div>
+
+        <div class="arrow-line" data-arrow="client-filter">
+          <svg width="24" height="20" viewBox="0 0 24 20">
+            <line x1="12" y1="0" x2="12" y2="14" stroke="currentColor" stroke-width="2" />
+            <polygon points="7,12 17,12 12,19" fill="currentColor" />
+          </svg>
+        </div>
+
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-primary"></span>
+              <span>Spring Security 鉴权 &amp; Redis Lua 原子删除当前会话</span>
+            </div>
+            <span class="mono-muted">revoke_current_session.lua</span>
+          </div>
+
+          <div class="split-grid">
+            <div class="pipeline">
+              <button type="button" data-node="secAuth" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">1. Spring Security + AccessTokenAuthService 认证</span>
+                  <span class="mono-muted">JwtAuthenticationFilter</span>
+                </div>
+                <p class="node-desc">
+                  校验 HS256 JWT 签名与声明、<code>auth:session:{sid}</code> 存在性及 MySQL 账号 <code>ACTIVE</code> / <code>token_version</code>，通过后将 <code>AuthenticatedUser</code> 写入 <code>SecurityContextHolder</code>。
+                </p>
+              </button>
+
+              <div class="arrow-line" data-arrow="auth-ctrl">
+                <svg width="24" height="16" viewBox="0 0 24 16">
+                  <line x1="12" y1="0" x2="12" y2="10" stroke="currentColor" stroke-width="2" />
+                  <polygon points="7,8 17,8 12,15" fill="currentColor" />
+                </svg>
+              </div>
+
+              <button type="button" data-node="ctrlService" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">2. AuthSessionController.logout → AuthSessionService</span>
+                  <span class="mono-muted">@CurrentUser</span>
+                </div>
+                <p class="node-desc">
+                  通过 <code>CurrentUserArgumentResolver</code> 注入当前登录主体，仅取出 <code>currentUser.sessionId()</code>（不改 <code>token_version</code>，不影响其他设备，不写审计日志）。
+                </p>
+              </button>
+
+              <div class="arrow-line" data-arrow="ctrl-lua">
+                <svg width="24" height="16" viewBox="0 0 24 16">
+                  <line x1="12" y1="0" x2="12" y2="10" stroke="currentColor" stroke-width="2" />
+                  <polygon points="7,8 17,8 12,15" fill="currentColor" />
+                </svg>
+              </div>
+
+              <div data-node="luaExec" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">3. RefreshSessionService.revokeCurrentSession（Lua 原子执行）</span>
+                  <span class="mono-muted">session 维度与刷新互斥</span>
+                </div>
+                <div class="substeps-grid">
+                  <button type="button" data-node="luaStep1" class="flow-node sub-node">
+                    <div class="node-sub-title">① GET auth:session:{sid}</div>
+                    <p class="node-desc">不存在则直接幂等返回 1；存在则解析最新 refreshTokenHash</p>
+                  </button>
+                  <button type="button" data-node="luaStep2" class="flow-node sub-node">
+                    <div class="node-sub-title">② DEL auth:refresh:{hash}</div>
+                    <p class="node-desc">精准删除当前会话对应的最新 Refresh 映射</p>
+                  </button>
+                  <button type="button" data-node="luaStep3" class="flow-node sub-node">
+                    <div class="node-sub-title">③ DEL auth:session:{sid}</div>
+                    <p class="node-desc">不写任何撤销黑名单，靠 Session 删除立即失效旧 JWT</p>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Error Rail -->
+            <aside class="error-rail">
+              <div>
+                <div class="node-sub-title" style="color: var(--text-muted); margin-bottom: 6px;">异常出口（统一 ApiResult）</div>
+                <p class="node-desc" style="margin-top: 0;">
+                  鉴权或 Redis 故障绝不放行或伪造退出成功（Fail-Closed）。
+                </p>
+              </div>
+              <div class="error-list">
+                <button type="button" data-node="err401Token" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 401</span>
+                    <span class="mono-muted">AUTH_INVALID_TOKEN</span>
+                  </div>
+                  <p class="node-desc">缺失 Bearer 头、JWT 验签失败或已过期</p>
+                </button>
+                <button type="button" data-node="err401Stale" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 401</span>
+                    <span class="mono-muted">AUTH_SESSION_STALE</span>
+                  </div>
+                  <p class="node-desc">该 sid 会话已退出不存在、账号停用或版本过期</p>
+                </button>
+                <button type="button" data-node="err503" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-warning">HTTP 503</span>
+                    <span class="mono-muted">AUTH_STATE_UNAVAILABLE</span>
+                  </div>
+                  <p class="node-desc">Redis / MySQL 故障或 Lua 执行异常（Fail-Closed）</p>
+                </button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <div class="arrow-line" data-arrow="lua-resp">
+          <svg width="24" height="20" viewBox="0 0 24 20">
+            <line x1="12" y1="0" x2="12" y2="14" stroke="currentColor" stroke-width="2" />
+            <polygon points="7,12 17,12 12,19" fill="currentColor" />
+          </svg>
+        </div>
+
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-success"></span>
+              <span>HTTP 响应 &amp; 退出后效用</span>
+            </div>
+            <span class="mono-muted">204 No Content</span>
+          </div>
+          <div class="mvc-grid">
+            <button type="button" data-node="resp204" class="flow-node">
+              <div class="node-title text-success">4. 返回 HTTP 204 No Content</div>
+              <p class="node-desc">严格遵循 OpenAPI 契约，无响应体，不使用 <code>ApiResult</code>。</p>
+            </button>
+            <button type="button" data-node="postAccess" class="flow-node">
+              <div class="node-title">旧 Access Token 立即失效</div>
+              <p class="node-desc">即使 JWT 未过 30 分钟，后续请求因查不到 <code>auth:session:{sid}</code> 返回 401。</p>
+            </button>
+            <button type="button" data-node="postOther" class="flow-node">
+              <div class="node-title">其他设备与并发刷新约束</div>
+              <p class="node-desc">其他设备 <code>sid</code> 正常使用；本设备并发刷新因 Session 已删而必定失败。</p>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Inspector -->
+      <aside class="inspector-col">
+        <section class="card">
+          <div class="layer-head">
+            <span class="node-title">节点实现详情</span>
+            <span id="detailBadge" class="pill"></span>
+          </div>
+          <h2 id="detailTitle" class="detail-title"></h2>
+          <div id="detailFile" class="detail-file"></div>
+          <p id="detailDesc" class="detail-desc"></p>
+          <div class="detail-list-label">关键要点</div>
+          <ul id="detailBullets" class="detail-bullets"></ul>
+        </section>
+
+        <section class="card">
+          <div class="node-title" style="margin-bottom: 10px;">简化模型约束（第一版）</div>
+          <div class="dep-box">
+            <div><strong>仅存两类键</strong> → auth:session:{sid} 与 auth:refresh:{hash}</div>
+            <div><strong>无撤销黑名单</strong> → 删 Session 即失效</div>
+            <div><strong>无用户集合索引</strong> → 单端退出、互不干扰</div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const NODE_INFO = {
+      client: {
+        badge: 'HTTP 入口',
+        title: '0. 客户端退出当前会话请求',
+        file: 'DELETE /api/auth/sessions/current  |  Authorization: Bearer <accessToken>',
+        desc: '已登录用户主动退出当前设备会话。由于 DELETE 方法不跳过 JwtAuthenticationFilter，请求必须携带当前有效访问令牌。',
+        bullets: [
+          'SecurityConfiguration 默认将 DELETE /api/auth/sessions/current 归入 authenticated()',
+          '只退出当前访问令牌所属会话（sid），不影响同一用户的其他设备'
+        ]
+      },
+      secAuth: {
+        badge: 'Security',
+        title: '1. Spring Security + AccessTokenAuthService',
+        file: 'JwtAuthenticationFilter → AccessTokenAuthService#authenticate',
+        desc: '完成 Bearer 提取、JWT HS256 验签、Redis auth:session:{sid} 存在性检查以及 MySQL 账号与 token_version 核对。',
+        bullets: [
+          '只有当前仍然有效的 Session 才能进入控制器',
+          '已退出后的同一令牌再调用退出接口，会被拦截并返回 401 AUTH_SESSION_STALE'
+        ]
+      },
+      ctrlService: {
+        badge: 'Controller',
+        title: '2. AuthSessionController → AuthSessionService.logout',
+        file: 'AuthSessionController#logout → AuthSessionService#logout',
+        desc: '通过 @CurrentUser 注入当前请求认证主体 AuthenticatedUser，提取 currentUser.sessionId() 交给会话服务删除。',
+        bullets: [
+          '不读取客户端请求体，完全基于已认证上下文中的 sid 执行',
+          '不递增 MySQL token_version，不写 admin_audit_log'
+        ]
+      },
+      luaExec: {
+        badge: 'Lua 原子',
+        title: '3. RefreshSessionService.revokeCurrentSession',
+        file: 'user-service/src/main/resources/redis/revoke_current_session.lua',
+        desc: '通过单次 Redis Lua 脚本原子删除 auth:refresh:{refreshHash} 与 auth:session:{sid}，在 Redis 单线程模型下与刷新轮换脚本天然互斥。',
+        bullets: [
+          '防止“先读旧 Hash 再删”期间被并发 Refresh 写入新 Hash 而留下孤儿 refresh 映射',
+          '若脚本执行异常或返回 null，记录 sessionId 与异常类型并抛出 503 AUTH_STATE_UNAVAILABLE'
+        ]
+      },
+      luaStep1: {
+        badge: 'Lua ①',
+        title: 'GET auth:session:{sid} 读取当前 Hash',
+        file: 'revoke_current_session.lua (lines 8-19)',
+        desc: '在 Lua 内原子读取 Session JSON；若不存在则直接幂等返回 1，若存在则用 cjson.decode 安全解析出最新 refreshTokenHash。',
+        bullets: [
+          '即使前一毫秒刚发生过 Refresh 轮换，读到的也一定是更新后的最新 refreshTokenHash',
+          '并发重复退出时第二个请求看到 Session 为空直接幂等成功'
+        ]
+      },
+      luaStep2: {
+        badge: 'Lua ②',
+        title: 'DEL auth:refresh:{refreshHash}',
+        file: 'revoke_current_session.lua (line 18)',
+        desc: '根据刚读出的 refreshTokenHash 删除对应的反向刷新映射，立即阻断使用该 Refresh Token 续签。',
+        bullets: ['第一版不再维护 auth:user-sessions:{userId}，无需 SREM 操作']
+      },
+      luaStep3: {
+        badge: 'Lua ③',
+        title: 'DEL auth:session:{sid}',
+        file: 'revoke_current_session.lua (line 22)',
+        desc: '原子删除会话主键 auth:session:{sid}。不写入任何 auth:revoked:* 撤销黑名单标记。',
+        bullets: [
+          '依赖 AccessTokenAuthService 每次请求校验 auth:session:{sid} 是否存在',
+          '删除后后续任何请求携带该会话的旧 Access Token 都会立即认证失败'
+        ]
+      },
+      resp204: {
+        badge: '204',
+        title: '4. 返回 HTTP 204 No Content',
+        file: 'AuthSessionController#logout',
+        desc: '退出成功后调用 ResponseEntity.noContent().build()，不返回任何响应体。',
+        bullets: ['符合 user-service-v1.yaml 对 204 响应不使用 ApiResult 的约定']
+      },
+      postAccess: {
+        badge: '生效效果',
+        title: '旧 Access Token 立即失效',
+        file: 'AccessTokenAuthService#authenticate → sessionExists',
+        desc: '虽然 JWT 自身 30 分钟 exp 尚未到达，但下次请求在步骤 2 检查 auth:session:{sid} 时查不到记录，立即返回 401 AUTH_SESSION_STALE。',
+        bullets: ['无需额外维护 auth:revoked:session 或 auth:revoked:jti 黑名单']
+      },
+      postOther: {
+        badge: '并发隔离',
+        title: '多端隔离 & 并发刷新防护',
+        file: 'revoke_current_session.lua ↔ rotate_refresh_session.lua',
+        desc: '其他登录设备拥有独立 sid，不受影响；同一设备若同时发起 Logout 与 Refresh，Lua 串行执行确保不会出现“退出后又复活 Refresh”的漏洞。',
+        bullets: [
+          'Logout 先执行：Refresh Lua 检查 Session 不存在直接返回 0（401）',
+          'Refresh 先执行：Logout Lua 读到更新后的 refreshHash 一并删除'
+        ]
+      },
+      err401Token: {
+        badge: '401',
+        title: 'HTTP 401 AUTH_INVALID_TOKEN',
+        file: 'JwtAuthenticationFilter / AuthenticationEntryPoint',
+        desc: '未携带 Authorization Bearer 头，或 JWT 格式错误、签名非法、过期时返回 401。',
+        bullets: ['响应体：{"code":"AUTH_INVALID_TOKEN","message":"访问令牌无效或已过期","data":null}']
+      },
+      err401Stale: {
+        badge: '401',
+        title: 'HTTP 401 AUTH_SESSION_STALE',
+        file: 'AccessTokenAuthService / AuthSessionStaleException',
+        desc: '携带的 JWT 验签合法，但 Redis 中对应 sid 已退出删除、账号已停用或 token_version 不匹配时返回 401。',
+        bullets: ['响应体：{"code":"AUTH_SESSION_STALE","message":"登录状态已失效，请重新登录","data":null}']
+      },
+      err503: {
+        badge: '503',
+        title: 'HTTP 503 AUTH_STATE_UNAVAILABLE',
+        file: 'RefreshSessionService#revokeCurrentSession',
+        desc: '鉴权或 Lua 执行期间 Redis / MySQL 不可用时，按 Fail-Closed 拒绝返回 204，统一输出 503。',
+        bullets: ['响应体：{"code":"AUTH_STATE_UNAVAILABLE","message":"认证服务暂时不可用","data":null}']
+      }
+    };
+
+    const SCENARIOS = [
+      {
+        id: 'ok',
+        label: '① 正常退出当前设备 (204)',
+        summary: 'DELETE /api/auth/sessions/current → 鉴权通过 → Lua 删 refresh 与 session → 204 No Content',
+        active: ['client', 'secAuth', 'ctrlService', 'luaExec', 'luaStep1', 'luaStep2', 'luaStep3', 'postAccess', 'postOther'],
+        success: ['resp204'],
+        error: [],
+        warning: [],
+        arrows: ['client-filter', 'auth-ctrl', 'ctrl-lua', 'lua-resp'],
+        focus: 'resp204'
+      },
+      {
+        id: 'invalidToken',
+        label: '② 未带或无效 JWT (401)',
+        summary: '缺失或非法 Authorization 头 → Security Filter 拦截 → 401 AUTH_INVALID_TOKEN',
+        active: ['client', 'secAuth'],
+        success: [],
+        error: ['err401Token'],
+        warning: [],
+        arrows: ['client-filter'],
+        focus: 'err401Token'
+      },
+      {
+        id: 'alreadyLoggedOut',
+        label: '③ 退出后旧 Token 再访问或再退出 (401)',
+        summary: 'auth:session:{sid} 已被删除 → AccessTokenAuthService 拒绝 → 401 AUTH_SESSION_STALE',
+        active: ['client', 'secAuth'],
+        success: [],
+        error: ['err401Stale'],
+        warning: [],
+        arrows: ['client-filter'],
+        focus: 'err401Stale'
+      },
+      {
+        id: 'concurrentIdempotent',
+        label: '④ 并发重复退出幂等 (204)',
+        summary: '两个请求同时通过认证 → 第二个进入 Lua 见 Session 已空直接返回 1 → 204 No Content',
+        active: ['client', 'secAuth', 'ctrlService', 'luaExec', 'luaStep1'],
+        success: ['resp204'],
+        error: [],
+        warning: [],
+        arrows: ['client-filter', 'auth-ctrl', 'ctrl-lua', 'lua-resp'],
+        focus: 'luaStep1'
+      },
+      {
+        id: 'redisFail',
+        label: '⑤ Redis 不可用 (503 Fail-Closed)',
+        summary: 'Lua 执行异常 → 抛出 RefreshSessionUnavailableException → 503 AUTH_STATE_UNAVAILABLE',
+        active: ['client', 'secAuth', 'ctrlService', 'luaExec'],
+        success: [],
+        error: [],
+        warning: ['err503'],
+        arrows: ['client-filter', 'auth-ctrl', 'ctrl-lua'],
+        focus: 'err503'
+      }
+    ];
+
+    const scenarioBar = document.getElementById('scenarioBar');
+    const scenarioSummary = document.getElementById('scenarioSummary');
+    const allNodes = document.querySelectorAll('[data-node]');
+    const allArrows = document.querySelectorAll('[data-arrow]');
+    const themeToggle = document.getElementById('themeToggle');
+
+    function selectNode(nodeId) {
+      const info = NODE_INFO[nodeId];
+      if (!info) return;
+      allNodes.forEach(el => el.classList.toggle('node-selected', el.dataset.node === nodeId));
+      document.getElementById('detailBadge').textContent = info.badge;
+      document.getElementById('detailTitle').textContent = info.title;
+      document.getElementById('detailFile').textContent = info.file;
+      document.getElementById('detailDesc').textContent = info.desc;
+      const ul = document.getElementById('detailBullets');
+      ul.innerHTML = '';
+      info.bullets.forEach(text => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        ul.appendChild(li);
+      });
+    }
+
+    function applyScenario(scenarioId) {
+      const sc = SCENARIOS.find(s => s.id === scenarioId) || SCENARIOS[0];
+      scenarioSummary.textContent = sc.summary;
+
+      document.querySelectorAll('.scenario-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.scenario === sc.id);
+      });
+
+      allNodes.forEach(el => {
+        const id = el.dataset.node;
+        el.classList.remove('node-dim', 'node-active', 'node-success', 'node-error', 'node-warning');
+        if (sc.success.includes(id)) {
+          el.classList.add('node-success');
+        } else if (sc.error.includes(id)) {
+          el.classList.add('node-error');
+        } else if (sc.warning.includes(id)) {
+          el.classList.add('node-warning');
+        } else if (sc.active.includes(id)) {
+          el.classList.add('node-active');
+        } else {
+          el.classList.add('node-dim');
+        }
+      });
+
+      allArrows.forEach(el => {
+        el.classList.toggle('arrow-dim', !sc.arrows.includes(el.dataset.arrow));
+      });
+
+      selectNode(sc.focus);
+    }
+
+    SCENARIOS.forEach(sc => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.scenario = sc.id;
+      btn.textContent = sc.label;
+      btn.className = 'scenario-btn';
+      btn.addEventListener('click', () => applyScenario(sc.id));
+      scenarioBar.appendChild(btn);
+    });
+
+    allNodes.forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectNode(el.dataset.node);
+      });
+    });
+
+    themeToggle.addEventListener('click', () => {
+      const html = document.documentElement;
+      const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      html.setAttribute('data-theme', next);
+      themeToggle.textContent = next === 'dark' ? '切换浅色主题' : '切换深色主题';
+    });
+
+    applyScenario('ok');
+  </script>
+</body>
+</html>

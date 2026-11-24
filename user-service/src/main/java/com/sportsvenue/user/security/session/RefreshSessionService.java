@@ -1,16 +1,17 @@
 package com.sportsvenue.user.security.session;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sportsvenue.user.security.dto.TokenPair;
 import com.sportsvenue.user.security.jwt.IssuedAccessToken;
 import com.sportsvenue.user.security.jwt.JwtProperties;
 import com.sportsvenue.user.security.jwt.JwtTokenService;
-import com.sportsvenue.user.security.session.CreatedRefreshSession;
-import com.sportsvenue.user.security.session.RefreshSessionUnavailableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -24,13 +25,33 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * Redis 刷新会话管理服务：
+ * 仅维护 auth:session:{sid} 与 auth:refresh:{refreshHash} 两类键，
+ * 并通过 Redis Lua 脚本保证退出与刷新令牌轮换的原子性。
+ */
 @Service
 public class RefreshSessionService {
 
     private static final Logger log =
             LoggerFactory.getLogger(RefreshSessionService.class);
+
+    private static final String SESSION_KEY_PREFIX = "auth:session:";
+    private static final String REFRESH_KEY_PREFIX = "auth:refresh:";
+
+    private static final TypeReference<Map<String, String>> SESSION_MAP_TYPE =
+            new TypeReference<>() {};
+
+    /** 原子删除当前会话及对应 refresh 映射的 Lua 脚本。 */
+    private static final DefaultRedisScript<Long> REVOKE_CURRENT_SESSION_SCRIPT =
+            loadLongScript("redis/revoke_current_session.lua");
+
+    /** 原子轮换 Refresh Token 并更新会话快照的 Lua 脚本。 */
+    private static final DefaultRedisScript<Long> ROTATE_REFRESH_SESSION_SCRIPT =
+            loadLongScript("redis/rotate_refresh_session.lua");
 
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
@@ -53,6 +74,9 @@ public class RefreshSessionService {
         this.clock = applicationClock;
     }
 
+    /**
+     * 为登录或注册成功的账号创建全新独立会话（sid），签发访问令牌并写入 Redis 会话及刷新映射。
+     */
     public CreatedRefreshSession create(
             Long userId,
             Long tokenVersion,
@@ -69,34 +93,21 @@ public class RefreshSessionService {
 
         String sessionKey = sessionKey(sessionId);
         String refreshKey = refreshKey(refreshHash);
-        String userSessionsKey = userSessionsKey(userId);
 
         try {
-            Map<String, String> session = new LinkedHashMap<>();
-            session.put("userId", userId.toString());
-            session.put("tokenVersionAtIssue", tokenVersion.toString());
-            session.put("sessionId", sessionId);
-            session.put("refreshTokenHash", refreshHash);
-            session.put("expiresAt", expiresAt.toString());
-            session.put("revoked", "false");
+            String sessionJson = serializeSession(
+                    sessionId,
+                    userId,
+                    tokenVersion,
+                    refreshHash,
+                    expiresAt.toEpochMilli()
+            );
 
-            String sessionJson = objectMapper.writeValueAsString(session);
-
-            // 两个凭据索引均用单条带 TTL 的 SET 写入，避免留下无过期时间的凭据键。
+            // 仅写入 session 与 refresh 映射，且均携带绝对过期 TTL
             redis.opsForValue().set(sessionKey, sessionJson, ttl);
             redis.opsForValue().set(refreshKey, sessionId, ttl);
-
-            Long added = redis.opsForSet().add(userSessionsKey, sessionId);
-            if (added == null) {
-                throw new IllegalStateException("无法登记用户会话");
-            }
-
-            Boolean indexed = redis.expire(userSessionsKey, ttl);
-            if (!Boolean.TRUE.equals(indexed)) {
-                throw new IllegalStateException("无法设置用户会话索引期限");
-            }
         } catch (RuntimeException | JsonProcessingException exception) {
-            cleanupBestEffort(userId, sessionId, refreshHash);
+            cleanupBestEffort(sessionId, refreshHash);
             log.error(
                     "写入刷新会话失败，sessionId={}，错误类型={}",
                     sessionId,
@@ -114,41 +125,216 @@ public class RefreshSessionService {
         );
 
         return new CreatedRefreshSession(
-                userId,
                 sessionId,
                 refreshHash,
                 tokenPair
         );
     }
 
+    /**
+     * 当注册数据库事务未提交时，补偿清理已写入 Redis 的会话与刷新映射。
+     */
     public void removeCreatedSession(CreatedRefreshSession created) {
         cleanupBestEffort(
-                created.userId(),
                 created.sessionId(),
                 created.refreshTokenHash()
         );
     }
 
     /**
-     * 检查访问令牌所属会话（sid）或令牌本身（jti）是否已被显式撤销。
-     * Redis 不可用时按 fail-closed 原则抛出 {@link RefreshSessionUnavailableException}，拒绝放行受保护请求。
+     * 检查指定 sid 的 Redis Session 是否仍然存在。
+     * Redis 不可用时按 fail-closed 原则抛出 {@link RefreshSessionUnavailableException}。
      */
-    public boolean isAccessTokenRevoked(String sessionId, String tokenId) {
+    public boolean sessionExists(String sessionId) {
         try {
-            Boolean sessionRevoked = redis.hasKey(revokedSessionKey(sessionId));
-            if (Boolean.TRUE.equals(sessionRevoked)) {
-                return true;
-            }
-            Boolean tokenRevoked = redis.hasKey(revokedTokenKey(tokenId));
-            return Boolean.TRUE.equals(tokenRevoked);
+            return Boolean.TRUE.equals(redis.hasKey(sessionKey(sessionId)));
         } catch (RuntimeException exception) {
             log.error(
-                    "校验令牌撤销状态失败，sessionId={}，错误类型={}",
+                    "校验会话存在状态失败，sessionId={}，错误类型={}",
                     sessionId,
                     exception.getClass().getSimpleName()
             );
             throw new RefreshSessionUnavailableException();
         }
+    }
+
+    /**
+     * 通过 Redis Lua 脚本原子删除当前登录会话及其对应的 refresh 映射；
+     * 若会话已不存在则幂等返回成功。Redis 不可用时按 fail-closed 抛出 503。
+     */
+    public void revokeCurrentSession(String sessionId) {
+        try {
+            Long executed = redis.execute(
+                    REVOKE_CURRENT_SESSION_SCRIPT,
+                    List.of(sessionKey(sessionId)),
+                    REFRESH_KEY_PREFIX
+            );
+            if (executed == null) {
+                throw new IllegalStateException("撤销会话 Lua 脚本未返回结果");
+            }
+        } catch (RuntimeException exception) {
+            // 不记录 Redis 异常详情或令牌原文，仅记录 sessionId 与异常类型
+            log.error(
+                    "撤销当前登录会话失败，sessionId={}，错误类型={}",
+                    sessionId,
+                    exception.getClass().getSimpleName()
+            );
+            throw new RefreshSessionUnavailableException();
+        }
+    }
+
+    /**
+     * 按客户端提交的明文 Refresh Token 查找对应的有效会话快照。
+     * 仅当映射存在、会话存在、Hash 一致且未超过绝对过期时间时返回快照；
+     * Redis 访问失败时按 fail-closed 抛出 503。
+     */
+    public Optional<RefreshSessionSnapshot> loadByRefreshToken(String refreshToken) {
+        String refreshHash = sha256Base64Url(refreshToken);
+
+        String sessionId;
+        String sessionJson;
+        try {
+            sessionId = redis.opsForValue().get(refreshKey(refreshHash));
+            if (sessionId == null || sessionId.isBlank()) {
+                return Optional.empty();
+            }
+            sessionJson = redis.opsForValue().get(sessionKey(sessionId));
+            if (sessionJson == null || sessionJson.isBlank()) {
+                return Optional.empty();
+            }
+        } catch (RuntimeException exception) {
+            log.error(
+                    "读取刷新会话失败，错误类型={}",
+                    exception.getClass().getSimpleName()
+            );
+            throw new RefreshSessionUnavailableException();
+        }
+
+        RefreshSessionSnapshot snapshot = parseSnapshot(sessionJson);
+        if (snapshot == null
+                || !sessionId.equals(snapshot.sessionId())
+                || !refreshHash.equals(snapshot.refreshTokenHash())
+                || snapshot.expiresAtEpochMs() <= clock.instant().toEpochMilli()) {
+            return Optional.empty();
+        }
+
+        return Optional.of(snapshot);
+    }
+
+    /**
+     * 在同一 sid 维度执行 Redis Lua 原子轮换：
+     * 删除旧 refresh 映射、写入新 refresh 映射并更新 Session 中的新 Hash，保持 sid 与原绝对截止时间不变。
+     * 若并发操作（如已退出或已被其他请求轮换）导致条件不满足，返回空。
+     */
+    public Optional<TokenPair> rotate(
+            RefreshSessionSnapshot snapshot,
+            Long currentTokenVersion,
+            List<String> currentRoles
+    ) {
+        String newRefreshToken = newRefreshToken();
+        String newRefreshHash = sha256Base64Url(newRefreshToken);
+        IssuedAccessToken accessToken = jwtTokenService.issue(
+                snapshot.userId(),
+                currentTokenVersion,
+                currentRoles,
+                snapshot.sessionId()
+        );
+
+        try {
+            String newSessionJson = serializeSession(
+                    snapshot.sessionId(),
+                    snapshot.userId(),
+                    snapshot.tokenVersionAtIssue(),
+                    newRefreshHash,
+                    snapshot.expiresAtEpochMs()
+            );
+            long nowEpochMs = clock.instant().toEpochMilli();
+
+            Long remainingTtlMs = redis.execute(
+                    ROTATE_REFRESH_SESSION_SCRIPT,
+                    List.of(
+                            sessionKey(snapshot.sessionId()),
+                            refreshKey(snapshot.refreshTokenHash()),
+                            refreshKey(newRefreshHash)
+                    ),
+                    snapshot.sessionId(),
+                    snapshot.refreshTokenHash(),
+                    newSessionJson,
+                    String.valueOf(nowEpochMs)
+            );
+            if (remainingTtlMs == null) {
+                throw new IllegalStateException("轮换会话 Lua 脚本未返回结果");
+            }
+            if (remainingTtlMs <= 0L) {
+                return Optional.empty();
+            }
+
+            long remainingSeconds = Math.max(1L, remainingTtlMs / 1000L);
+            return Optional.of(new TokenPair(
+                    "Bearer",
+                    accessToken.value(),
+                    properties.getAccessTtl().toSeconds(),
+                    newRefreshToken,
+                    remainingSeconds
+            ));
+        } catch (RuntimeException | JsonProcessingException exception) {
+            log.error(
+                    "轮换刷新会话失败，sessionId={}，错误类型={}",
+                    snapshot.sessionId(),
+                    exception.getClass().getSimpleName()
+            );
+            throw new RefreshSessionUnavailableException();
+        }
+    }
+
+    private String serializeSession(
+            String sessionId,
+            Long userId,
+            Long tokenVersionAtIssue,
+            String refreshHash,
+            long expiresAtEpochMs
+    ) throws JsonProcessingException {
+        Map<String, String> session = new LinkedHashMap<>();
+        session.put("userId", userId.toString());
+        session.put("tokenVersionAtIssue", tokenVersionAtIssue.toString());
+        session.put("sessionId", sessionId);
+        session.put("refreshTokenHash", refreshHash);
+        session.put("expiresAtEpochMs", String.valueOf(expiresAtEpochMs));
+        return objectMapper.writeValueAsString(session);
+    }
+
+    private RefreshSessionSnapshot parseSnapshot(String sessionJson) {
+        try {
+            Map<String, String> session = objectMapper.readValue(sessionJson, SESSION_MAP_TYPE);
+            String sessionId = session.get("sessionId");
+            String rawUserId = session.get("userId");
+            String rawTokenVersion = session.get("tokenVersionAtIssue");
+            String refreshTokenHash = session.get("refreshTokenHash");
+            String rawExpiresAtEpochMs = session.get("expiresAtEpochMs");
+
+            if (isBlank(sessionId)
+                    || isBlank(rawUserId)
+                    || isBlank(rawTokenVersion)
+                    || isBlank(refreshTokenHash)
+                    || isBlank(rawExpiresAtEpochMs)) {
+                return null;
+            }
+
+            return new RefreshSessionSnapshot(
+                    sessionId,
+                    Long.parseLong(rawUserId),
+                    Long.parseLong(rawTokenVersion),
+                    refreshTokenHash,
+                    Long.parseLong(rawExpiresAtEpochMs)
+            );
+        } catch (JsonProcessingException | NumberFormatException exception) {
+            // 会话内容损坏时按无效会话处理，触发 401 重新登录
+            return null;
+        }
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private String newRefreshToken() {
@@ -167,15 +353,10 @@ public class RefreshSessionService {
         }
     }
 
-    private void cleanupBestEffort(
-            Long userId,
-            String sessionId,
-            String refreshHash
-    ) {
+    private void cleanupBestEffort(String sessionId, String refreshHash) {
         try {
             redis.delete(sessionKey(sessionId));
             redis.delete(refreshKey(refreshHash));
-            redis.opsForSet().remove(userSessionsKey(userId), sessionId);
         } catch (RuntimeException exception) {
             // 不记录 Redis 异常详情，避免连接命令或键值进入日志。
             log.warn(
@@ -187,24 +368,17 @@ public class RefreshSessionService {
     }
 
     private String sessionKey(String sessionId) {
-        return "auth:session:" + sessionId;
+        return SESSION_KEY_PREFIX + sessionId;
     }
 
     private String refreshKey(String refreshHash) {
-        return "auth:refresh:" + refreshHash;
+        return REFRESH_KEY_PREFIX + refreshHash;
     }
 
-    private String userSessionsKey(Long userId) {
-        return "auth:user-sessions:" + userId;
-    }
-
-    /** 已退出或已撤销会话的拒绝键，TTL 至少覆盖该会话最近签发访问令牌的剩余有效期。 */
-    private String revokedSessionKey(String sessionId) {
-        return "auth:revoked:session:" + sessionId;
-    }
-
-    /** 单个被撤销访问令牌（jti）的拒绝键，TTL 覆盖其剩余有效期。 */
-    private String revokedTokenKey(String tokenId) {
-        return "auth:revoked:jti:" + tokenId;
+    private static DefaultRedisScript<Long> loadLongScript(String location) {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setLocation(new ClassPathResource(location));
+        script.setResultType(Long.class);
+        return script;
     }
 }

@@ -21,7 +21,7 @@ import java.util.Objects;
 
 /**
  * Access Token 权威认证服务：
- * 依次完成 Bearer 提取 -> JWT 验签 -> Redis 撤销检查 -> 数据库账号状态与 token_version 核对 -> 加载最新全局角色。
+ * 依次完成 Bearer 提取 -> JWT 验签 -> Redis 会话存在性检查 -> 数据库账号状态与 token_version 核对 -> 加载最新全局角色。
  */
 @Service
 public class AccessTokenAuthService {
@@ -57,8 +57,8 @@ public class AccessTokenAuthService {
         // 1. 校验 HS256 签名、iss/aud/exp 及必要声明
         ParsedAccessToken parsed = jwtTokenService.parse(token);
 
-        // 2. 检查 sid / jti 是否已被显式撤销（如用户退出当前会话）；Redis 异常时按 fail-closed 抛出 503
-        if (refreshSessionService.isAccessTokenRevoked(parsed.sessionId(), parsed.tokenId())) {
+        // 2. 检查 sid 对应的 Redis 会话是否仍然存在（退出当前设备或过期后会话会被删除）；Redis 异常时按 fail-closed 抛出 503
+        if (!refreshSessionService.sessionExists(parsed.sessionId())) {
             throw new AuthSessionStaleException();
         }
 

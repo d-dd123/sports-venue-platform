@@ -10,9 +10,11 @@
 
 - [核心架构与交易协作](design/01-核心架构与交易协作.md)：服务职责、权威数据归属、跨域授权和主要协作边界。
 - [核心数据模型与表设计](design/02-核心数据模型与表设计.md)：核心实体、各服务表、约束及数据一致性设计。
-- [user-service 用户注册流程图](design/04-user-service用户注册接口流程图.md)：注册处理流程、事务边界和 Redis 会话创建补偿说明。
-- [user-service 用户登录流程图](design/05-user-service用户登录接口流程图.md)：登录校验顺序、防账号枚举、多端独立会话创建与异常映射说明。
-- [user-service 鉴权与当前用户资料流程图](design/06-user-service鉴权与当前用户资料接口流程图.md)：基于 Spring Security Filter Chain 的 JWT 权威鉴权架构与 `GET /api/users/me` 流程说明（[离线交互式 HTML 图](design/diagrams/06-user-service-auth-flow.html)）。
+- [user-service 用户注册动态流程图](design/diagrams/user-service-register-flow.html)：注册校验、MySQL 事务、Redis 会话创建与异常回滚补偿交互图。
+- [user-service 用户登录动态流程图](design/diagrams/user-service-login-flow.html)：登录密码/状态校验顺序、全局角色加载与多端独立会话创建交互图。
+- [user-service 鉴权与当前用户资料动态流程图](design/diagrams/user-service-auth-flow.html)：基于 Spring Security Filter Chain 的 JWT 权威鉴权与 `GET /api/users/me` 交互图。
+- [user-service 退出当前会话动态流程图](design/diagrams/user-service-logout-flow.html)：`DELETE /api/auth/sessions/current` 的 Redis Lua 原子删除会话、多端隔离与 Fail-Closed 交互图。
+- [user-service 刷新令牌单次轮换动态流程图](design/diagrams/user-service-refresh-flow.html)：`POST /api/auth/tokens/refresh` 的会话/版本校验与 Redis Lua CAS 原子轮换交互图。
 
 ## API 契约与数据库
 
