@@ -164,11 +164,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/AuthUnavailable'
+
+  /api/users/me/nickname:
     patch:
       tags: [当前用户]
       operationId: updateCurrentNickname
       summary: 修改当前用户昵称
-      description: 此资料接口只允许修改昵称，昵称可以重复。重复设置为当前值不产生额外业务影响。
+      description: 此资料接口只允许修改昵称，昵称可以重复。重复设置为当前值时按成功空操作处理，不递增 token_version。
       security:
         - userBearerAuth: []
       x-requirement-ids: [USR-003]
@@ -190,14 +192,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '503':
-          $ref: '#/components/responses/ServerError'
+          $ref: '#/components/responses/AuthUnavailable'
 
   /api/users/me/phone:
     patch:
       tags: [当前用户]
       operationId: changeCurrentPhone
       summary: 验证当前密码后更换登录手机号
-      description: v1.0 不使用短信验证；手机号只支持中国大陆 11 位数字且全局唯一。先校验当前密码，再比较请求中的手机号。提交当前手机号时按成功的空操作处理；手机号已被其他账号使用时返回 409。实际更换成功后递增 token_version 并撤销该用户全部会话，使现有访问令牌和刷新令牌失效。
+      description: v1.0 不使用短信验证；手机号只支持中国大陆 11 位数字且全局唯一。先校验当前密码，再比较请求中的手机号。提交当前手机号时按成功的空操作处理；手机号已被其他账号使用时返回 409。实际更换成功后递增 token_version 使该用户所有设备的访问令牌和刷新令牌失效，并清理当前设备的 Redis 会话。
       security:
         - userBearerAuth: []
       x-requirement-ids: [USR-003]
@@ -229,7 +231,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiFailureResult'
         '503':
-          $ref: '#/components/responses/ServerError'
+          $ref: '#/components/responses/AuthUnavailable'
 
   /api/admin/users:
     get:

@@ -57,6 +57,21 @@ export interface RefreshRequest {
 }
 
 /**
+ * 对应 PATCH /api/users/me/nickname 请求体
+ */
+export interface NicknameUpdateRequest {
+  nickname: string;
+}
+
+/**
+ * 对应 PATCH /api/users/me/phone 请求体
+ */
+export interface PhoneChangeRequest {
+  currentPassword: string;
+  newPhone: string;
+}
+
+/**
  * 本地持久化保存的双令牌及估算过期时间戳（毫秒）
  */
 export interface StoredTokens extends TokenPair {

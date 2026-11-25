@@ -1,12 +1,17 @@
 package com.sportsvenue.user.account.controller;
 
 import com.sportsvenue.common.response.ApiResult;
+import com.sportsvenue.user.account.dto.NicknameUpdateRequest;
+import com.sportsvenue.user.account.dto.PhoneChangeRequest;
 import com.sportsvenue.user.account.dto.UserProfile;
 import com.sportsvenue.user.account.service.AccountService;
 import com.sportsvenue.user.shared.web.AuthenticatedUser;
 import com.sportsvenue.user.shared.web.CurrentUser;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -31,6 +36,30 @@ public class AccountController {
             @CurrentUser AuthenticatedUser currentUser
     ) {
         UserProfile profile = accountService.getCurrentUser(currentUser);
+        return ResponseEntity.ok(ApiResult.success(profile));
+    }
+
+    /**
+     * 修改当前已认证用户昵称（PATCH /api/users/me/nickname）。
+     */
+    @PatchMapping("/me/nickname")
+    public ResponseEntity<ApiResult<UserProfile>> updateCurrentNickname(
+            @CurrentUser AuthenticatedUser currentUser,
+            @Valid @RequestBody NicknameUpdateRequest request
+    ) {
+        UserProfile profile = accountService.updateCurrentNickname(currentUser, request);
+        return ResponseEntity.ok(ApiResult.success(profile));
+    }
+
+    /**
+     * 验证当前密码后更换当前已认证用户登录手机号（PATCH /api/users/me/phone）。
+     */
+    @PatchMapping("/me/phone")
+    public ResponseEntity<ApiResult<UserProfile>> changeCurrentPhone(
+            @CurrentUser AuthenticatedUser currentUser,
+            @Valid @RequestBody PhoneChangeRequest request
+    ) {
+        UserProfile profile = accountService.changeCurrentPhone(currentUser, request);
         return ResponseEntity.ok(ApiResult.success(profile));
     }
 }

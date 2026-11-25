@@ -57,6 +57,42 @@ export const passwordRules: FormItemRule[] = [
   },
 ];
 
+export const currentPasswordRules: FormItemRule[] = [
+  {
+    required: true,
+    validator: (_rule, value: string, callback) => {
+      const raw = value ?? '';
+      if (!raw) {
+        callback(new Error('请输入当前密码'));
+        return;
+      }
+      if (countCodePoints(raw) < 8) {
+        callback(new Error('当前密码至少需要 8 个字符'));
+        return;
+      }
+      if (getUtf8ByteLength(raw) > 72) {
+        callback(new Error('当前密码不能超过 72 个 UTF-8 字节'));
+        return;
+      }
+      callback();
+    },
+    trigger: ['blur', 'change'],
+  },
+];
+
+function validateNicknameFormat(raw: string, callback: (error?: Error) => void): void {
+  const len = countCodePoints(raw);
+  if (len < 2 || len > 32) {
+    callback(new Error('昵称长度必须为 2 至 32 个字符'));
+    return;
+  }
+  if (!NICKNAME_PATTERN.test(raw)) {
+    callback(new Error('昵称只能包含字母、数字、下划线或连字符'));
+    return;
+  }
+  callback();
+}
+
 export const optionalNicknameRules: FormItemRule[] = [
   {
     validator: (_rule, value: string, callback) => {
@@ -66,16 +102,22 @@ export const optionalNicknameRules: FormItemRule[] = [
         callback();
         return;
       }
-      const len = countCodePoints(raw);
-      if (len < 2 || len > 32) {
-        callback(new Error('昵称长度必须为 2 至 32 个字符'));
+      validateNicknameFormat(raw, callback);
+    },
+    trigger: ['blur', 'change'],
+  },
+];
+
+export const requiredNicknameRules: FormItemRule[] = [
+  {
+    required: true,
+    validator: (_rule, value: string, callback) => {
+      const raw = value ?? '';
+      if (raw.length === 0) {
+        callback(new Error('请输入昵称'));
         return;
       }
-      if (!NICKNAME_PATTERN.test(raw)) {
-        callback(new Error('昵称只能包含字母、数字、下划线或连字符'));
-        return;
-      }
-      callback();
+      validateNicknameFormat(raw, callback);
     },
     trigger: ['blur', 'change'],
   },

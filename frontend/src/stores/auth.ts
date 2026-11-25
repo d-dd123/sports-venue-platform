@@ -12,6 +12,8 @@ import { isApiRequestError } from '@/types/api';
 import type {
   AuthResult,
   LoginRequest,
+  NicknameUpdateRequest,
+  PhoneChangeRequest,
   RegisterRequest,
   RoleCode,
   StoredTokens,
@@ -134,6 +136,37 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /**
+   * 修改当前用户昵称并同步刷新前端用户资料。
+   */
+  async function updateNickname(payload: NicknameUpdateRequest): Promise<UserProfile> {
+    const profile = await accountApi.updateNickname(payload);
+    user.value = profile;
+    return profile;
+  }
+
+  /**
+   * 验证当前密码后更换登录手机号：
+   * 若手机号发生实际变更，后端会递增 token_version 使全部设备令牌失效，此时清理本地会话以便跳转重新登录；
+   * 若提交与当前相同的手机号（空操作），保留现有会话。
+   */
+  async function changePhone(
+    payload: PhoneChangeRequest,
+  ): Promise<{ profile: UserProfile; phoneChanged: boolean }> {
+    const previousPhone = user.value?.phone;
+    const profile = await accountApi.changePhone(payload);
+    const phoneChanged = previousPhone !== profile.phone;
+
+    if (phoneChanged) {
+      clearAuthState();
+      initialized.value = true;
+    } else {
+      user.value = profile;
+    }
+
+    return { profile, phoneChanged };
+  }
+
+  /**
    * 退出当前设备会话：
    * 仅当后端返回 204 成功，或服务端已判定会话失效（401）时才清理本地会话；
    * 若后端返回 503 或网络中断，遵循 Fail-Closed 抛出异常提示用户，不伪造退出成功。
@@ -176,6 +209,8 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     fetchCurrentUser,
+    updateNickname,
+    changePhone,
     logout,
     syncTokensFromStorage,
     handleSessionInvalidated,

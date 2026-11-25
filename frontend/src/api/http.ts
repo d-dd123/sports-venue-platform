@@ -168,6 +168,12 @@ axiosInstance.interceptors.response.use(
       return Promise.reject(apiError);
     }
 
+    // 受保护接口内的二次凭据校验失败（如更换手机号时当前密码错误 401 AUTH_INVALID_CREDENTIALS），
+    // 不属于访问令牌/会话失效，直接抛给业务表单提示，不得清空本地会话。
+    if (apiError.code === ApiErrorCode.AUTH_INVALID_CREDENTIALS) {
+      return Promise.reject(apiError);
+    }
+
     // AUTH_SESSION_STALE 表示会话已在服务端失效（已退出、账号停用、token_version 变更），刷新也无法恢复
     if (apiError.code === ApiErrorCode.AUTH_SESSION_STALE) {
       notifySessionInvalidated(apiError.message);

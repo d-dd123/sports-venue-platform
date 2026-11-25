@@ -6,6 +6,7 @@ import {
   Calendar,
   CircleCheckFilled,
   CopyDocument,
+  EditPen,
   OfficeBuilding,
   Refresh,
   Setting,
@@ -14,15 +15,19 @@ import {
   Tickets,
   WarningFilled,
 } from '@element-plus/icons-vue';
+import ChangePhoneDialog from '@/components/account/ChangePhoneDialog.vue';
+import EditNicknameDialog from '@/components/account/EditNicknameDialog.vue';
 import { navigationGroups } from '@/config/navigation';
 import { useAuthStore } from '@/stores/auth';
 import { isApiRequestError } from '@/types/api';
-import type { RoleCode } from '@/types/auth';
+import type { RoleCode, UserProfile } from '@/types/auth';
 
 const router = useRouter();
 const authStore = useAuthStore();
 
 const reloading = ref(false);
+const nicknameDialogVisible = ref(false);
+const phoneDialogVisible = ref(false);
 
 const roleLabels: Record<RoleCode, string> = {
   USER: '普通用户',
@@ -70,6 +75,22 @@ async function handleReloadUser(): Promise<void> {
   } finally {
     reloading.value = false;
   }
+}
+
+function handleNicknameUpdated(): void {
+  ElMessage.success('昵称已更新');
+}
+
+async function handlePhoneChanged(result: {
+  profile: UserProfile;
+  phoneChanged: boolean;
+}): Promise<void> {
+  if (result.phoneChanged) {
+    ElMessage.success(`手机号已更换为 ${result.profile.phone}，请使用新手机号重新登录`);
+    await router.replace({ name: 'login' });
+    return;
+  }
+  ElMessage.info('当前已绑定该手机号，无需重复更换');
 }
 
 async function handleLogout(): Promise<void> {
@@ -172,7 +193,7 @@ async function handleLogout(): Promise<void> {
 
           <el-descriptions :column="1" border class="profile-descriptions">
             <el-descriptions-item label="用户 ID">
-              <div class="id-cell">
+              <div class="value-action-cell">
                 <span class="mono-text">{{ authStore.user.userId }}</span>
                 <el-button link type="primary" :icon="CopyDocument" @click="copyUserId">
                   复制
@@ -181,7 +202,17 @@ async function handleLogout(): Promise<void> {
             </el-descriptions-item>
 
             <el-descriptions-item label="当前昵称">
-              <span>{{ authStore.user.nickname }}</span>
+              <div class="value-action-cell">
+                <span>{{ authStore.user.nickname }}</span>
+                <el-button
+                  link
+                  type="primary"
+                  :icon="EditPen"
+                  @click="nicknameDialogVisible = true"
+                >
+                  修改
+                </el-button>
+              </div>
             </el-descriptions-item>
 
             <el-descriptions-item label="登录手机号">
@@ -227,7 +258,12 @@ async function handleLogout(): Promise<void> {
                   用于账号登录与身份验证（<span class="mono-text">{{ authStore.user.phone }}</span>）
                 </div>
               </div>
-              <el-tag size="small" type="success" effect="plain">已绑定</el-tag>
+              <div class="security-actions">
+                <el-tag size="small" type="success" effect="plain">已绑定</el-tag>
+                <el-button size="small" @click="phoneDialogVisible = true">
+                  更换手机号
+                </el-button>
+              </div>
             </div>
 
             <div class="security-row">
@@ -295,6 +331,18 @@ async function handleLogout(): Promise<void> {
           </div>
         </div>
       </section>
+
+      <EditNicknameDialog
+        v-model="nicknameDialogVisible"
+        :current-nickname="authStore.user.nickname"
+        @success="handleNicknameUpdated"
+      />
+
+      <ChangePhoneDialog
+        v-model="phoneDialogVisible"
+        :current-phone="authStore.user.phone"
+        @success="handlePhoneChanged"
+      />
     </template>
   </div>
 </template>
@@ -446,7 +494,7 @@ async function handleLogout(): Promise<void> {
   background-color: var(--svp-bg-subtle);
 }
 
-.id-cell {
+.value-action-cell {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -512,6 +560,13 @@ async function handleLogout(): Promise<void> {
   font-size: 12px;
   color: var(--svp-text-muted);
   line-height: 1.45;
+}
+
+.security-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .modules-grid {

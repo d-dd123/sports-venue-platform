@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       strictPort: false,
+      allowedHosts: ['.trycloudflare.com'],
       proxy: proxyTarget
         ? {
             '/api': {
@@ -24,6 +25,16 @@ export default defineConfig(({ mode }) => {
             },
           }
         : undefined,
+    },
+    preview: {
+      port: 4173,
+      allowedHosts: ['.trycloudflare.com'],
+      proxy: {
+        '/api': {
+          target: proxyTarget || 'http://127.0.0.1:8081',
+          changeOrigin: true,
+        },
+      },
     },
   };
 });
