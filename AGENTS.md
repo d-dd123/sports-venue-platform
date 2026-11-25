@@ -8,7 +8,8 @@
 
 Maven 模块包括：
 
-- `common`：普通 JAR，存放跨服务共享的通用代码。
+- `common`：普通 JAR，存放跨服务共享的通用代码（`ApiResult`、`common.auth` 下的 `context / constant / verifier / support / config` 自动装配体系，统一提供网关可信头认证、`X-Service-Key` 内部认证与 `@CurrentUser` 解析）。
+- `gateway-service`：Spring Cloud Gateway（WebFlux）统一入口，负责路由转发、封堵 `/internal/**`、JWT 验签、Redis `auth:session:{sid}` 校验以及 `X-Gateway-Key` / `X-User-*` 上下文透传。
 - `user-service`、`venue-service`、`booking-service`、`order-service`：业务服务。
 
 ## 文档入口
@@ -62,8 +63,9 @@ com.sportsvenue.<service>
 
 ## 当前状态
 
-- 四个业务服务和 `common` 模块已建立，使用 Java 21、Spring Boot 3.5.3。`common` 当前提供 `ApiResult<T>`，user-service 已依赖该模块。
-- user-service 已实现 `POST /api/users` 注册、`POST /api/auth/sessions` 登录、`POST /api/auth/tokens/refresh` 刷新令牌单次轮换（基于 Redis Lua 原子轮换）、`DELETE /api/auth/sessions/current` 退出当前会话（基于 Redis Lua 原子删除会话）、`GET /api/users/me` 查看当前用户资料、`PATCH /api/users/me/nickname` 修改当前用户昵称、`PATCH /api/users/me/phone` 验证当前密码后更换登录手机号和 `PATCH /api/users/me/password` 验证当前密码后修改登录密码，并已接入基于 Spring Security Filter Chain 的无状态 JWT 权威鉴权（`JwtAuthenticationFilter`、`AccessTokenAuthService`、`SecurityContextHolder` 与 `@CurrentUser` 参数注入）；Redis 仅维护 `auth:session:{sid}` 与 `auth:refresh:{refreshHash}`，第一版不使用撤销标记或用户 Session 集合索引；注册与登录共用 `AuthResult` / `UserProfile` 响应模型。其他业务接口仍待开发。包结构已按“包与类管理规则”重构。
+- 四个业务服务、`common` 与 `gateway-service` 模块已建立，使用 Java 21、Spring Boot 3.5.3 与 Spring Cloud 2025.0.0。`common` 提供 `ApiResult<T>` 与按职责分层的 `com.sportsvenue.common.auth`（`context`：`AuthenticatedUser`、`@CurrentUser`；`constant`：`GatewayAuthHeaders`；`verifier`：`GatewayAuthProperties`、`GatewayKeyVerifier`、`InternalServiceProperties`、`ServiceKeyVerifier`；`support`：`GatewayHeaderAuthenticationFilter`、`ServiceKeyAuthenticationFilter`、`CurrentUserArgumentResolver`、`SecurityErrorResponseWriter`；`config`：`ApiAuthorizationCustomizer`、`AuthWebAutoConfiguration`、`ServiceSecurityAutoConfiguration`，并通过 `AutoConfiguration.imports` 自动装配）。
+- `gateway-service` 已实现统一路由（8080 -> `user-service` 8081）、`/internal/**` 封堵（`InternalPathBlockFilter`）、JWT HS256 验签与 Redis `auth:session:{sid}` 检查（`GatewayAuthenticationFilter`、`JwtAccessTokenVerifier`、`ReactiveSessionChecker`）、防伪造头清洗以及 `X-Gateway-Key` / `X-User-*` 请求头注入。
+- user-service 已实现 `POST /api/users` 注册、`POST /api/auth/sessions` 登录、`POST /api/auth/tokens/refresh` 刷新令牌单次轮换（基于 Redis Lua 原子轮换）、`DELETE /api/auth/sessions/current` 退出当前会话（基于 Redis Lua 原子删除会话）、`GET /api/users/me` 查看当前用户资料、`PATCH /api/users/me/nickname` 修改当前用户昵称、`PATCH /api/users/me/phone` 验证当前密码后更换登录手机号和 `PATCH /api/users/me/password` 验证当前密码后修改登录密码；保留 JWT 签发，已将 JWT 验签解析抽取至 `gateway-service`，WebMvc `@CurrentUser` 解析及双 `SecurityFilterChain`（`/internal/**` 与 `/api/**`）已统一沉降为 `common.auth.config` 自动装配，`user-service` 的 `SecurityConfiguration` 仅通过 `ApiAuthorizationCustomizer` 声明自身公开路由白名单；Redis 仅维护 `auth:session:{sid}` 与 `auth:refresh:{refreshHash}`，第一版不使用撤销标记或用户 Session 集合索引；注册与登录共用 `AuthResult` / `UserProfile` 响应模型。`/internal/**` 与 `/api/admin/**` 业务接口仍待开发。包结构已按“包与类管理规则”重构。
 - 需求文档已精简合并为 `docs/requirements/01-项目需求.md`；架构文档仅维护整体架构、服务职责、数据归属和协作边界。旧需求分册及重复的 user-service 认证设计说明已删除；接口契约以各服务 OpenAPI YAML 为准。核心数据模型、数据库文件保留；user-service 核心认证接口流程图已统一为 `docs/design/diagrams/` 下的离线交互式 HTML。
 - 账号权限决策：公开注册只授予 USER；商家用户申请 venue-service 主体并经平台审核，获批后激活 user-service OWNER 成员关系；商家仍保留 USER 能力。首个 PLATFORM_ADMIN 由系统初始化创建，后续管理员由现有管理员授权。商家申请/审核及管理员授权的 OpenAPI 契约已补充，新增接口尚未实现。
 - 本机 MySQL 8.0.46 已建立四个 schema、合计 27 张表；`USER` 和 `PLATFORM_ADMIN` 角色已初始化，没有示例用户或商家。

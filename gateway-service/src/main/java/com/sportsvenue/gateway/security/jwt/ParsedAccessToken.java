@@ -1,10 +1,10 @@
-package com.sportsvenue.user.security.jwt;
+package com.sportsvenue.gateway.security.jwt;
 
 import java.time.Instant;
 import java.util.List;
 
 /**
- * 验签解析后的访问令牌载荷；仅表示 JWT 自身声明，仍需结合会话撤销标记和数据库权威状态校验。
+ * 网关验签解析后的访问令牌载荷。
  */
 public record ParsedAccessToken(
         Long userId,

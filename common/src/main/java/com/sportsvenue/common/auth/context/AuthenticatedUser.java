@@ -1,11 +1,11 @@
-package com.sportsvenue.user.shared.web;
+package com.sportsvenue.common.auth.context;
 
 import java.time.Instant;
 import java.util.List;
 
 /**
- * 当前请求的已认证用户上下文；由 JwtAuthenticationFilter 认证通过后作为 principal
- * 存入 Spring Security 的 SecurityContextHolder，供业务 Controller 通过 @CurrentUser 只读获取。
+ * 当前请求的已认证用户上下文；由网关注入可信用户头并经下游认证过滤器解析后作为 principal
+ * 存入 Spring Security 的 SecurityContextHolder，供业务 Controller 通过 {@link CurrentUser} 只读获取。
  * 不包含密码摘要、令牌原文等敏感字段。
  */
 public record AuthenticatedUser(

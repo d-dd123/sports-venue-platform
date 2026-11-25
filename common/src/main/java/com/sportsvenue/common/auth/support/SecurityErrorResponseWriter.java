@@ -1,21 +1,19 @@
-package com.sportsvenue.user.auth.support;
+package com.sportsvenue.common.auth.support;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sportsvenue.common.response.ApiResult;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Spring Security 过滤链统一 JSON 错误响应写入器。
- * 过滤器链执行在 DispatcherServlet 之前，无法直接进入 @RestControllerAdvice，
- * 因此通过本组件统一输出与全局异常处理器一致的 {@link ApiResult} 格式。
+ * Spring Security 过滤链统一 JSON 错误响应写入器：
+ * 过滤器链执行在 DispatcherServlet 之前，无法进入 @RestControllerAdvice，
+ * 通过本组件统一输出与全局异常处理器一致的 {@link ApiResult} 格式。
  */
-@Component
 public class SecurityErrorResponseWriter {
 
     private final ObjectMapper objectMapper;
@@ -25,7 +23,7 @@ public class SecurityErrorResponseWriter {
     }
 
     /**
-     * 写出指定 HTTP 状态码与业务错误码的 ApiResult 失败 JSON 响应。
+     * 写出指定 HTTP 状态码与业务错误码的 {@link ApiResult} 失败 JSON 响应。
      */
     public void write(
             HttpServletResponse response,

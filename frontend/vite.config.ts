@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => {
       allowedHosts: ['.trycloudflare.com'],
       proxy: {
         '/api': {
-          target: proxyTarget || 'http://127.0.0.1:8081',
+          target: proxyTarget || 'http://127.0.0.1:8080',
           changeOrigin: true,
         },
       },

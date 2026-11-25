@@ -1,13 +1,13 @@
 package com.sportsvenue.user.account.controller;
 
+import com.sportsvenue.common.auth.context.AuthenticatedUser;
+import com.sportsvenue.common.auth.context.CurrentUser;
 import com.sportsvenue.common.response.ApiResult;
 import com.sportsvenue.user.account.dto.NicknameUpdateRequest;
 import com.sportsvenue.user.account.dto.PasswordChangeRequest;
 import com.sportsvenue.user.account.dto.PhoneChangeRequest;
 import com.sportsvenue.user.account.dto.UserProfile;
 import com.sportsvenue.user.account.service.AccountService;
-import com.sportsvenue.user.shared.web.AuthenticatedUser;
-import com.sportsvenue.user.shared.web.CurrentUser;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;

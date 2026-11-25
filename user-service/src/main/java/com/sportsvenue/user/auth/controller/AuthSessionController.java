@@ -1,11 +1,11 @@
 package com.sportsvenue.user.auth.controller;
 
+import com.sportsvenue.common.auth.context.AuthenticatedUser;
+import com.sportsvenue.common.auth.context.CurrentUser;
 import com.sportsvenue.common.response.ApiResult;
 import com.sportsvenue.user.auth.dto.AuthResult;
 import com.sportsvenue.user.auth.dto.LoginRequest;
 import com.sportsvenue.user.auth.service.AuthSessionService;
-import com.sportsvenue.user.shared.web.AuthenticatedUser;
-import com.sportsvenue.user.shared.web.CurrentUser;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
