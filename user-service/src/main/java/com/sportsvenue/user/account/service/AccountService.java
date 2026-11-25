@@ -4,12 +4,14 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.sportsvenue.user.account.constant.AccountStatus;
 import com.sportsvenue.user.account.dto.NicknameUpdateRequest;
+import com.sportsvenue.user.account.dto.PasswordChangeRequest;
 import com.sportsvenue.user.account.dto.PhoneChangeRequest;
 import com.sportsvenue.user.account.dto.UserProfile;
 import com.sportsvenue.user.account.entity.UserAccountEntity;
 import com.sportsvenue.user.account.exception.AccountSessionStaleException;
 import com.sportsvenue.user.account.exception.AccountStateUnavailableException;
 import com.sportsvenue.user.account.exception.CurrentPasswordInvalidException;
+import com.sportsvenue.user.account.exception.PasswordUnchangedException;
 import com.sportsvenue.user.account.exception.PhoneAlreadyRegisteredException;
 import com.sportsvenue.user.account.mapper.UserAccountMapper;
 import com.sportsvenue.user.security.password.PasswordHasher;
@@ -159,6 +161,53 @@ public class AccountService {
     }
 
     /**
+     * 验证当前密码后修改当前用户登录密码：
+     * 先校验当前密码，再校验新密码与当前密码不同；
+     * 修改成功后递增 token_version 使该用户所有设备令牌失效，并在事务提交后清理当前设备 Redis 会话。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void changeCurrentPassword(
+            AuthenticatedUser currentUser,
+            PasswordChangeRequest request
+    ) {
+        UserAccountEntity account = loadActiveAccount(currentUser);
+
+        if (!passwordHasher.matches(request.getCurrentPassword(), account.getPasswordHash())) {
+            throw new CurrentPasswordInvalidException();
+        }
+
+        if (Objects.equals(request.getCurrentPassword(), request.getNewPassword())) {
+            throw new PasswordUnchangedException();
+        }
+
+        String newPasswordHash = passwordHasher.hash(request.getNewPassword());
+
+        LambdaUpdateWrapper<UserAccountEntity> update = Wrappers.lambdaUpdate(UserAccountEntity.class)
+                .eq(UserAccountEntity::getUserId, currentUser.userId())
+                .eq(UserAccountEntity::getAccountStatus, AccountStatus.ACTIVE)
+                .eq(UserAccountEntity::getTokenVersion, currentUser.tokenVersion())
+                .set(UserAccountEntity::getPasswordHash, newPasswordHash)
+                .set(UserAccountEntity::getUpdatedByUserId, currentUser.userId())
+                .setSql("token_version = token_version + 1, version = version + 1");
+
+        int updated;
+        try {
+            updated = userAccountMapper.update(null, update);
+        } catch (DataAccessException exception) {
+            log.error("修改当前用户密码失败，userId={}，错误类型={}",
+                    currentUser.userId(), exception.getClass().getSimpleName());
+            throw new AccountStateUnavailableException();
+        }
+
+        if (updated != 1) {
+            throw new AccountSessionStaleException();
+        }
+
+        // 事务提交后尽力清理当前设备 Redis 会话；所有设备的权威失效已由 token_version + 1 保证
+        scheduleCurrentSessionCleanupAfterCommit(currentUser.sessionId());
+    }
+
+    /**
      * 读取并校验当前已认证用户仍处于 ACTIVE 状态且 token_version 与访问令牌一致。
      */
     private UserAccountEntity loadActiveAccount(AuthenticatedUser currentUser) {
@@ -201,7 +250,7 @@ public class AccountService {
             refreshSessionService.revokeCurrentSession(sessionId);
         } catch (RuntimeException exception) {
             // 数据库 token_version 已提交递增，此处清理失败不影响全端失效语义，仅记录告警
-            log.warn("更换手机号后清理当前设备 Redis 会话失败，sessionId={}，错误类型={}",
+            log.warn("更新账号安全凭据后清理当前设备 Redis 会话失败，sessionId={}，错误类型={}",
                     sessionId, exception.getClass().getSimpleName());
         }
     }

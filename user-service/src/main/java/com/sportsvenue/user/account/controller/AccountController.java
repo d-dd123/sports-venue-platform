@@ -2,6 +2,7 @@ package com.sportsvenue.user.account.controller;
 
 import com.sportsvenue.common.response.ApiResult;
 import com.sportsvenue.user.account.dto.NicknameUpdateRequest;
+import com.sportsvenue.user.account.dto.PasswordChangeRequest;
 import com.sportsvenue.user.account.dto.PhoneChangeRequest;
 import com.sportsvenue.user.account.dto.UserProfile;
 import com.sportsvenue.user.account.service.AccountService;
@@ -61,5 +62,17 @@ public class AccountController {
     ) {
         UserProfile profile = accountService.changeCurrentPhone(currentUser, request);
         return ResponseEntity.ok(ApiResult.success(profile));
+    }
+
+    /**
+     * 验证当前密码后修改当前已认证用户登录密码（PATCH /api/users/me/password）。
+     */
+    @PatchMapping("/me/password")
+    public ResponseEntity<Void> changeCurrentPassword(
+            @CurrentUser AuthenticatedUser currentUser,
+            @Valid @RequestBody PasswordChangeRequest request
+    ) {
+        accountService.changeCurrentPassword(currentUser, request);
+        return ResponseEntity.noContent().build();
     }
 }

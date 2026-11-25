@@ -13,6 +13,7 @@ import type {
   AuthResult,
   LoginRequest,
   NicknameUpdateRequest,
+  PasswordChangeRequest,
   PhoneChangeRequest,
   RegisterRequest,
   RoleCode,
@@ -146,24 +147,44 @@ export const useAuthStore = defineStore('auth', () => {
 
   /**
    * 验证当前密码后更换登录手机号：
-   * 若手机号发生实际变更，后端会递增 token_version 使全部设备令牌失效，此时清理本地会话以便跳转重新登录；
+   * 若手机号发生实际变更，后端会递增 token_version 使旧令牌失效，随后自动使用新手机号与当前密码重新登录；
+   * 若自动重登失败则回退为清空本地会话以引导手动重登；
    * 若提交与当前相同的手机号（空操作），保留现有会话。
    */
   async function changePhone(
     payload: PhoneChangeRequest,
-  ): Promise<{ profile: UserProfile; phoneChanged: boolean }> {
+  ): Promise<{ profile: UserProfile; phoneChanged: boolean; reloggedIn: boolean }> {
     const previousPhone = user.value?.phone;
     const profile = await accountApi.changePhone(payload);
     const phoneChanged = previousPhone !== profile.phone;
 
-    if (phoneChanged) {
-      clearAuthState();
-      initialized.value = true;
-    } else {
+    if (!phoneChanged) {
       user.value = profile;
+      return { profile, phoneChanged: false, reloggedIn: false };
     }
 
-    return { profile, phoneChanged };
+    try {
+      const authResult = await authApi.login({
+        phone: profile.phone,
+        password: payload.currentPassword,
+      });
+      applyAuthResult(authResult);
+      return { profile: authResult.user, phoneChanged: true, reloggedIn: true };
+    } catch {
+      clearAuthState();
+      initialized.value = true;
+      return { profile, phoneChanged: true, reloggedIn: false };
+    }
+  }
+
+  /**
+   * 验证当前密码后修改登录密码：
+   * 修改成功后后端递增 token_version 使全部设备令牌失效，清理本地会话以便跳转重新登录。
+   */
+  async function changePassword(payload: PasswordChangeRequest): Promise<void> {
+    await accountApi.changePassword(payload);
+    clearAuthState();
+    initialized.value = true;
   }
 
   /**
@@ -211,6 +232,7 @@ export const useAuthStore = defineStore('auth', () => {
     fetchCurrentUser,
     updateNickname,
     changePhone,
+    changePassword,
     logout,
     syncTokensFromStorage,
     handleSessionInvalidated,

@@ -15,6 +15,7 @@ import {
   Tickets,
   WarningFilled,
 } from '@element-plus/icons-vue';
+import ChangePasswordDialog from '@/components/account/ChangePasswordDialog.vue';
 import ChangePhoneDialog from '@/components/account/ChangePhoneDialog.vue';
 import EditNicknameDialog from '@/components/account/EditNicknameDialog.vue';
 import { navigationGroups } from '@/config/navigation';
@@ -28,6 +29,7 @@ const authStore = useAuthStore();
 const reloading = ref(false);
 const nicknameDialogVisible = ref(false);
 const phoneDialogVisible = ref(false);
+const passwordDialogVisible = ref(false);
 
 const roleLabels: Record<RoleCode, string> = {
   USER: '普通用户',
@@ -84,13 +86,23 @@ function handleNicknameUpdated(): void {
 async function handlePhoneChanged(result: {
   profile: UserProfile;
   phoneChanged: boolean;
+  reloggedIn: boolean;
 }): Promise<void> {
+  if (result.phoneChanged && result.reloggedIn) {
+    ElMessage.success(`手机号已更换为 ${result.profile.phone}，并已自动重新登录`);
+    return;
+  }
   if (result.phoneChanged) {
-    ElMessage.success(`手机号已更换为 ${result.profile.phone}，请使用新手机号重新登录`);
+    ElMessage.warning(`手机号已更换为 ${result.profile.phone}，自动重新登录失败，请使用新手机号手动登录`);
     await router.replace({ name: 'login' });
     return;
   }
   ElMessage.info('当前已绑定该手机号，无需重复更换');
+}
+
+async function handlePasswordChanged(): Promise<void> {
+  ElMessage.success('密码修改成功，请使用新密码重新登录');
+  await router.replace({ name: 'login' });
 }
 
 async function handleLogout(): Promise<void> {
@@ -271,7 +283,12 @@ async function handleLogout(): Promise<void> {
                 <div class="security-label">登录密码</div>
                 <div class="security-desc">支持使用手机号与登录密码验证访问系统</div>
               </div>
-              <el-tag size="small" type="info" effect="plain">已设置</el-tag>
+              <div class="security-actions">
+                <el-tag size="small" type="info" effect="plain">已设置</el-tag>
+                <el-button size="small" @click="passwordDialogVisible = true">
+                  修改密码
+                </el-button>
+              </div>
             </div>
 
             <div class="security-row">
@@ -331,19 +348,24 @@ async function handleLogout(): Promise<void> {
           </div>
         </div>
       </section>
-
-      <EditNicknameDialog
-        v-model="nicknameDialogVisible"
-        :current-nickname="authStore.user.nickname"
-        @success="handleNicknameUpdated"
-      />
-
-      <ChangePhoneDialog
-        v-model="phoneDialogVisible"
-        :current-phone="authStore.user.phone"
-        @success="handlePhoneChanged"
-      />
     </template>
+
+    <EditNicknameDialog
+      v-model="nicknameDialogVisible"
+      :current-nickname="authStore.user?.nickname ?? ''"
+      @success="handleNicknameUpdated"
+    />
+
+    <ChangePhoneDialog
+      v-model="phoneDialogVisible"
+      :current-phone="authStore.user?.phone ?? ''"
+      @success="handlePhoneChanged"
+    />
+
+    <ChangePasswordDialog
+      v-model="passwordDialogVisible"
+      @success="handlePasswordChanged"
+    />
   </div>
 </template>
 

@@ -72,6 +72,14 @@ export interface PhoneChangeRequest {
 }
 
 /**
+ * 对应 PATCH /api/users/me/password 请求体
+ */
+export interface PasswordChangeRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+/**
  * 本地持久化保存的双令牌及估算过期时间戳（毫秒）
  */
 export interface StoredTokens extends TokenPair {

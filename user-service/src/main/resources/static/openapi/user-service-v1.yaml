@@ -233,6 +233,35 @@ paths:
         '503':
           $ref: '#/components/responses/AuthUnavailable'
 
+  /api/users/me/password:
+    patch:
+      tags: [当前用户]
+      operationId: changeCurrentPassword
+      summary: 验证当前密码后修改登录密码
+      description: 先校验当前密码，再校验新密码不能与当前密码相同；密码使用 BCrypt cost 10 存储，至少 8 个字符且不超过 72 个 UTF-8 字节。修改成功后递增 token_version 使该用户所有设备的访问令牌和刷新令牌失效，并清理当前设备的 Redis 会话。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [USR-003]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChangeRequest'
+      responses:
+        '204':
+          description: 密码已修改，当前及其他设备会话均已失效
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: 访问令牌或当前密码无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+
   /api/admin/users:
     get:
       tags: [平台管理]
@@ -914,6 +943,15 @@ components:
           $ref: '#/components/schemas/Password'
         newPhone:
           $ref: '#/components/schemas/Phone'
+    PasswordChangeRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          $ref: '#/components/schemas/Password'
+        newPassword:
+          $ref: '#/components/schemas/Password'
     UserAdmin:
       type: object
       required: [userId, phone, nickname, accountStatus, roles, createdAt]
