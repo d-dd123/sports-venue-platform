@@ -29,3 +29,8 @@ security:
   jwt:
     issuer: user-service
     audience: sports-venue-api
+
+gateway:
+  auth:
+    user-service-base-url: http://localhost:8081
+    timeout: 3s

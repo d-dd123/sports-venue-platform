@@ -2,6 +2,8 @@ package com.sportsvenue.gateway.filter;
 
 import com.sportsvenue.common.auth.constant.GatewayAuthHeaders;
 import com.sportsvenue.common.auth.verifier.GatewayAuthProperties;
+import com.sportsvenue.gateway.security.authz.UserAuthorizationClient;
+import com.sportsvenue.gateway.security.authz.UserAuthorizationSnapshot;
 import com.sportsvenue.gateway.security.jwt.InvalidAccessTokenException;
 import com.sportsvenue.gateway.security.jwt.JwtAccessTokenVerifier;
 import com.sportsvenue.gateway.security.jwt.ParsedAccessToken;
@@ -19,14 +21,17 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
  * 网关统一认证与上下文透传全局过滤器：
  * 1) 剥离客户端伪造的 {@code X-Gateway-Key} 与 {@code X-User-*} 请求头；
  * 2) 公开白名单接口仅注入 {@code X-Gateway-Key} 后放行；
- * 3) 受保护接口校验 Bearer JWT 签名/有效期及 Redis {@code auth:session:{sid}} 会话存在性，
- *    通过后注入可信 {@code X-User-*} 请求头转发给下游微服务。
+ * 3) 受保护接口依次校验 Bearer JWT 签名/有效期、Redis {@code auth:session:{sid}} 会话存在性，
+ *    以及 user-service 权威账号状态、{@code token_version} 和最新全局角色；
+ *    全部通过后注入可信 {@code X-User-*} 请求头转发给下游微服务。
  */
 @Component
 public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
@@ -35,6 +40,7 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
             LoggerFactory.getLogger(GatewayAuthenticationFilter.class);
 
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final String ACTIVE_STATUS = "ACTIVE";
     private static final Set<String> PUBLIC_POST_PATHS = Set.of(
             "/api/users",
             "/api/auth/sessions",
@@ -47,17 +53,20 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
 
     private final JwtAccessTokenVerifier jwtAccessTokenVerifier;
     private final ReactiveSessionChecker sessionChecker;
+    private final UserAuthorizationClient userAuthorizationClient;
     private final GatewayAuthProperties gatewayAuthProperties;
     private final GatewayErrorResponseWriter errorResponseWriter;
 
     public GatewayAuthenticationFilter(
             JwtAccessTokenVerifier jwtAccessTokenVerifier,
             ReactiveSessionChecker sessionChecker,
+            UserAuthorizationClient userAuthorizationClient,
             GatewayAuthProperties gatewayAuthProperties,
             GatewayErrorResponseWriter errorResponseWriter
     ) {
         this.jwtAccessTokenVerifier = jwtAccessTokenVerifier;
         this.sessionChecker = sessionChecker;
+        this.userAuthorizationClient = userAuthorizationClient;
         this.gatewayAuthProperties = gatewayAuthProperties;
         this.errorResponseWriter = errorResponseWriter;
     }
@@ -81,10 +90,9 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
         }
 
         String authorizationHeader = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        String token;
         ParsedAccessToken parsed;
         try {
-            token = extractBearerToken(authorizationHeader);
+            String token = extractBearerToken(authorizationHeader);
             parsed = jwtAccessTokenVerifier.verify(token);
         } catch (InvalidAccessTokenException exception) {
             return errorResponseWriter.write(
@@ -98,34 +106,15 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
         return sessionChecker.sessionExists(parsed.sessionId())
                 .flatMap(exists -> {
                     if (!Boolean.TRUE.equals(exists)) {
-                        return errorResponseWriter.write(
-                                exchange,
-                                HttpStatus.UNAUTHORIZED,
-                                "AUTH_SESSION_STALE",
-                                "登录会话已失效，请重新登录"
-                        );
+                        return writeStaleSession(exchange);
                     }
-
-                    ServerHttpRequest mutated = request.mutate()
-                            .headers(headers -> {
-                                GatewayAuthHeaders.ALL_TRUSTED_HEADERS.forEach(headers::remove);
-                                headers.set(GatewayAuthHeaders.GATEWAY_KEY, gatewayAuthProperties.getGatewayKey());
-                                headers.set(GatewayAuthHeaders.USER_ID, parsed.userId().toString());
-                                headers.set(GatewayAuthHeaders.USER_SESSION_ID, parsed.sessionId());
-                                headers.set(GatewayAuthHeaders.USER_TOKEN_ID, parsed.tokenId());
-                                headers.set(GatewayAuthHeaders.USER_ROLES, String.join(",", parsed.roles()));
-                                headers.set(GatewayAuthHeaders.USER_TOKEN_VERSION, parsed.tokenVersion().toString());
-                                headers.set(
-                                        GatewayAuthHeaders.USER_EXPIRES_AT,
-                                        String.valueOf(parsed.expiresAt().getEpochSecond())
-                                );
-                            })
-                            .build();
-
-                    return chain.filter(exchange.mutate().request(mutated).build());
+                    return userAuthorizationClient.fetchAuthorization(parsed.userId())
+                            .map(Optional::of)
+                            .defaultIfEmpty(Optional.empty())
+                            .flatMap(optionalAuthz -> forwardIfAuthorized(exchange, chain, request, parsed, optionalAuthz));
                 })
                 .onErrorResume(exception -> {
-                    log.error("网关校验 Redis 会话状态失败，sessionId={}，错误类型={}",
+                    log.error("网关校验会话或权威授权状态失败，sessionId={}，错误类型={}",
                             parsed.sessionId(), exception.getClass().getSimpleName());
                     return errorResponseWriter.write(
                             exchange,
@@ -134,6 +123,52 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
                             "认证服务暂时不可用，请稍后重试"
                     );
                 });
+    }
+
+    private Mono<Void> forwardIfAuthorized(
+            ServerWebExchange exchange,
+            GatewayFilterChain chain,
+            ServerHttpRequest request,
+            ParsedAccessToken parsed,
+            Optional<UserAuthorizationSnapshot> optionalAuthz
+    ) {
+        if (optionalAuthz.isEmpty()) {
+            return writeStaleSession(exchange);
+        }
+
+        UserAuthorizationSnapshot authz = optionalAuthz.get();
+        if (!ACTIVE_STATUS.equals(authz.accountStatus())
+                || !Objects.equals(authz.tokenVersion(), parsed.tokenVersion())
+                || authz.roles().isEmpty()) {
+            return writeStaleSession(exchange);
+        }
+
+        ServerHttpRequest mutated = request.mutate()
+                .headers(headers -> {
+                    GatewayAuthHeaders.ALL_TRUSTED_HEADERS.forEach(headers::remove);
+                    headers.set(GatewayAuthHeaders.GATEWAY_KEY, gatewayAuthProperties.getGatewayKey());
+                    headers.set(GatewayAuthHeaders.USER_ID, parsed.userId().toString());
+                    headers.set(GatewayAuthHeaders.USER_SESSION_ID, parsed.sessionId());
+                    headers.set(GatewayAuthHeaders.USER_TOKEN_ID, parsed.tokenId());
+                    headers.set(GatewayAuthHeaders.USER_ROLES, String.join(",", authz.roles()));
+                    headers.set(GatewayAuthHeaders.USER_TOKEN_VERSION, authz.tokenVersion().toString());
+                    headers.set(
+                            GatewayAuthHeaders.USER_EXPIRES_AT,
+                            String.valueOf(parsed.expiresAt().getEpochSecond())
+                    );
+                })
+                .build();
+
+        return chain.filter(exchange.mutate().request(mutated).build());
+    }
+
+    private Mono<Void> writeStaleSession(ServerWebExchange exchange) {
+        return errorResponseWriter.write(
+                exchange,
+                HttpStatus.UNAUTHORIZED,
+                "AUTH_SESSION_STALE",
+                "登录会话已失效，请重新登录"
+        );
     }
 
     private boolean isPublicRequest(ServerHttpRequest request) {

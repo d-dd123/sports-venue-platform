@@ -5,7 +5,7 @@ info:
   description: |
     本文件是 user-service 唯一的 HTTP 接口契约，供 Apifox 导入和调试。所有有响应体的成功和失败响应均包含 code、message、data；字段校验错误可携带 details。业务码不替代 HTTP 状态码；退出成功的 204 不返回响应体。
 
-    v1.0 已确认：公开注册只创建 USER；商家用户使用相同账号并保留 USER，通过审核后激活的 OWNER 成员关系获得商家功能；管理员由系统初始化首个账号，之后由现有管理员授权其他用户。JWT 使用 HS256，访问令牌有效期 30 分钟；refresh token 有效期 7 天，在 Redis 会话中保存摘要并单次轮换。密码至少 8 个字符，使用 BCrypt cost 10，UTF-8 字节数超过 72 时拒绝。手机号只支持中国大陆 11 位数字。服务间内部接口使用 X-Service-Key 共享密钥请求头，不复用用户 JWT。刷新时校验账号状态和 token_version；失效会话必须撤销并拒绝签发新令牌。
+    v1.0 已确认：公开注册只创建 USER；商家入驻申请经平台审核通过后，通过内部接口绑定 merchant_membership 并授予 MERCHANT 全局角色（保留 USER），同时递增 token_version 要求重新登录刷新身份；管理员由系统受控初始化首个账号，之后由现有管理员授权其他用户。JWT 使用 HS256，访问令牌有效期 30 分钟；refresh token 有效期 7 天，在 Redis 会话中保存摘要并单次轮换。密码至少 8 个字符，使用 BCrypt cost 10，UTF-8 字节数超过 72 时拒绝。手机号只支持中国大陆 11 位数字。服务间内部接口使用 X-Service-Key 共享密钥请求头，不复用用户 JWT。网关及刷新接口均校验账号状态和 token_version；失效会话必须撤销并拒绝签发新令牌。
   x-contract-status: baseline-v1.0
 servers:
   - url: http://localhost:8081
@@ -419,7 +419,7 @@ paths:
       tags: [内部授权]
       operationId: getUserAuthorizationState
       summary: 查询权威账号授权状态
-      description: 服务间接口，返回账号状态、全局角色和令牌版本，不返回商家主体状态。商家功能须另查 OWNER 成员授权。
+      description: 服务间接口，返回账号状态、全局角色（USER/MERCHANT/PLATFORM_ADMIN）和令牌版本，供网关和下游服务校验全端失效与最新角色；不返回商家主体状态。
       security:
         - serviceSharedSecretAuth: []
       parameters:
@@ -438,29 +438,23 @@ paths:
         '503':
           $ref: '#/components/responses/ServerError'
 
-  /internal/users/{userId}/merchant-memberships:
+  /internal/users/{userId}/merchant-membership:
     get:
       tags: [内部授权]
-      operationId: listUserMerchantMemberships
-      summary: 查询用户的全部有效商家授权范围
-      description: 用于订单服务批量授权等服务间场景。一次请求返回用户完整的商家授权范围；调用方不得按订单逐条远程查询。商家主体状态由 venue-service 管理，本接口不返回该状态。
+      operationId: getUserMerchantMembership
+      summary: 查询用户归属的商家成员关系
+      description: 供 venue-service、order-service 等查询用户当前归属的商家主体 ID 与成员关系状态。一账号最多归属 1 个商家，一商家可包含多个平等权限成员账号。商家主体自身状态由 venue-service 负责。
       security:
         - serviceSharedSecretAuth: []
       parameters:
         - $ref: '#/components/parameters/UserId'
-        - name: includeHistoryRead
-          in: query
-          required: false
-          schema:
-            type: boolean
-            default: true
       responses:
         '200':
-          description: 有效的运营及历史查询授权范围
+          description: 用户的商家成员关系
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MembershipListResult'
+                $ref: '#/components/schemas/MerchantMembershipResult'
         '401':
           $ref: '#/components/responses/ServiceUnauthorized'
         '404':
@@ -471,78 +465,40 @@ paths:
   /internal/merchant-memberships:
     post:
       tags: [内部授权]
-      operationId: createPendingOwnerMembership
-      summary: 商家创建后建立待审核的 owner 成员关系
-      description: venue-service 调用的内部接口。以 Idempotency-Key 和 merchant ID 保证幂等；相同键和请求体重试时返回原成员关系。本接口不会创建登录账号或商家主体。
+      operationId: activateMerchantMembership
+      summary: 商家审核通过后绑定成员关系并授予 MERCHANT 角色
+      description: venue-service 在商家申请审核通过后同步调用的内部接口。基于 user_id 唯一约束与状态检查实现自然幂等；本地事务内写入 ACTIVE 状态的 merchant_membership、授予用户 MERCHANT 全局角色并递增 token_version 要求用户重新登录刷新令牌。同用户同商家重复调用直接返回原结果；同用户绑定其他商家返回 409。
       security:
         - serviceSharedSecretAuth: []
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CreateMembershipRequest'
+              $ref: '#/components/schemas/ActivateMerchantMembershipRequest'
       responses:
-        '201':
-          description: 已创建待审核的 owner 成员关系
+        '200':
+          description: 已完成或幂等返回激活后的成员关系
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MembershipResult'
+                $ref: '#/components/schemas/MerchantMembershipResult'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/ServiceUnauthorized'
         '404':
-          description: 用户账号不存在；商家是否存在由 venue-service 协作校验
+          description: 用户账号不存在
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiFailureResult'
         '409':
-          description: owner 冲突，或同一幂等键被用于不同请求内容
+          description: 该用户已归属其他商家或账号未处于 ACTIVE 状态
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiFailureResult'
-        '503':
-          $ref: '#/components/responses/ServerError'
-
-  /internal/merchant-memberships/{membershipId}/status:
-    patch:
-      tags: [内部授权]
-      operationId: updateMembershipStatus
-      summary: 启用或撤销 owner 成员关系
-      description: venue-service 在商家审核或停用后调用的内部接口。重复设置当前状态是幂等操作。成员关系数据归 user-service 所有；商家主体生命周期仍由 venue-service 管理。
-      security:
-        - serviceSharedSecretAuth: []
-      parameters:
-        - name: membershipId
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/Id'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MembershipStatusUpdateRequest'
-      responses:
-        '200':
-          description: 当前成员关系状态
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MembershipResult'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/ServiceUnauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/ServerError'
 
@@ -801,27 +757,13 @@ components:
                 type: integer
                 format: int64
                 minimum: 0
-    MembershipListResult:
+    MerchantMembershipResult:
       allOf:
       - $ref: '#/components/schemas/ApiSuccessResult'
       - type: object
         properties:
           data:
-            type: object
-            required:
-            - items
-            properties:
-              items:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Membership'
-    MembershipResult:
-      allOf:
-      - $ref: '#/components/schemas/ApiSuccessResult'
-      - type: object
-        properties:
-          data:
-            $ref: '#/components/schemas/Membership'
+            $ref: '#/components/schemas/MerchantMembership'
     Id:
       type: string
       pattern: '^[0-9]+$'
@@ -852,7 +794,7 @@ components:
       enum: [ACTIVE, DISABLED]
     RoleCode:
       type: string
-      enum: [USER, PLATFORM_ADMIN]
+      enum: [USER, MERCHANT, PLATFORM_ADMIN]
     RegisterRequest:
       type: object
       additionalProperties: false
@@ -998,45 +940,33 @@ components:
           minLength: 1
           maxLength: 256
           description: 必填审计原因，不得包含密码或令牌。
-    Membership:
+    MerchantMembership:
       type: object
-      required: [membershipId, merchantId, memberRole, accessScope, membershipStatus]
+      required: [membershipId, userId, merchantId, status, createdAt, updatedAt]
       properties:
         membershipId:
           $ref: '#/components/schemas/Id'
+        userId:
+          $ref: '#/components/schemas/Id'
         merchantId:
           $ref: '#/components/schemas/Id'
-        memberRole:
+        status:
           type: string
-          const: OWNER
-        accessScope:
+          enum: [ACTIVE, REVOKED]
+        createdAt:
           type: string
-          enum: [OPERATE_AND_HISTORY, HISTORY_READ]
-        membershipStatus:
+          format: date-time
+        updatedAt:
           type: string
-          enum: [PENDING, ACTIVE, REVOKED]
-    CreateMembershipRequest:
+          format: date-time
+    ActivateMerchantMembershipRequest:
       type: object
       additionalProperties: false
-      required: [userId, merchantId]
+      required: [userId, merchantId, operatorUserId]
       properties:
         userId:
           $ref: '#/components/schemas/Id'
         merchantId:
           $ref: '#/components/schemas/Id'
-        memberRole:
-          type: string
-          const: OWNER
-          default: OWNER
-    MembershipStatusUpdateRequest:
-      type: object
-      additionalProperties: false
-      required: [membershipStatus]
-      properties:
-        membershipStatus:
-          type: string
-          enum: [ACTIVE, REVOKED]
-        accessScope:
-          type: string
-          enum: [OPERATE_AND_HISTORY, HISTORY_READ]
-          description: 撤销运营权限但保留历史订单可见性时设置为 HISTORY_READ。
+        operatorUserId:
+          $ref: '#/components/schemas/Id'

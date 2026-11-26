@@ -1,28 +1,35 @@
 openapi: 3.1.0
 info:
-  title: 运动场馆商家申请接口
+  title: 运动场馆商家与场馆服务接口
   version: 1.0.0
   description: |
-    商家主体申请与平台审核契约，供 Apifox 导入。申请者使用普通用户账号；本 API 不创建商家登录账号。
+    venue-service 唯一 HTTP 接口契约，涵盖商家入驻与审核、商家场馆/场地/排期/定价管理、平台审核与上下架以及公开场馆发现，供 Apifox 导入。
+    所有请求经网关认证后透传 X-User-* 上下文；公开场馆发现接口无需登录。所有有响应体的成功和失败响应均遵循统一 ApiResult 格式（code、message、data）。
+  x-contract-status: baseline-v1.0
 servers:
   - url: http://localhost:8082
     description: 本地 venue-service
+  - url: http://localhost:8080
+    description: 本地 gateway-service 统一入口
 tags:
-  - name: 商家申请
+  - name: 商家入驻
+  - name: 商家场馆管理
+  - name: 公开场馆发现
   - name: 平台管理
 paths:
   /api/merchants/applications:
     post:
-      tags: [商家申请]
+      tags: [商家入驻]
       operationId: submitMerchantApplication
-      summary: 提交商家主体申请
+      summary: 提交或修改重申商家入驻申请
       description: |
-        当前登录用户申请成为该商家主体唯一 OWNER。venue-service 创建 PENDING merchant 主体，并通过内部接口在 user-service 建立 PENDING OWNER 成员授权；不创建新账号。使用 Idempotency-Key 保证重复提交收敛到同一申请。跨服务步骤未完成时主体保持不可运营，客户端重试须复用原键。
+        当前 ACTIVE 普通用户提交商家入驻申请（不创建新登录账号）。
+        - 若当前用户无商家申请记录：创建 PENDING 状态主体；
+        - 若当前用户已有 REJECTED 记录：更新原记录资料并改回 PENDING 重新提交审核；
+        - 若已有 PENDING / ACTIVE / DISABLED 记录：返回 409。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-001, VEN-009]
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -30,8 +37,8 @@ paths:
             schema:
               $ref: '#/components/schemas/MerchantApplicationRequest'
       responses:
-        '201':
-          description: 申请已创建并等待审核
+        '200':
+          description: 申请已创建或已重新提交等待审核
           content:
             application/json:
               schema:
@@ -47,15 +54,15 @@ paths:
 
   /api/merchants/applications/me:
     get:
-      tags: [商家申请]
+      tags: [商家入驻]
       operationId: getMyMerchantApplication
-      summary: 查询本人商家申请
+      summary: 查询本人商家申请或主体状态
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-009]
       responses:
         '200':
-          description: 本人申请信息
+          description: 本人商家申请/主体信息
           content:
             application/json:
               schema:
@@ -63,11 +70,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: 本人没有商家申请
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiFailureResult'
+          $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -75,7 +78,7 @@ paths:
     get:
       tags: [平台管理]
       operationId: listMerchantApplications
-      summary: 查询商家申请列表
+      summary: 分页查询商家入驻申请列表
       security:
         - userBearerAuth: []
       x-requirement-ids: [ADM-001]
@@ -106,18 +109,17 @@ paths:
     post:
       tags: [平台管理]
       operationId: reviewMerchantApplication
-      summary: 审核商家申请
+      summary: 审核商家入驻申请
       description: |
-        仅 PLATFORM_ADMIN 可调用。批准时 venue-service 将 merchant 置为 ACTIVE 并调用 user-service 激活申请人的 OWNER 成员关系；两边状态确认后才开放运营。驳回时 merchant 置为 REJECTED 并撤销待审核成员关系。重试相同决定为幂等；相反决定返回 409。跨服务未收敛时不得报告商家功能已开通，应按 merchantId 重试/对账。
+        仅 PLATFORM_ADMIN 可调用。
+        - APPROVE：venue-service 将 merchant 置为 ACTIVE，并携带 Idempotency-Key 同步调用 user-service `POST /internal/merchant-memberships` 绑定成员关系、授予 MERCHANT 角色并递增 token_version；
+        - REJECT：将 merchant 置为 REJECTED 并记录 reviewReason，允许申请人修改后重提。
+        重试相同决定为幂等；相反决定或非 PENDING 状态返回 409。
       security:
         - userBearerAuth: []
       x-requirement-ids: [ADM-001, VEN-009]
       parameters:
-        - name: merchantId
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/Id'
+        - $ref: '#/components/parameters/MerchantId'
       requestBody:
         required: true
         content:
@@ -144,22 +146,752 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /api/admin/merchants/{merchantId}/status:
+    patch:
+      tags: [平台管理]
+      operationId: updateMerchantStatus
+      summary: 停用或恢复商家主体
+      description: |
+        仅 PLATFORM_ADMIN 可在 ACTIVE 与 DISABLED 之间切换商家主体状态。停用商家主体仅阻止其经营操作与新预约，可只读查历史订单，不影响该用户账号的普通用户（USER）能力。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-001]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantStatusUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的商家主体信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues:
+    get:
+      tags: [公开场馆发现]
+      operationId: listPublicVenues
+      summary: 公开查询已审核且已上架的场馆列表
+      description: 未登录访客与普通用户均可调用；仅返回 review_status=APPROVED 且 venue_status IN (OPEN, PAUSED) 的场馆。
+      security: []
+      x-requirement-ids: [DIS-001]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sportType
+          in: query
+          schema: { type: string, maxLength: 48 }
+        - name: city
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: district
+          in: query
+          schema: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: 公开场馆分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenuePageSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags: [商家场馆管理]
+      operationId: createVenue
+      summary: 商家新增场馆
+      description: 需 MERCHANT 角色且所属商家处于 ACTIVE 状态。新建场馆初始为 review_status=PENDING、venue_status=OFFLINE。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-002]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VenueUpsertRequest'
+      responses:
+        '201':
+          description: 场馆已创建并等待审核
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/mine:
+    get:
+      tags: [商家场馆管理]
+      operationId: listMyVenues
+      summary: 查询当前商家名下场馆列表
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-002]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 当前商家名下场馆分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenuePageSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/{venueId}:
+    get:
+      tags: [公开场馆发现]
+      operationId: getPublicVenueDetail
+      summary: 查询公开场馆详情
+      description: 返回已审核且未下架场馆的基础信息、有效场地列表、常规与特殊营业排期及价格规则。
+      security: []
+      x-requirement-ids: [DIS-002]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      responses:
+        '200':
+          description: 场馆详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicVenueDetailSuccess'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      tags: [商家场馆管理]
+      operationId: updateVenue
+      summary: 商家编辑场馆基础信息
+      description: 仅所属商家成员可调用。若场馆原处于 REJECTED 状态，更新后将自动重置 review_status=PENDING 重新提审。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-002]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VenueUpsertRequest'
+      responses:
+        '200':
+          description: 更新后的场馆信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/{venueId}/status:
+    patch:
+      tags: [商家场馆管理]
+      operationId: updateVenueStatus
+      summary: 商家切换场馆运营状态（上架/营业中/暂停营业/下架）
+      description: 仅当场馆 review_status=APPROVED 且所属商家为 ACTIVE 时，可在 OFFLINE、OPEN、PAUSED 间切换。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-004]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VenueStatusUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的场馆状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/admin/venues:
+    get:
+      tags: [平台管理]
+      operationId: listAdminVenues
+      summary: 平台分页查询场馆列表
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-002]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: reviewStatus
+          in: query
+          schema:
+            $ref: '#/components/schemas/VenueReviewStatus'
+        - name: venueStatus
+          in: query
+          schema:
+            $ref: '#/components/schemas/VenueStatus'
+      responses:
+        '200':
+          description: 场馆分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenuePageSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/admin/venues/{venueId}/review:
+    post:
+      tags: [平台管理]
+      operationId: reviewVenue
+      summary: 平台审核场馆
+      description: 仅 PLATFORM_ADMIN 可调用；将 PENDING 场馆审核为 APPROVED 或 REJECTED。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-002]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VenueReviewRequest'
+      responses:
+        '200':
+          description: 审核后的场馆信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/admin/venues/{venueId}/offline:
+    patch:
+      tags: [平台管理]
+      operationId: forceOfflineVenue
+      summary: 平台强制下架场馆
+      description: 仅 PLATFORM_ADMIN 可调用；将场馆 venue_status 强制置为 OFFLINE 并记录审计原因。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-002]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VenueForceOfflineRequest'
+      responses:
+        '200':
+          description: 下架后的场馆信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/{venueId}/courts:
+    get:
+      tags: [商家场馆管理]
+      operationId: listVenueCourts
+      summary: 查询场馆下的全部场地
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-003]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      responses:
+        '200':
+          description: 场地列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourtListSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags: [商家场馆管理]
+      operationId: createCourt
+      summary: 为场馆新增场地
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-003]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourtUpsertRequest'
+      responses:
+        '201':
+          description: 场地已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourtSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/{venueId}/courts/{courtId}:
+    put:
+      tags: [商家场馆管理]
+      operationId: updateCourt
+      summary: 修改场地信息
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-003]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+        - $ref: '#/components/parameters/CourtId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourtUpsertRequest'
+      responses:
+        '200':
+          description: 更新后的场地
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourtSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/{venueId}/courts/{courtId}/status:
+    patch:
+      tags: [商家场馆管理]
+      operationId: updateCourtStatus
+      summary: 启用或停用场地
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-003]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+        - $ref: '#/components/parameters/CourtId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourtStatusUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的场地状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourtSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/{venueId}/schedules:
+    get:
+      tags: [商家场馆管理]
+      operationId: listVenueSchedules
+      summary: 查询场馆常规星期营业排期
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-005]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      responses:
+        '200':
+          description: 常规星期营业排期列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleListSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      tags: [商家场馆管理]
+      operationId: replaceVenueSchedules
+      summary: 整周覆盖保存场馆常规营业排期
+      description: 传入周一至周日（1..7）的营业配置，在单事务内按场馆覆盖保存。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-005]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WeeklySchedulePutRequest'
+      responses:
+        '200':
+          description: 保存后的整周营业排期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleListSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/{venueId}/special-dates:
+    get:
+      tags: [商家场馆管理]
+      operationId: listVenueSpecialDates
+      summary: 查询场馆特殊日期营业规则列表
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-006]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      responses:
+        '200':
+          description: 特殊日期规则列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpecialDateListSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/{venueId}/special-dates/{businessDate}:
+    put:
+      tags: [商家场馆管理]
+      operationId: upsertSpecialDateRule
+      summary: 设置或覆盖指定日期的特殊营业/闭馆规则
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-006]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+        - $ref: '#/components/parameters/BusinessDate'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SpecialDateUpsertRequest'
+      responses:
+        '200':
+          description: 保存后的特殊日期规则
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpecialDateSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    delete:
+      tags: [商家场馆管理]
+      operationId: deleteSpecialDateRule
+      summary: 删除指定日期的特殊营业规则
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-006]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+        - $ref: '#/components/parameters/BusinessDate'
+      responses:
+        '204':
+          description: 删除成功
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/{venueId}/price-rules:
+    get:
+      tags: [商家场馆管理]
+      operationId: listVenuePriceRules
+      summary: 查询场馆全部价格规则
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-007]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      responses:
+        '200':
+          description: 价格规则列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PriceRuleListSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags: [商家场馆管理]
+      operationId: createPriceRule
+      summary: 新增场馆或场地价格规则
+      description: 保存时校验同一范围（VENUE_DEFAULT 或指定 COURT）与同一日期维度（WEEKLY 同星期或 SPECIAL_DATE 同日期）的时间段不得重叠，冲突返回 409。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-007]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PriceRuleUpsertRequest'
+      responses:
+        '201':
+          description: 价格规则已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PriceRuleSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/venues/{venueId}/price-rules/{priceRuleId}:
+    put:
+      tags: [商家场馆管理]
+      operationId: updatePriceRule
+      summary: 修改价格规则
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-007]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+        - $ref: '#/components/parameters/PriceRuleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PriceRuleUpsertRequest'
+      responses:
+        '200':
+          description: 更新后的价格规则
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PriceRuleSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    delete:
+      tags: [商家场馆管理]
+      operationId: deletePriceRule
+      summary: 删除价格规则
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [VEN-007]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+        - $ref: '#/components/parameters/PriceRuleId'
+      responses:
+        '204':
+          description: 删除成功
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
 components:
   securitySchemes:
     userBearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: 普通登录访问令牌。管理操作另需 PLATFORM_ADMIN；商家运营另需 ACTIVE OWNER 成员授权。
+      description: 用户访问令牌（经网关验签透传）。管理操作需 PLATFORM_ADMIN；商家经营需 MERCHANT 角色及 ACTIVE 商家主体。
   parameters:
-    IdempotencyKey:
-      name: Idempotency-Key
-      in: header
+    MerchantId:
+      name: merchantId
+      in: path
       required: true
-      schema:
-        type: string
-        minLength: 16
-        maxLength: 128
+      schema: { $ref: '#/components/schemas/Id' }
+    VenueId:
+      name: venueId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    CourtId:
+      name: courtId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    PriceRuleId:
+      name: priceRuleId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    BusinessDate:
+      name: businessDate
+      in: path
+      required: true
+      schema: { type: string, format: date }
     Page:
       name: page
       in: query
@@ -177,41 +909,35 @@ components:
         default: 20
   responses:
     BadRequest:
-      description: 请求参数无效
+      description: 请求参数无效或字段校验失败
       content:
         application/json:
-          schema:
-            $ref: '#/components/schemas/ApiFailureResult'
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
     Unauthorized:
       description: 访问令牌无效或已失效
       content:
         application/json:
-          schema:
-            $ref: '#/components/schemas/ApiFailureResult'
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
     Forbidden:
-      description: 缺少平台管理员角色
+      description: 当前用户无权执行该操作
       content:
         application/json:
-          schema:
-            $ref: '#/components/schemas/ApiFailureResult'
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
     NotFound:
-      description: 商家申请不存在
+      description: 目标资源不存在
       content:
         application/json:
-          schema:
-            $ref: '#/components/schemas/ApiFailureResult'
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
     Conflict:
-      description: 申请状态或幂等键冲突
+      description: 状态冲突、唯一约束冲突或规则时间段重叠
       content:
         application/json:
-          schema:
-            $ref: '#/components/schemas/ApiFailureResult'
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
     Unavailable:
-      description: user-service 或持久化依赖不可用；操作不得报告成功
+      description: user-service 或持久化依赖不可用
       content:
         application/json:
-          schema:
-            $ref: '#/components/schemas/ApiFailureResult'
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
   schemas:
     ApiResult:
       type: object
@@ -247,36 +973,37 @@ components:
               not: { const: SUCCESS }
             data:
               type: 'null'
-    ApplicationSuccess:
-      allOf:
-        - $ref: '#/components/schemas/ApiSuccessResult'
-        - type: object
-          properties:
-            data:
-              $ref: '#/components/schemas/MerchantApplication'
-    ApplicationPageSuccess:
-      allOf:
-        - $ref: '#/components/schemas/ApiSuccessResult'
-        - type: object
-          properties:
-            data:
-              type: object
-              required: [items, page, pageSize, total]
-              properties:
-                items:
-                  type: array
-                  items:
-                    $ref: '#/components/schemas/MerchantApplication'
-                page: { type: integer, minimum: 1 }
-                pageSize: { type: integer, minimum: 1, maximum: 100 }
-                total: { type: integer, minimum: 0 }
     Id:
       type: string
       pattern: '^[0-9]+$'
       description: 无符号 64 位 ID，以十进制字符串传输。
+    Phone:
+      type: string
+      minLength: 11
+      maxLength: 11
+      pattern: '^[0-9]{11}$'
+    LocalTimeString:
+      type: string
+      pattern: '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
+      examples: ['08:00', '22:00']
     MerchantStatus:
       type: string
       enum: [PENDING, ACTIVE, REJECTED, DISABLED]
+    VenueReviewStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED]
+    VenueStatus:
+      type: string
+      enum: [OFFLINE, OPEN, PAUSED]
+    CourtStatus:
+      type: string
+      enum: [ACTIVE, DISABLED]
+    PriceScope:
+      type: string
+      enum: [VENUE_DEFAULT, COURT]
+    CalendarScope:
+      type: string
+      enum: [WEEKLY, SPECIAL_DATE]
     MerchantApplicationRequest:
       type: object
       additionalProperties: false
@@ -284,7 +1011,7 @@ components:
       properties:
         businessName: { type: string, minLength: 1, maxLength: 160 }
         contactName: { type: string, minLength: 1, maxLength: 80 }
-        contactPhone: { type: string, minLength: 1, maxLength: 32 }
+        contactPhone: { $ref: '#/components/schemas/Phone' }
     MerchantReviewRequest:
       type: object
       additionalProperties: false
@@ -297,19 +1024,297 @@ components:
           type: string
           minLength: 1
           maxLength: 512
+    MerchantStatusUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [merchantStatus, reason]
+      properties:
+        merchantStatus:
+          type: string
+          enum: [ACTIVE, DISABLED]
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 512
     MerchantApplication:
       type: object
-      required: [merchantId, businessName, contactName, contactPhone, status, createdAt, updatedAt]
+      required: [merchantId, applicantUserId, businessName, contactName, contactPhone, merchantStatus, createdAt, updatedAt]
       properties:
         merchantId: { $ref: '#/components/schemas/Id' }
         applicantUserId: { $ref: '#/components/schemas/Id' }
         businessName: { type: string }
         contactName: { type: string }
-        contactPhone: { type: string }
-        status: { $ref: '#/components/schemas/MerchantStatus' }
+        contactPhone: { $ref: '#/components/schemas/Phone' }
+        merchantStatus: { $ref: '#/components/schemas/MerchantStatus' }
         reviewReason: { type: string }
         createdAt: { type: string, format: date-time }
-        updatedAt:
+        updatedAt: { type: string, format: date-time }
+    VenueUpsertRequest:
+      type: object
+      additionalProperties: false
+      required: [venueName, sportType, province, city, district, address]
+      properties:
+        venueName: { type: string, minLength: 1, maxLength: 160 }
+        sportType: { type: string, minLength: 1, maxLength: 48 }
+        province: { type: string, maxLength: 64 }
+        city: { type: string, minLength: 1, maxLength: 64 }
+        district: { type: string, maxLength: 64 }
+        address: { type: string, minLength: 1, maxLength: 320 }
+        zoneId: { type: string, minLength: 1, maxLength: 64, default: Asia/Shanghai }
+    VenueStatusUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [venueStatus]
+      properties:
+        venueStatus: { $ref: '#/components/schemas/VenueStatus' }
+    VenueReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, reason]
+      properties:
+        decision:
           type: string
-          format: date-time
-          description: 最近修改时间；审核完成后反映最近一次审核状态更新时间。
+          enum: [APPROVE, REJECT]
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 512
+    VenueForceOfflineRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 512
+    VenueSummary:
+      type: object
+      required: [venueId, merchantId, venueName, sportType, province, city, district, address, zoneId, reviewStatus, venueStatus, createdAt, updatedAt]
+      properties:
+        venueId: { $ref: '#/components/schemas/Id' }
+        merchantId: { $ref: '#/components/schemas/Id' }
+        venueName: { type: string }
+        sportType: { type: string }
+        province: { type: string }
+        city: { type: string }
+        district: { type: string }
+        address: { type: string }
+        zoneId: { type: string }
+        reviewStatus: { $ref: '#/components/schemas/VenueReviewStatus' }
+        venueStatus: { $ref: '#/components/schemas/VenueStatus' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CourtUpsertRequest:
+      type: object
+      additionalProperties: false
+      required: [courtCode, courtName, sportType]
+      properties:
+        courtCode: { type: string, minLength: 1, maxLength: 48 }
+        courtName: { type: string, minLength: 1, maxLength: 120 }
+        sportType: { type: string, minLength: 1, maxLength: 48 }
+    CourtStatusUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [courtStatus]
+      properties:
+        courtStatus: { $ref: '#/components/schemas/CourtStatus' }
+    CourtSummary:
+      type: object
+      required: [courtId, venueId, courtCode, courtName, sportType, courtStatus]
+      properties:
+        courtId: { $ref: '#/components/schemas/Id' }
+        venueId: { $ref: '#/components/schemas/Id' }
+        courtCode: { type: string }
+        courtName: { type: string }
+        sportType: { type: string }
+        courtStatus: { $ref: '#/components/schemas/CourtStatus' }
+    ScheduleItemInput:
+      type: object
+      additionalProperties: false
+      required: [weekday, isOpen]
+      properties:
+        weekday: { type: integer, minimum: 1, maximum: 7 }
+        isOpen: { type: boolean }
+        openTime: { $ref: '#/components/schemas/LocalTimeString' }
+        closeTime: { $ref: '#/components/schemas/LocalTimeString' }
+    WeeklySchedulePutRequest:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items: { $ref: '#/components/schemas/ScheduleItemInput' }
+    ScheduleRuleItem:
+      type: object
+      required: [scheduleId, venueId, weekday, isOpen]
+      properties:
+        scheduleId: { $ref: '#/components/schemas/Id' }
+        venueId: { $ref: '#/components/schemas/Id' }
+        weekday: { type: integer, minimum: 1, maximum: 7 }
+        isOpen: { type: boolean }
+        openTime: { $ref: '#/components/schemas/LocalTimeString' }
+        closeTime: { $ref: '#/components/schemas/LocalTimeString' }
+    SpecialDateUpsertRequest:
+      type: object
+      additionalProperties: false
+      required: [isOpen]
+      properties:
+        isOpen: { type: boolean }
+        openTime: { $ref: '#/components/schemas/LocalTimeString' }
+        closeTime: { $ref: '#/components/schemas/LocalTimeString' }
+    SpecialDateRuleItem:
+      type: object
+      required: [specialRuleId, venueId, businessDate, isOpen]
+      properties:
+        specialRuleId: { $ref: '#/components/schemas/Id' }
+        venueId: { $ref: '#/components/schemas/Id' }
+        businessDate: { type: string, format: date }
+        isOpen: { type: boolean }
+        openTime: { $ref: '#/components/schemas/LocalTimeString' }
+        closeTime: { $ref: '#/components/schemas/LocalTimeString' }
+    PriceRuleUpsertRequest:
+      type: object
+      additionalProperties: false
+      required: [priceScope, calendarScope, startTime, endTime, amount]
+      properties:
+        priceScope: { $ref: '#/components/schemas/PriceScope' }
+        courtId: { $ref: '#/components/schemas/Id' }
+        calendarScope: { $ref: '#/components/schemas/CalendarScope' }
+        weekday: { type: integer, minimum: 1, maximum: 7 }
+        businessDate: { type: string, format: date }
+        startTime: { $ref: '#/components/schemas/LocalTimeString' }
+        endTime: { $ref: '#/components/schemas/LocalTimeString' }
+        amount: { type: number, minimum: 0 }
+    PriceRuleItem:
+      type: object
+      required: [priceRuleId, venueId, priceScope, calendarScope, startTime, endTime, amount]
+      properties:
+        priceRuleId: { $ref: '#/components/schemas/Id' }
+        venueId: { $ref: '#/components/schemas/Id' }
+        priceScope: { $ref: '#/components/schemas/PriceScope' }
+        courtId: { $ref: '#/components/schemas/Id' }
+        calendarScope: { $ref: '#/components/schemas/CalendarScope' }
+        weekday: { type: integer, minimum: 1, maximum: 7 }
+        businessDate: { type: string, format: date }
+        startTime: { $ref: '#/components/schemas/LocalTimeString' }
+        endTime: { $ref: '#/components/schemas/LocalTimeString' }
+        amount: { type: number, minimum: 0 }
+    PublicVenueDetail:
+      type: object
+      required: [venue, courts, schedules, specialDates, priceRules]
+      properties:
+        venue: { $ref: '#/components/schemas/VenueSummary' }
+        courts:
+          type: array
+          items: { $ref: '#/components/schemas/CourtSummary' }
+        schedules:
+          type: array
+          items: { $ref: '#/components/schemas/ScheduleRuleItem' }
+        specialDates:
+          type: array
+          items: { $ref: '#/components/schemas/SpecialDateRuleItem' }
+        priceRules:
+          type: array
+          items: { $ref: '#/components/schemas/PriceRuleItem' }
+    ApplicationSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/MerchantApplication' }
+    ApplicationPageSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [items, page, pageSize, total]
+              properties:
+                items:
+                  type: array
+                  items: { $ref: '#/components/schemas/MerchantApplication' }
+                page: { type: integer, minimum: 1 }
+                pageSize: { type: integer, minimum: 1, maximum: 100 }
+                total: { type: integer, minimum: 0 }
+    VenueSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/VenueSummary' }
+    VenuePageSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [items, page, pageSize, total]
+              properties:
+                items:
+                  type: array
+                  items: { $ref: '#/components/schemas/VenueSummary' }
+                page: { type: integer, minimum: 1 }
+                pageSize: { type: integer, minimum: 1, maximum: 100 }
+                total: { type: integer, minimum: 0 }
+    PublicVenueDetailSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/PublicVenueDetail' }
+    CourtSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/CourtSummary' }
+    CourtListSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/CourtSummary' }
+    ScheduleListSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/ScheduleRuleItem' }
+    SpecialDateSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/SpecialDateRuleItem' }
+    SpecialDateListSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/SpecialDateRuleItem' }
+    PriceRuleSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/PriceRuleItem' }
+    PriceRuleListSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/PriceRuleItem' }

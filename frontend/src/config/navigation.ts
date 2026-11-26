@@ -72,7 +72,8 @@ export const navigationGroups: NavGroupConfig[] = [
         path: '/merchant',
         icon: 'Shop',
         status: 'planned',
-        description: '申请入驻商家主体、管理授权场馆排期、价格规则与商家订单',
+        description: '管理名下场馆、场地排期、价格规则与商家订单',
+        roles: ['MERCHANT'],
       },
       {
         id: 'admin',

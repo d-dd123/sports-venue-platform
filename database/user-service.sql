@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS `user_account` (
 
 CREATE TABLE IF NOT EXISTS `role` (
   `role_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局角色ID，主键',
-  `role_code` VARCHAR(48) NOT NULL COMMENT '唯一角色编码，例如 USER、PLATFORM_ADMIN',
+  `role_code` VARCHAR(48) NOT NULL COMMENT '唯一角色编码，例如 USER、MERCHANT、PLATFORM_ADMIN',
   `role_name` VARCHAR(64) NOT NULL COMMENT '角色显示名称',
   `role_status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '角色状态：ACTIVE/DISABLED',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS `role` (
   PRIMARY KEY (`role_id`),
   UNIQUE KEY `uk_role_code` (`role_code`),
   CONSTRAINT `chk_role_status` CHECK (`role_status` IN ('ACTIVE', 'DISABLED'))
-) ENGINE=InnoDB COMMENT='全局角色字典；商家 OWNER 由 scoped membership 表达';
+) ENGINE=InnoDB COMMENT='全局角色字典：包含 USER、MERCHANT、PLATFORM_ADMIN';
 
 CREATE TABLE IF NOT EXISTS `user_role` (
   `user_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_user_db.user_account.user_id（user-service），本地账号关系',
@@ -47,27 +47,18 @@ CREATE TABLE IF NOT EXISTS `user_role` (
 
 CREATE TABLE IF NOT EXISTS `merchant_membership` (
   `membership_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局成员关系ID，主键',
-  `user_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_user_db.user_account.user_id（user-service）',
-  `merchant_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_venue_db.merchant.merchant_id（venue-service），跨服务接口校验主体状态',
-  `member_role` VARCHAR(16) NOT NULL DEFAULT 'OWNER' COMMENT '主体内角色；v1.0 仅 OWNER',
-  `access_scope` VARCHAR(32) NOT NULL DEFAULT 'OPERATE_AND_HISTORY' COMMENT '授权范围：OPERATE_AND_HISTORY/HISTORY_READ',
-  `owner_guard_merchant_id` BIGINT UNSIGNED NULL COMMENT '当前 OWNER 的唯一性守卫；值对应 sports_venue_venue_db.merchant.merchant_id（venue-service），历史授权为 NULL',
-  `membership_status` VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT '成员授权状态：PENDING/ACTIVE/REVOKED，由 user-service 负责',
-  `granted_by_user_id` BIGINT UNSIGNED NULL COMMENT '授权操作主体；逻辑引用 sports_venue_user_db.user_account.user_id（user-service）',
-  `granted_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '授权创建时间，按 UTC 写入',
-  `revoked_at` DATETIME(3) NULL COMMENT '撤销时间，按 UTC 写入',
+  `user_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_user_db.user_account.user_id（user-service）；一账号最多归属一个商家',
+  `merchant_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_venue_db.merchant.merchant_id（venue-service）；一商家可关联多个成员账号',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '成员关系状态：ACTIVE/REVOKED',
+  `granted_by_user_id` BIGINT UNSIGNED NULL COMMENT '授权操作管理员；逻辑引用 sports_venue_user_db.user_account.user_id（user-service）',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   PRIMARY KEY (`membership_id`),
-  UNIQUE KEY `uk_membership_user_merchant_role` (`user_id`, `merchant_id`, `member_role`),
-  UNIQUE KEY `uk_membership_owner_guard` (`owner_guard_merchant_id`),
-  CONSTRAINT `chk_membership_role` CHECK (`member_role` = 'OWNER'),
-  CONSTRAINT `chk_membership_scope` CHECK (`access_scope` IN ('OPERATE_AND_HISTORY', 'HISTORY_READ')),
-  CONSTRAINT `chk_membership_status` CHECK (`membership_status` IN ('PENDING', 'ACTIVE', 'REVOKED')),
-  CONSTRAINT `chk_membership_owner_guard` CHECK (`owner_guard_merchant_id` IS NULL OR (`member_role` = 'OWNER' AND `owner_guard_merchant_id` = `merchant_id`)),
-  CONSTRAINT `chk_membership_revoked_at` CHECK ((`membership_status` = 'REVOKED' AND `revoked_at` IS NOT NULL) OR (`membership_status` <> 'REVOKED' AND `revoked_at` IS NULL))
-) ENGINE=InnoDB COMMENT='账号到商家经营主体的授权关系；不复制商家主体状态';
+  UNIQUE KEY `uk_membership_user` (`user_id`),
+  KEY `idx_membership_merchant` (`merchant_id`),
+  CONSTRAINT `chk_membership_status` CHECK (`status` IN ('ACTIVE', 'REVOKED'))
+) ENGINE=InnoDB COMMENT='用户账号与商家主体的归属关系（一账号最多归属一个商家，一商家可含多个平等权限账号）';
 
 CREATE TABLE IF NOT EXISTS `admin_audit_log` (
   `audit_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局审计ID，主键',
@@ -92,3 +83,8 @@ INSERT INTO `role` (`role_id`, `role_code`, `role_name`)
 SELECT 2, 'PLATFORM_ADMIN', '平台管理员'
 FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM `role` WHERE `role_code` = 'PLATFORM_ADMIN');
+
+INSERT INTO `role` (`role_id`, `role_code`, `role_name`)
+SELECT 3, 'MERCHANT', '商家'
+FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM `role` WHERE `role_code` = 'MERCHANT');

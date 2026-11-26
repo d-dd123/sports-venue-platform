@@ -27,4 +27,17 @@ public interface UserRoleMapper extends BaseMapper<UserRoleEntity> {
             ORDER BY r.role_code ASC
             """)
     List<String> findActiveRoleCodesByUserId(@Param("userId") Long userId);
+
+    /**
+     * 统计当前拥有指定生效全局角色的用户数量（用于首次平台管理员初始化幂等判断）。
+     */
+    @Select("""
+            SELECT COUNT(1)
+            FROM user_role ur
+            INNER JOIN role r ON ur.role_id = r.role_id
+            WHERE r.role_code = #{roleCode}
+              AND ur.assignment_status = 'ACTIVE'
+              AND r.role_status = 'ACTIVE'
+            """)
+    long countActiveUsersByRoleCode(@Param("roleCode") String roleCode);
 }

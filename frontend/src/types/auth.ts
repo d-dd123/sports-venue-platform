@@ -1,4 +1,4 @@
-export type RoleCode = 'USER' | 'PLATFORM_ADMIN';
+export type RoleCode = 'USER' | 'MERCHANT' | 'PLATFORM_ADMIN';
 
 export type AccountStatus = 'ACTIVE' | 'DISABLED';
 

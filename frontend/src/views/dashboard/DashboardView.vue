@@ -33,6 +33,7 @@ const passwordDialogVisible = ref(false);
 
 const roleLabels: Record<RoleCode, string> = {
   USER: '普通用户',
+  MERCHANT: '商家',
   PLATFORM_ADMIN: '平台管理员',
 };
 
@@ -48,7 +49,7 @@ const iconMap = {
 const plannedModules = computed(() =>
   navigationGroups
     .flatMap((group) => group.items)
-    .filter((item) => item.status === 'planned'),
+    .filter((item) => item.status === 'planned' && authStore.hasRole(item.roles)),
 );
 
 async function copyUserId(): Promise<void> {
@@ -244,7 +245,7 @@ async function handleLogout(): Promise<void> {
                   v-for="role in authStore.user.roles"
                   :key="role"
                   size="small"
-                  :type="role === 'PLATFORM_ADMIN' ? 'warning' : 'info'"
+                  :type="role === 'PLATFORM_ADMIN' ? 'warning' : role === 'MERCHANT' ? 'success' : 'info'"
                   effect="plain"
                 >
                   {{ roleLabels[role] ?? role }}
@@ -258,7 +259,7 @@ async function handleLogout(): Promise<void> {
           <div class="panel-header">
             <div>
               <h2 class="panel-title">账户安全</h2>
-              <p class="panel-subtitle">账号绑定信息与当前设备登录管理</p>
+              <p class="panel-subtitle">账号绑定信息与登录安全设置</p>
             </div>
           </div>
 
@@ -303,22 +304,6 @@ async function handleLogout(): Promise<void> {
               >
                 {{ authStore.user.accountStatus === 'ACTIVE' ? '正常可用' : '已停用' }}
               </el-tag>
-            </div>
-
-            <div class="security-row">
-              <div class="security-main">
-                <div class="security-label">当前设备登录</div>
-                <div class="security-desc">退出后仅结束当前设备登录状态，不影响其他设备</div>
-              </div>
-              <el-button
-                size="small"
-                type="danger"
-                plain
-                :loading="authStore.loggingOut"
-                @click="handleLogout"
-              >
-                退出当前设备
-              </el-button>
             </div>
           </div>
         </section>

@@ -15,31 +15,31 @@ defineProps<{
         <BrandLogo theme="dark" />
 
         <div class="aside-hero">
-          <span class="aside-tag">v1.0 管理与预约平台</span>
+          <span class="aside-tag">运动场馆预约服务</span>
           <h1 class="aside-title">{{ appEnv.appTitle }}</h1>
           <p class="aside-desc">
-            面向运动用户、场馆商家与平台管理员的统一服务入口，覆盖场馆发现、时间片预约、订单交易与经营管理。
+            面向运动用户、场馆商家与平台管理员的一站式服务平台，轻松完成找场馆、订时段与订单管理。
           </p>
         </div>
 
         <div class="aside-specs">
           <div class="spec-item">
-            <span class="spec-label">统一身份体系</span>
-            <span class="spec-value">普通用户、商家 OWNER 与平台管理员共用统一登录身份</span>
+            <span class="spec-label">场馆快速发现</span>
+            <span class="spec-value">按运动项目与城市区域浏览已营业场馆、场地及实时价格</span>
           </div>
           <div class="spec-item">
-            <span class="spec-label">双令牌会话机制</span>
-            <span class="spec-value">30 分钟 HS256 JWT 访问令牌与 7 天单次轮换刷新令牌</span>
+            <span class="spec-label">在线时段预约</span>
+            <span class="spec-value">按小时选择连续空闲场地时段，下单后即可在线确认预约</span>
           </div>
           <div class="spec-item">
-            <span class="spec-label">服务隔离与一致性</span>
-            <span class="spec-value">基于 Redis 会话与数据库版本控制的权威认证校验</span>
+            <span class="spec-label">订单轻松管理</span>
+            <span class="spec-value">随时查看预约详情与历史订单状态，出行安排一目了然</span>
           </div>
         </div>
       </div>
 
       <div class="aside-footer">
-        <span class="mono-text">Sports Venue Platform · Service Portal</span>
+        <span class="mono-text">{{ appEnv.appTitle }}</span>
       </div>
     </aside>
 
@@ -59,8 +59,6 @@ defineProps<{
 
       <footer class="auth-footer">
         <span>{{ appEnv.appTitle }}</span>
-        <span class="footer-sep">·</span>
-        <span class="mono-text">user-service Auth v1</span>
       </footer>
     </main>
   </div>

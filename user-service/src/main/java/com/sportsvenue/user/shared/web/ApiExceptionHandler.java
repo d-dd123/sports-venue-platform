@@ -10,8 +10,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.List;
 
@@ -66,6 +68,28 @@ public class ApiExceptionHandler {
                 .body(ApiResult.failure(
                         "INVALID_REQUEST",
                         "请求体格式无效"
+                ));
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<ApiResult<Void>> handleMissingHeader(
+            MissingRequestHeaderException exception
+    ) {
+        return ResponseEntity.badRequest()
+                .body(ApiResult.failure(
+                        "VALIDATION_ERROR",
+                        "缺少必需请求头: " + exception.getHeaderName()
+                ));
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResult<Void>> handleTypeMismatch(
+            MethodArgumentTypeMismatchException exception
+    ) {
+        return ResponseEntity.badRequest()
+                .body(ApiResult.failure(
+                        "VALIDATION_ERROR",
+                        "请求参数格式无效: " + exception.getName()
                 ));
     }
 

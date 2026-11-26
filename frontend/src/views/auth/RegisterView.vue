@@ -89,7 +89,7 @@ async function handleSubmit(): Promise<void> {
 <template>
   <AuthLayout
     heading="注册普通用户"
-    subheading="注册后将自动签发登录凭据并进入系统工作台"
+    subheading="使用手机号快速创建账号，立即开始预约场馆"
   >
     <el-alert
       v-if="errorBanner"
@@ -134,7 +134,7 @@ async function handleSubmit(): Promise<void> {
         <el-input
           v-model="form.password"
           type="password"
-          placeholder="至少 8 位字符，不超过 72 个 UTF-8 字节"
+          placeholder="请设置登录密码（至少 8 位字符）"
           show-password
           autocomplete="new-password"
           :prefix-icon="Lock"
