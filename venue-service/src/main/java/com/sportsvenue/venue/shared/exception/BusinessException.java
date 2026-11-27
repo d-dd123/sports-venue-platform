@@ -1,0 +1,20 @@
+package com.sportsvenue.venue.shared.exception;
+
+import lombok.Getter;
+import org.springframework.http.HttpStatus;
+
+/**
+ * 可预期业务异常基类：携带 HTTP 状态、稳定业务码和可直接返回给调用方的提示信息。
+ */
+@Getter
+public abstract class BusinessException extends RuntimeException {
+
+    private final HttpStatus status;
+    private final String code;
+
+    protected BusinessException(HttpStatus status, String code, String message) {
+        super(message);
+        this.status = status;
+        this.code = code;
+    }
+}

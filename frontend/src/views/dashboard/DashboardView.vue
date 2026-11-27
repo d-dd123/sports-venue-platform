@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -15,13 +15,16 @@ import {
   Tickets,
   WarningFilled,
 } from '@element-plus/icons-vue';
+import { merchantApi } from '@/api/merchant';
 import ChangePasswordDialog from '@/components/account/ChangePasswordDialog.vue';
 import ChangePhoneDialog from '@/components/account/ChangePhoneDialog.vue';
 import EditNicknameDialog from '@/components/account/EditNicknameDialog.vue';
+import MerchantApplicationDialog from '@/components/merchant/MerchantApplicationDialog.vue';
 import { navigationGroups } from '@/config/navigation';
 import { useAuthStore } from '@/stores/auth';
 import { isApiRequestError } from '@/types/api';
 import type { RoleCode, UserProfile } from '@/types/auth';
+import type { MerchantApplication } from '@/types/merchant';
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -30,6 +33,11 @@ const reloading = ref(false);
 const nicknameDialogVisible = ref(false);
 const phoneDialogVisible = ref(false);
 const passwordDialogVisible = ref(false);
+const merchantDialogVisible = ref(false);
+const myMerchantApplication = ref<MerchantApplication | null>(null);
+const canShowMerchantEntry = computed(
+  () => Boolean(authStore.user) && !authStore.hasRole(['MERCHANT', 'PLATFORM_ADMIN']),
+);
 
 const roleLabels: Record<RoleCode, string> = {
   USER: '普通用户',
@@ -65,6 +73,20 @@ async function copyUserId(): Promise<void> {
   }
 }
 
+async function loadMyMerchantApplication(): Promise<void> {
+  if (!canShowMerchantEntry.value) {
+    myMerchantApplication.value = null;
+    return;
+  }
+  try {
+    myMerchantApplication.value = await merchantApi.getMyApplication();
+  } catch (error) {
+    if (isApiRequestError(error) && error.status === 404) {
+      myMerchantApplication.value = null;
+    }
+  }
+}
+
 async function handleReloadUser(): Promise<void> {
   if (reloading.value) {
     return;
@@ -72,6 +94,7 @@ async function handleReloadUser(): Promise<void> {
   reloading.value = true;
   try {
     await authStore.fetchCurrentUser();
+    await loadMyMerchantApplication();
     ElMessage.success('个人资料已更新');
   } catch (error) {
     ElMessage.error(isApiRequestError(error) ? error.message : '加载个人资料失败');
@@ -79,6 +102,15 @@ async function handleReloadUser(): Promise<void> {
     reloading.value = false;
   }
 }
+
+function handleMerchantApplicationSuccess(application: MerchantApplication): void {
+  myMerchantApplication.value = application;
+  ElMessage.success('商家入驻申请已提交，请等待平台审核');
+}
+
+onMounted(() => {
+  void loadMyMerchantApplication();
+});
 
 function handleNicknameUpdated(): void {
   ElMessage.success('昵称已更新');
@@ -240,16 +272,68 @@ async function handleLogout(): Promise<void> {
             </el-descriptions-item>
 
             <el-descriptions-item label="账号角色">
-              <div class="role-tags">
-                <el-tag
-                  v-for="role in authStore.user.roles"
-                  :key="role"
-                  size="small"
-                  :type="role === 'PLATFORM_ADMIN' ? 'warning' : role === 'MERCHANT' ? 'success' : 'info'"
-                  effect="plain"
-                >
-                  {{ roleLabels[role] ?? role }}
-                </el-tag>
+              <div class="value-action-cell">
+                <div class="role-tags">
+                  <el-tag
+                    v-for="role in authStore.user.roles"
+                    :key="role"
+                    size="small"
+                    :type="role === 'PLATFORM_ADMIN' ? 'warning' : role === 'MERCHANT' ? 'success' : 'info'"
+                    effect="plain"
+                  >
+                    {{ roleLabels[role] ?? role }}
+                  </el-tag>
+                </div>
+
+                <div v-if="canShowMerchantEntry" class="merchant-entry">
+                  <el-tag
+                    v-if="myMerchantApplication?.merchantStatus === 'PENDING'"
+                    size="small"
+                    type="warning"
+                    effect="light"
+                  >
+                    入驻审核中
+                  </el-tag>
+                  <el-tag
+                    v-else-if="myMerchantApplication?.merchantStatus === 'REJECTED'"
+                    size="small"
+                    type="danger"
+                    effect="light"
+                  >
+                    申请已驳回
+                  </el-tag>
+                  <el-tag
+                    v-else-if="myMerchantApplication?.merchantStatus === 'ACTIVE'"
+                    size="small"
+                    type="success"
+                    effect="light"
+                  >
+                    已通过，请重登
+                  </el-tag>
+                  <el-tag
+                    v-else-if="myMerchantApplication?.merchantStatus === 'DISABLED'"
+                    size="small"
+                    type="danger"
+                    effect="light"
+                  >
+                    商家已停用
+                  </el-tag>
+
+                  <el-button
+                    link
+                    type="primary"
+                    :icon="Shop"
+                    @click="merchantDialogVisible = true"
+                  >
+                    {{
+                      !myMerchantApplication
+                        ? '申请成为商家'
+                        : myMerchantApplication.merchantStatus === 'REJECTED'
+                          ? '修改重提'
+                          : '查看进度'
+                    }}
+                  </el-button>
+                </div>
               </div>
             </el-descriptions-item>
           </el-descriptions>
@@ -350,6 +434,12 @@ async function handleLogout(): Promise<void> {
     <ChangePasswordDialog
       v-model="passwordDialogVisible"
       @success="handlePasswordChanged"
+    />
+
+    <MerchantApplicationDialog
+      v-model="merchantDialogVisible"
+      :application="myMerchantApplication"
+      @success="handleMerchantApplicationSuccess"
     />
   </div>
 </template>
@@ -525,6 +615,12 @@ async function handleLogout(): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.merchant-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .security-items {

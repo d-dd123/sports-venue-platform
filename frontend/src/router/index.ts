@@ -48,6 +48,16 @@ const routes: RouteRecordRaw[] = [
           requiresAuth: true,
         },
       },
+      {
+        path: 'admin',
+        name: 'admin',
+        component: () => import('@/views/admin/AdminMerchantView.vue'),
+        meta: {
+          title: '平台管理',
+          requiresAuth: true,
+          roles: ['PLATFORM_ADMIN'],
+        },
+      },
     ],
   },
   {

@@ -20,3 +20,15 @@ management:
   endpoint:
     health:
       show-details: never
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: assign_id
+
+venue:
+  user-service:
+    base-url: http://localhost:8081
+    timeout: 5s
