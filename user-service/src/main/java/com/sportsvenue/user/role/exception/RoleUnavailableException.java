@@ -1,6 +1,6 @@
 package com.sportsvenue.user.role.exception;
 
-import com.sportsvenue.user.shared.exception.BusinessException;
+import com.sportsvenue.common.exception.BusinessException;
 import org.springframework.http.HttpStatus;
 
 /**

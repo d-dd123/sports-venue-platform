@@ -18,8 +18,8 @@ import com.sportsvenue.venue.merchant.exception.MerchantServiceUnavailableExcept
 import com.sportsvenue.venue.merchant.exception.MerchantStateConflictException;
 import com.sportsvenue.venue.merchant.mapper.MerchantMapper;
 import com.sportsvenue.venue.merchant.support.UserMembershipClient;
-import com.sportsvenue.venue.shared.dto.PageResult;
-import com.sportsvenue.venue.shared.exception.BusinessException;
+import com.sportsvenue.common.exception.BusinessException;
+import com.sportsvenue.common.response.PageResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;

@@ -7,7 +7,7 @@ import com.sportsvenue.venue.merchant.dto.MerchantApplication;
 import com.sportsvenue.venue.merchant.dto.MerchantReviewRequest;
 import com.sportsvenue.venue.merchant.dto.MerchantStatusUpdateRequest;
 import com.sportsvenue.venue.merchant.service.MerchantService;
-import com.sportsvenue.venue.shared.dto.PageResult;
+import com.sportsvenue.common.response.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;

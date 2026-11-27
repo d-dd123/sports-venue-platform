@@ -1,6 +1,6 @@
 package com.sportsvenue.venue.merchant.exception;
 
-import com.sportsvenue.venue.shared.exception.BusinessException;
+import com.sportsvenue.common.exception.BusinessException;
 import org.springframework.http.HttpStatus;
 
 /**

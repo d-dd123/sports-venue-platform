@@ -1,7 +1,7 @@
-package com.sportsvenue.venue.shared.web;
+package com.sportsvenue.common.web;
 
+import com.sportsvenue.common.exception.BusinessException;
 import com.sportsvenue.common.response.ApiResult;
-import com.sportsvenue.venue.shared.exception.BusinessException;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +17,10 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 import java.util.List;
 
+/**
+ * Servlet 微服务共用的全局异常处理器：
+ * 统一将请求校验异常、格式错误与 {@link BusinessException} 转换为 {@link ApiResult} 失败响应。
+ */
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
@@ -93,6 +97,7 @@ public class ApiExceptionHandler {
                 ));
     }
 
+    /** 可预期业务异常：HTTP 状态、业务码和提示信息均由异常自身声明。 */
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResult<Void>> handleBusiness(BusinessException exception) {
         return ResponseEntity.status(exception.getStatus())
@@ -104,7 +109,12 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResult<Void>> handleUnexpected(Exception exception) {
-        log.error("请求处理失败，错误类型={}", exception.getClass().getSimpleName());
+        // 不记录异常堆栈或请求对象，避免日志包含 SQL 参数、密码或摘要。
+        log.error(
+                "请求处理失败，错误类型={}",
+                exception.getClass().getSimpleName()
+        );
+
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ApiResult.failure(
                         "INTERNAL_ERROR",

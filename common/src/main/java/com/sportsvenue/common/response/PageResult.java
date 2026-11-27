@@ -1,4 +1,4 @@
-package com.sportsvenue.venue.shared.dto;
+package com.sportsvenue.common.response;
 
 import java.util.List;
 
