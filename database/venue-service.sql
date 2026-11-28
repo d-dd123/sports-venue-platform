@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS `special_date_rule` (
   `is_open` TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '1营业、0闭馆；已配置特殊日期覆盖对应星期的常规营业规则',
   `open_time` TIME NULL COMMENT '特殊营业开始时间（场馆本地时间）；is_open=0 时为 NULL',
   `close_time` TIME NULL COMMENT '特殊营业结束时间（场馆本地时间）；is_open=0 时为 NULL',
+  `remark` VARCHAR(120) NOT NULL DEFAULT '' COMMENT '特殊日期说明（选填，如春节闭馆、节假日延长营业）',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',

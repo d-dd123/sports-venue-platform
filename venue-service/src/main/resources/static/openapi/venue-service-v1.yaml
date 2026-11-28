@@ -661,6 +661,7 @@ paths:
       tags: [商家场馆管理]
       operationId: listVenueSchedules
       summary: 查询场馆常规星期营业排期
+      description: 所属商家（MERCHANT）或平台管理员（PLATFORM_ADMIN）均可调用，按 weekday 1..7 升序返回；FORCED_OFFLINE 场馆仍可读。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-005]
@@ -685,7 +686,9 @@ paths:
       tags: [商家场馆管理]
       operationId: replaceVenueSchedules
       summary: 整周覆盖保存场馆常规营业排期
-      description: 传入周一至周日（1..7）的营业配置，在单事务内按场馆覆盖保存。
+      description: |
+        仅所属 ACTIVE 商家可调用；FORCED_OFFLINE 场馆禁止写入（409）。
+        必须完整传入周一至周日（1..7）7 天配置：isOpen=true 时 openTime 与 closeTime 须整点对齐（分钟与秒为 00）且 openTime < closeTime；isOpen=false 时须为空。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-005]
@@ -712,6 +715,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -720,11 +725,18 @@ paths:
       tags: [商家场馆管理]
       operationId: listVenueSpecialDates
       summary: 查询场馆特殊日期营业规则列表
+      description: 所属商家（MERCHANT）或平台管理员（PLATFORM_ADMIN）均可调用；支持可选 fromDate / toDate 筛选，按 businessDate 升序返回。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-006]
       parameters:
         - $ref: '#/components/parameters/VenueId'
+        - name: fromDate
+          in: query
+          schema: { type: string, format: date }
+        - name: toDate
+          in: query
+          schema: { type: string, format: date }
       responses:
         '200':
           description: 特殊日期规则列表
@@ -732,6 +744,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SpecialDateListSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -746,6 +760,9 @@ paths:
       tags: [商家场馆管理]
       operationId: upsertSpecialDateRule
       summary: 设置或覆盖指定日期的特殊营业/闭馆规则
+      description: |
+        仅所属 ACTIVE 商家可调用；FORCED_OFFLINE 场馆禁止写入（409）。
+        禁止设置早于场馆所属时区当地今日的历史日期；营业时间须整点对齐且 openTime < closeTime。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-006]
@@ -773,12 +790,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '503':
           $ref: '#/components/responses/Unavailable'
     delete:
       tags: [商家场馆管理]
       operationId: deleteSpecialDateRule
       summary: 删除指定日期的特殊营业规则
+      description: 仅所属 ACTIVE 商家可调用；FORCED_OFFLINE 场馆禁止写入（409）。删除后该日期恢复按常规星期营业排期生效。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-006]
@@ -794,6 +814,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -1258,9 +1280,10 @@ components:
         isOpen: { type: boolean }
         openTime: { $ref: '#/components/schemas/LocalTimeString' }
         closeTime: { $ref: '#/components/schemas/LocalTimeString' }
+        remark: { type: string, maxLength: 120 }
     SpecialDateRuleItem:
       type: object
-      required: [specialRuleId, venueId, businessDate, isOpen]
+      required: [specialRuleId, venueId, businessDate, isOpen, remark]
       properties:
         specialRuleId: { $ref: '#/components/schemas/Id' }
         venueId: { $ref: '#/components/schemas/Id' }
@@ -1268,6 +1291,7 @@ components:
         isOpen: { type: boolean }
         openTime: { $ref: '#/components/schemas/LocalTimeString' }
         closeTime: { $ref: '#/components/schemas/LocalTimeString' }
+        remark: { type: string }
     PriceRuleUpsertRequest:
       type: object
       additionalProperties: false

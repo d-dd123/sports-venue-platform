@@ -5,6 +5,7 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus';
 import { ArrowLeft, Location, Phone, Refresh, Shop } from '@element-plus/icons-vue';
 import { courtApi } from '@/api/court';
 import { venueApi } from '@/api/venue';
+import VenueSchedulePanel from '@/components/schedule/VenueSchedulePanel.vue';
 import { isApiRequestError } from '@/types/api';
 import {
   formatCourtDisplayName,
@@ -37,6 +38,7 @@ const courts = ref<CourtSummary[]>([]);
 
 const activeSportTab = ref<string>('ALL');
 const statusFilter = ref<CourtStatus | 'ALL'>('ALL');
+const activeWorkspaceTab = ref<'courts' | 'schedules'>('courts');
 
 const actionDialogVisible = ref(false);
 const actionSubmitting = ref(false);
@@ -351,7 +353,9 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="svp-card courts-panel">
+    <el-tabs v-model="activeWorkspaceTab" class="workspace-tabs">
+      <el-tab-pane label="场地核查" name="courts">
+        <section class="svp-card courts-panel">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">场馆场地总览（只读核查）</h2>
@@ -431,6 +435,12 @@ onMounted(() => {
         </div>
       </div>
     </section>
+      </el-tab-pane>
+
+      <el-tab-pane label="营业排期" name="schedules" lazy>
+        <VenueSchedulePanel v-if="venue" :venue="venue" readonly />
+      </el-tab-pane>
+    </el-tabs>
 
     <el-dialog
       v-model="actionDialogVisible"
