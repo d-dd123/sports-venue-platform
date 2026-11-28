@@ -24,22 +24,31 @@ CREATE TABLE IF NOT EXISTS `venue` (
   `venue_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局场馆ID，主键',
   `merchant_id` BIGINT UNSIGNED NOT NULL COMMENT '本服务逻辑引用 sports_venue_venue_db.merchant.merchant_id（venue-service），本地事务校验归属',
   `venue_name` VARCHAR(160) NOT NULL COMMENT '场馆名称',
-  `sport_type` VARCHAR(48) NOT NULL COMMENT '运动类型编码',
-  `province` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '省级行政区',
-  `city` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '城市',
-  `district` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '区县',
-  `address` VARCHAR(320) NOT NULL DEFAULT '' COMMENT '详细地址',
+  `description` VARCHAR(1000) NOT NULL DEFAULT '' COMMENT '场馆简介（选填）',
+  `contact_phone` VARCHAR(20) NOT NULL COMMENT '场馆联系电话（支持手机号或座机）',
+  `province` VARCHAR(64) NOT NULL COMMENT '省级行政区',
+  `city` VARCHAR(64) NOT NULL COMMENT '城市',
+  `district` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '区县（选填）',
+  `address` VARCHAR(320) NOT NULL COMMENT '详细地址',
   `zone_id` VARCHAR(64) NOT NULL DEFAULT 'Asia/Shanghai' COMMENT '场馆所在地 IANA 时区，默认 Asia/Shanghai',
   `review_status` VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT '审核状态：PENDING/APPROVED/REJECTED',
-  `venue_status` VARCHAR(16) NOT NULL DEFAULT 'OFFLINE' COMMENT '运营状态：OFFLINE（未上架）/OPEN（营业中）/PAUSED（暂停营业）',
+  `venue_status` VARCHAR(16) NOT NULL DEFAULT 'OFFLINE' COMMENT '运营状态：OFFLINE（未上架）/OPEN（营业中）/PAUSED（暂停营业）/FORCED_OFFLINE（平台强制下架）',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   PRIMARY KEY (`venue_id`),
   KEY `idx_venue_merchant` (`merchant_id`),
   CONSTRAINT `chk_venue_review_status` CHECK (`review_status` IN ('PENDING', 'APPROVED', 'REJECTED')),
-  CONSTRAINT `chk_venue_status` CHECK (`venue_status` IN ('OFFLINE', 'OPEN', 'PAUSED'))
+  CONSTRAINT `chk_venue_status` CHECK (`venue_status` IN ('OFFLINE', 'OPEN', 'PAUSED', 'FORCED_OFFLINE'))
 ) ENGINE=InnoDB COMMENT='场馆基础信息、审核状态与运营状态';
+
+CREATE TABLE IF NOT EXISTS `venue_sport_type` (
+  `venue_id` BIGINT UNSIGNED NOT NULL COMMENT '本服务逻辑引用 sports_venue_venue_db.venue.venue_id（venue-service）',
+  `sport_type` VARCHAR(48) NOT NULL COMMENT '运动类型编码',
+  PRIMARY KEY (`venue_id`, `sport_type`),
+  KEY `idx_venue_sport_type_sport` (`sport_type`, `venue_id`),
+  CONSTRAINT `chk_venue_sport_type` CHECK (`sport_type` IN ('BADMINTON', 'BASKETBALL', 'FOOTBALL', 'TENNIS', 'TABLE_TENNIS', 'SWIMMING', 'FITNESS', 'OTHER'))
+) ENGINE=InnoDB COMMENT='场馆支持的运动类型多选关联表';
 
 CREATE TABLE IF NOT EXISTS `court` (
   `court_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局场地ID，主键',
@@ -53,6 +62,7 @@ CREATE TABLE IF NOT EXISTS `court` (
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   PRIMARY KEY (`court_id`),
   UNIQUE KEY `uk_court_venue_code` (`venue_id`, `court_code`),
+  CONSTRAINT `chk_court_sport_type` CHECK (`sport_type` IN ('BADMINTON', 'BASKETBALL', 'FOOTBALL', 'TENNIS', 'TABLE_TENNIS', 'SWIMMING', 'FITNESS', 'OTHER')),
   CONSTRAINT `chk_court_status` CHECK (`court_status` IN ('ACTIVE', 'DISABLED'))
 ) ENGINE=InnoDB COMMENT='场馆内可预约的运动场地';
 

@@ -13,6 +13,8 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import java.util.Optional;
+
 /**
  * 调用 user-service 内部接口激活商家成员关系与 MERCHANT 角色的客户端。
  */
@@ -68,6 +70,34 @@ public class UserMembershipClient {
         }
     }
 
+    /**
+     * 查询用户当前生效（ACTIVE）的商家主体 ID。
+     */
+    public Optional<Long> getActiveMerchantId(Long userId) {
+        try {
+            MembershipEnvelope envelope = userServiceRestClient.get()
+                    .uri("/internal/users/{userId}/merchant-membership", userId)
+                    .header(ServiceKeyVerifier.HEADER_NAME, internalServiceProperties.getServiceKey())
+                    .retrieve()
+                    .body(MembershipEnvelope.class);
+
+            if (envelope == null || !SUCCESS_CODE.equals(envelope.code())) {
+                throw new MerchantServiceUnavailableException("用户服务返回了非预期的商家成员响应");
+            }
+            MembershipPayload data = envelope.data();
+            if (data == null || !"ACTIVE".equals(data.status()) || data.merchantId() == null) {
+                return Optional.empty();
+            }
+            return Optional.of(Long.parseLong(data.merchantId()));
+        } catch (HttpClientErrorException.NotFound exception) {
+            return Optional.empty();
+        } catch (NumberFormatException | RestClientException exception) {
+            log.error("调用 user-service 查询商家成员关系失败，userId={}，错误类型={}",
+                    userId, exception.getClass().getSimpleName());
+            throw new MerchantServiceUnavailableException("用户服务暂不可用，请稍后重试");
+        }
+    }
+
     private record ActivateMembershipPayload(
             String userId,
             String merchantId,
@@ -79,6 +109,21 @@ public class UserMembershipClient {
             String code,
             String message,
             Object data
+    ) {
+    }
+
+    private record MembershipEnvelope(
+            String code,
+            String message,
+            MembershipPayload data
+    ) {
+    }
+
+    private record MembershipPayload(
+            String membershipId,
+            String userId,
+            String merchantId,
+            String status
     ) {
     }
 }

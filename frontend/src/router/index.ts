@@ -49,9 +49,19 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'merchant',
+        name: 'merchant',
+        component: () => import('@/views/merchant/MerchantVenueView.vue'),
+        meta: {
+          title: '商家中心',
+          requiresAuth: true,
+          roles: ['MERCHANT'],
+        },
+      },
+      {
         path: 'admin',
         name: 'admin',
-        component: () => import('@/views/admin/AdminMerchantView.vue'),
+        component: () => import('@/views/admin/AdminView.vue'),
         meta: {
           title: '平台管理',
           requiresAuth: true,
