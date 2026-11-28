@@ -300,6 +300,7 @@ paths:
         仅所属商家成员且商家为 ACTIVE 时可调用。
         - 普通资料（description、contactPhone、zoneId）变更：保持 APPROVED 与当前 venue_status 不变；若原为 REJECTED 则重置 review_status=PENDING 重新提审。
         - 重要信息（venueName、province/city/district/address、sportTypes 集合有变更）变更：无论原为 APPROVED 或 REJECTED，均重置 review_status=PENDING 重新提审，且原 venue_status 保持不变。
+        - 若移除某个 sportType 时该场馆下仍有场地（含 ACTIVE/DISABLED）引用该运动类型，则返回 409。
         - 修改资料不能自动解除 FORCED_OFFLINE，强制下架状态只能由平台管理员恢复。
       security:
         - userBearerAuth: []
@@ -327,6 +328,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -378,6 +381,10 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
+        - name: merchantId
+          in: query
+          schema:
+            $ref: '#/components/schemas/Id'
         - name: reviewStatus
           in: query
           schema:
@@ -514,6 +521,7 @@ paths:
       tags: [商家场馆管理]
       operationId: listVenueCourts
       summary: 查询场馆下的全部场地
+      description: 所属商家（MERCHANT）或平台管理员（PLATFORM_ADMIN）均可调用，按 sportType 与 courtCode 排序返回；FORCED_OFFLINE 场馆仍可读。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-003]
@@ -537,7 +545,10 @@ paths:
     post:
       tags: [商家场馆管理]
       operationId: createCourt
-      summary: 为场馆新增场地
+      summary: 为场馆新增场地（自动递增编号）
+      description: |
+        仅所属 ACTIVE 商家可调用；场馆在 PENDING/APPROVED/REJECTED 审核状态下均可操作，但处于 FORCED_OFFLINE 时禁止写入（409）。
+        sportType 必须属于该场馆已配置的 sportTypes，系统将按 (venueId, sportType) 自动生成 01、02、... 递增的 courtCode。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-003]
@@ -548,7 +559,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CourtUpsertRequest'
+              $ref: '#/components/schemas/CourtCreateRequest'
       responses:
         '201':
           description: 场地已创建
@@ -574,6 +585,7 @@ paths:
       tags: [商家场馆管理]
       operationId: updateCourt
       summary: 修改场地信息
+      description: 仅所属 ACTIVE 商家可调用；FORCED_OFFLINE 场馆禁止写入（409）。支持修改 sportType 与可选 courtCode（若切换 sportType 且未指定 courtCode，将自动在目标运动类型下顺延递增生成新编号）。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-003]
@@ -585,7 +597,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CourtUpsertRequest'
+              $ref: '#/components/schemas/CourtUpdateRequest'
       responses:
         '200':
           description: 更新后的场地
@@ -611,6 +623,7 @@ paths:
       tags: [商家场馆管理]
       operationId: updateCourtStatus
       summary: 启用或停用场地
+      description: 仅所属 ACTIVE 商家可调用；FORCED_OFFLINE 场馆禁止写入（409）。在 ACTIVE 与 DISABLED 间切换（同状态幂等）。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-003]
@@ -638,6 +651,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -1176,14 +1191,19 @@ components:
         venueStatus: { $ref: '#/components/schemas/VenueStatus' }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
-    CourtUpsertRequest:
+    CourtCreateRequest:
       type: object
       additionalProperties: false
-      required: [courtCode, courtName, sportType]
+      required: [sportType]
       properties:
-        courtCode: { type: string, minLength: 1, maxLength: 48 }
-        courtName: { type: string, minLength: 1, maxLength: 120 }
         sportType: { $ref: '#/components/schemas/SportType' }
+    CourtUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [sportType]
+      properties:
+        sportType: { $ref: '#/components/schemas/SportType' }
+        courtCode: { type: string, minLength: 1, maxLength: 48 }
     CourtStatusUpdateRequest:
       type: object
       additionalProperties: false
@@ -1192,14 +1212,15 @@ components:
         courtStatus: { $ref: '#/components/schemas/CourtStatus' }
     CourtSummary:
       type: object
-      required: [courtId, venueId, courtCode, courtName, sportType, courtStatus]
+      required: [courtId, venueId, courtCode, sportType, courtStatus, createdAt, updatedAt]
       properties:
         courtId: { $ref: '#/components/schemas/Id' }
         venueId: { $ref: '#/components/schemas/Id' }
         courtCode: { type: string }
-        courtName: { type: string }
         sportType: { $ref: '#/components/schemas/SportType' }
         courtStatus: { $ref: '#/components/schemas/CourtStatus' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
     ScheduleItemInput:
       type: object
       additionalProperties: false

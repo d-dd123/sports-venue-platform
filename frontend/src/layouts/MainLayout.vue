@@ -57,7 +57,7 @@ const displayName = computed(() => authStore.user?.nickname || '已登录用户'
 const displayInitial = computed(() => Array.from(displayName.value)[0] || 'U');
 
 function isItemActive(item: NavItemConfig): boolean {
-  return route.path === item.path;
+  return route.path === item.path || route.path.startsWith(`${item.path}/`);
 }
 
 function handleNavClick(item: NavItemConfig): void {

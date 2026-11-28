@@ -44,10 +44,11 @@ public class AdminVenueController {
     public ResponseEntity<ApiResult<PageResult<VenueSummary>>> listAdminVenues(
             @RequestParam(defaultValue = "1") @Min(value = 1, message = "page 不能小于 1") int page,
             @RequestParam(defaultValue = "20") @Min(value = 1, message = "pageSize 不能小于 1") @Max(value = 100, message = "pageSize 不能超过 100") int pageSize,
+            @RequestParam(required = false) Long merchantId,
             @RequestParam(required = false) String reviewStatus,
             @RequestParam(required = false) String venueStatus
     ) {
-        PageResult<VenueSummary> result = venueService.listAdminVenues(page, pageSize, reviewStatus, venueStatus);
+        PageResult<VenueSummary> result = venueService.listAdminVenues(page, pageSize, merchantId, reviewStatus, venueStatus);
         return ResponseEntity.ok(ApiResult.success(result));
     }
 

@@ -1,12 +1,24 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus';
 import { Refresh } from '@element-plus/icons-vue';
 import { merchantApi } from '@/api/merchant';
+import { venueApi } from '@/api/venue';
 import { isApiRequestError } from '@/types/api';
 import type { MerchantApplication, MerchantStatus } from '@/types/merchant';
+import {
+  SPORT_TYPE_LABEL_MAP,
+  type SportType,
+  type VenueReviewStatus,
+  type VenueStatus,
+  type VenueSummary,
+} from '@/types/venue';
 
 type ActionMode = 'APPROVE' | 'REJECT' | 'DISABLE' | 'ENABLE';
+
+const route = useRoute();
+const router = useRouter();
 
 const loading = ref(false);
 const items = ref<MerchantApplication[]>([]);
@@ -14,6 +26,11 @@ const page = ref(1);
 const pageSize = ref(10);
 const total = ref(0);
 const statusFilter = ref<MerchantStatus | ''>('');
+
+const expandedMerchantIds = ref<string[]>([]);
+const merchantVenuesMap = ref<Record<string, VenueSummary[]>>({});
+const merchantVenuesLoading = ref<Record<string, boolean>>({});
+const pendingVenueCounts = ref<Record<string, number>>({});
 
 const actionDialogVisible = ref(false);
 const actionSubmitting = ref(false);
@@ -49,6 +66,25 @@ const statusMeta: Record<
   DISABLED: { label: '已停用', type: 'info' },
 };
 
+const venueReviewStatusMeta: Record<
+  VenueReviewStatus,
+  { label: string; type: 'warning' | 'success' | 'danger' }
+> = {
+  PENDING: { label: '待审核', type: 'warning' },
+  APPROVED: { label: '已通过', type: 'success' },
+  REJECTED: { label: '已驳回', type: 'danger' },
+};
+
+const venueStatusMeta: Record<
+  VenueStatus,
+  { label: string; type: 'info' | 'success' | 'warning' | 'danger' }
+> = {
+  OFFLINE: { label: '未上架', type: 'info' },
+  OPEN: { label: '营业中', type: 'success' },
+  PAUSED: { label: '暂停营业', type: 'warning' },
+  FORCED_OFFLINE: { label: '平台强制下架', type: 'danger' },
+};
+
 const actionTitleMap: Record<ActionMode, string> = {
   APPROVE: '通过商家入驻申请',
   REJECT: '驳回商家入驻申请',
@@ -56,24 +92,68 @@ const actionTitleMap: Record<ActionMode, string> = {
   ENABLE: '恢复启用商家主体',
 };
 
-function formatDateTime(value?: string | null): string {
-  if (!value) {
-    return '-';
+function formatLocation(venue: VenueSummary): string {
+  return [venue.province, venue.city, venue.district].filter(Boolean).join(' / ');
+}
+
+function formatSportLabel(sport: SportType): string {
+  return SPORT_TYPE_LABEL_MAP[sport] ?? sport;
+}
+
+function hasVenueSection(status: MerchantStatus): boolean {
+  return status === 'ACTIVE' || status === 'DISABLED';
+}
+
+async function fetchPendingVenueCounts(): Promise<void> {
+  try {
+    const res = await venueApi.listAdminVenues({
+      reviewStatus: 'PENDING',
+      page: 1,
+      pageSize: 100,
+    });
+    const counts: Record<string, number> = {};
+    for (const v of res.items) {
+      counts[v.merchantId] = (counts[v.merchantId] ?? 0) + 1;
+    }
+    pendingVenueCounts.value = counts;
+  } catch {
+    // 汇总徽标加载失败不影响商家主列表使用
   }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+async function fetchMerchantVenues(merchantId: string): Promise<void> {
+  merchantVenuesLoading.value = { ...merchantVenuesLoading.value, [merchantId]: true };
+  try {
+    const res = await venueApi.listAdminVenues({
+      merchantId,
+      page: 1,
+      pageSize: 100,
+    });
+    merchantVenuesMap.value = { ...merchantVenuesMap.value, [merchantId]: res.items };
+  } catch (error) {
+    ElMessage.error(isApiRequestError(error) ? error.message : '加载该商家旗下场馆失败');
+  } finally {
+    merchantVenuesLoading.value = { ...merchantVenuesLoading.value, [merchantId]: false };
+  }
 }
 
 async function fetchList(): Promise<void> {
   loading.value = true;
   try {
-    const result = await merchantApi.listApplications({
-      page: page.value,
-      pageSize: pageSize.value,
-      status: statusFilter.value,
-    });
+    const [result] = await Promise.all([
+      merchantApi.listApplications({
+        page: page.value,
+        pageSize: pageSize.value,
+        status: statusFilter.value,
+      }),
+      fetchPendingVenueCounts(),
+    ]);
     items.value = result.items;
     total.value = result.total;
+
+    const visibleIds = new Set(result.items.map((item) => item.merchantId));
+    expandedMerchantIds.value = expandedMerchantIds.value.filter((id) => visibleIds.has(id));
+    await Promise.all(expandedMerchantIds.value.map((id) => fetchMerchantVenues(id)));
   } catch (error) {
     ElMessage.error(isApiRequestError(error) ? error.message : '加载商家列表失败');
   } finally {
@@ -84,6 +164,44 @@ async function fetchList(): Promise<void> {
 function handleFilterChange(): void {
   page.value = 1;
   void fetchList();
+}
+
+function handleExpandChange(
+  row: MerchantApplication,
+  expandedOrRows: MerchantApplication[] | boolean,
+): void {
+  let nextIds: string[];
+  if (Array.isArray(expandedOrRows)) {
+    nextIds = expandedOrRows.map((item) => item.merchantId);
+  } else if (expandedOrRows) {
+    nextIds = expandedMerchantIds.value.includes(row.merchantId)
+      ? expandedMerchantIds.value
+      : [...expandedMerchantIds.value, row.merchantId];
+  } else {
+    nextIds = expandedMerchantIds.value.filter((id) => id !== row.merchantId);
+  }
+  expandedMerchantIds.value = nextIds;
+  if (nextIds.includes(row.merchantId)) {
+    void fetchMerchantVenues(row.merchantId);
+  }
+}
+
+function toggleMerchantExpand(merchant: MerchantApplication): void {
+  const id = merchant.merchantId;
+  if (expandedMerchantIds.value.includes(id)) {
+    expandedMerchantIds.value = expandedMerchantIds.value.filter((item) => item !== id);
+  } else {
+    expandedMerchantIds.value = [...expandedMerchantIds.value, id];
+    void fetchMerchantVenues(id);
+  }
+}
+
+function goToVenueDetail(venue: VenueSummary): void {
+  void router.push({
+    name: 'admin-venue-detail',
+    params: { venueId: venue.venueId },
+    query: { merchantId: venue.merchantId },
+  });
 }
 
 function openActionDialog(row: MerchantApplication, mode: ActionMode): void {
@@ -132,8 +250,13 @@ async function submitAction(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  void fetchList();
+onMounted(async () => {
+  const focusMerchantId =
+    typeof route.query.merchantId === 'string' ? route.query.merchantId.trim() : '';
+  if (focusMerchantId) {
+    expandedMerchantIds.value = [focusMerchantId];
+  }
+  await fetchList();
 });
 </script>
 
@@ -141,14 +264,16 @@ onMounted(() => {
   <div class="admin-merchant-page">
     <section class="svp-card toolbar-card">
       <div>
-        <h1 class="page-heading">商家入驻与主体管理</h1>
-        <p class="page-subheading">审核用户提交的商家入驻申请，并对已通过商家执行启停管理</p>
+        <h1 class="page-heading">平台管理 · 商家与场馆管理</h1>
+        <p class="page-subheading">
+          审核商家入驻与启停管理，展开商家行或点击「旗下场馆」即可审核、监管其名下场馆
+        </p>
       </div>
 
       <div class="toolbar-actions">
         <el-select
           v-model="statusFilter"
-          placeholder="筛选状态"
+          placeholder="筛选商家状态"
           style="width: 168px"
           @change="handleFilterChange"
         >
@@ -164,49 +289,203 @@ onMounted(() => {
     </section>
 
     <section class="svp-card table-card">
-      <el-table v-loading="loading" :data="items" stripe style="width: 100%">
-        <el-table-column prop="merchantId" label="商家 ID" width="190">
+      <el-table
+        v-loading="loading"
+        :data="items"
+        row-key="merchantId"
+        :expand-row-keys="expandedMerchantIds"
+        stripe
+        style="width: 100%"
+        @expand-change="handleExpandChange"
+      >
+        <el-table-column type="expand">
           <template #default="{ row }">
-            <span class="mono-text">{{ row.merchantId }}</span>
+            <div class="nested-venues-panel">
+              <div class="nested-header">
+                <div class="nested-title">
+                  <span>{{ row.businessName }} · 旗下场馆</span>
+                  <span class="nested-count">
+                    （共 {{ (merchantVenuesMap[row.merchantId] ?? []).length }} 家）
+                  </span>
+                </div>
+                <el-button
+                  link
+                  type="primary"
+                  :icon="Refresh"
+                  :loading="Boolean(merchantVenuesLoading[row.merchantId])"
+                  @click="fetchMerchantVenues(row.merchantId)"
+                >
+                  刷新场馆
+                </el-button>
+              </div>
+
+              <div
+                v-loading="Boolean(merchantVenuesLoading[row.merchantId])"
+                class="nested-table-wrap"
+              >
+                <div
+                  v-if="
+                    !merchantVenuesLoading[row.merchantId] &&
+                    (merchantVenuesMap[row.merchantId] ?? []).length === 0
+                  "
+                  class="nested-empty"
+                >
+                  {{
+                    hasVenueSection(row.merchantStatus as MerchantStatus)
+                      ? '该商家暂未创建任何场馆'
+                      : '该商家尚未通过入驻审核，暂无场馆'
+                  }}
+                </div>
+
+                <el-table
+                  v-else
+                  :data="merchantVenuesMap[row.merchantId] ?? []"
+                  size="small"
+                  border
+                  style="width: 100%"
+                >
+                  <el-table-column label="场馆名称与地址" min-width="210">
+                    <template #default="{ row: venue }">
+                      <div class="venue-main">
+                        <button
+                          type="button"
+                          class="venue-name-link"
+                          @click="goToVenueDetail(venue as VenueSummary)"
+                        >
+                          {{ venue.venueName }}
+                        </button>
+                        <div class="venue-addr">
+                          {{ formatLocation(venue as VenueSummary) }} · {{ venue.address }}
+                        </div>
+                      </div>
+                    </template>
+                  </el-table-column>
+
+                  <el-table-column label="运动项目" min-width="150">
+                    <template #default="{ row: venue }">
+                      <div class="sport-tags">
+                        <el-tag
+                          v-for="sport in venue.sportTypes"
+                          :key="sport"
+                          size="small"
+                          effect="plain"
+                        >
+                          {{ formatSportLabel(sport as SportType) }}
+                        </el-tag>
+                      </div>
+                    </template>
+                  </el-table-column>
+
+                  <el-table-column label="审核状态" width="100">
+                    <template #default="{ row: venue }">
+                      <el-tag
+                        size="small"
+                        :type="
+                          venueReviewStatusMeta[venue.reviewStatus as VenueReviewStatus]?.type ??
+                          'info'
+                        "
+                        effect="light"
+                      >
+                        {{
+                          venueReviewStatusMeta[venue.reviewStatus as VenueReviewStatus]?.label ??
+                          venue.reviewStatus
+                        }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
+
+                  <el-table-column label="运营状态" width="120">
+                    <template #default="{ row: venue }">
+                      <el-tag
+                        size="small"
+                        :type="venueStatusMeta[venue.venueStatus as VenueStatus]?.type ?? 'info'"
+                        effect="light"
+                      >
+                        {{
+                          venueStatusMeta[venue.venueStatus as VenueStatus]?.label ??
+                          venue.venueStatus
+                        }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
+
+                  <el-table-column label="操作" width="115" align="right">
+                    <template #default="{ row: venue }">
+                      <el-button
+                        type="primary"
+                        size="small"
+                        plain
+                        @click="goToVenueDetail(venue as VenueSummary)"
+                      >
+                        场馆管理
+                      </el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </div>
           </template>
         </el-table-column>
 
-        <el-table-column prop="businessName" label="经营主体名称" min-width="180" />
-        <el-table-column prop="contactName" label="联系人" width="110" />
-
-        <el-table-column prop="contactPhone" label="联系手机" width="130">
+        <el-table-column label="经营主体" min-width="200">
           <template #default="{ row }">
-            <span class="mono-text">{{ row.contactPhone }}</span>
+            <div class="merchant-main">
+              <div class="merchant-name">{{ row.businessName }}</div>
+              <div class="merchant-sub mono-text">ID: {{ row.merchantId }}</div>
+            </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" width="110">
+        <el-table-column label="联系人" min-width="150">
           <template #default="{ row }">
-            <el-tag
-              size="small"
-              :type="statusMeta[row.merchantStatus as MerchantStatus]?.type ?? 'info'"
-              effect="light"
-            >
-              {{ statusMeta[row.merchantStatus as MerchantStatus]?.label ?? row.merchantStatus }}
-            </el-tag>
+            <div class="merchant-main">
+              <div>{{ row.contactName }}</div>
+              <div class="merchant-sub mono-text">{{ row.contactPhone }}</div>
+            </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="审核/状态说明" min-width="180" show-overflow-tooltip>
+        <el-table-column label="状态" width="160">
           <template #default="{ row }">
-            <span>{{ row.reviewReason || '-' }}</span>
+            <div class="status-cell">
+              <el-tag
+                size="small"
+                :type="statusMeta[row.merchantStatus as MerchantStatus]?.type ?? 'info'"
+                effect="light"
+              >
+                {{ statusMeta[row.merchantStatus as MerchantStatus]?.label ?? row.merchantStatus }}
+              </el-tag>
+              <el-tag
+                v-if="(pendingVenueCounts[row.merchantId] ?? 0) > 0"
+                size="small"
+                type="warning"
+                effect="plain"
+              >
+                待审场馆 {{ pendingVenueCounts[row.merchantId] }}
+              </el-tag>
+            </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="更新时间" width="175">
+        <el-table-column label="审核/状态说明" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="time-text">{{ formatDateTime(row.updatedAt) }}</span>
+            <span class="reason-text">{{ row.reviewReason || '-' }}</span>
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="210" align="right">
           <template #default="{ row }">
             <div class="row-actions">
+              <el-button
+                v-if="hasVenueSection(row.merchantStatus as MerchantStatus)"
+                size="small"
+                type="primary"
+                plain
+                @click="toggleMerchantExpand(row as MerchantApplication)"
+              >
+                {{ expandedMerchantIds.includes(row.merchantId) ? '收起场馆' : '旗下场馆' }}
+              </el-button>
+
               <template v-if="row.merchantStatus === 'PENDING'">
                 <el-button
                   link
@@ -241,7 +520,6 @@ onMounted(() => {
                   恢复启用
                 </el-button>
               </template>
-              <span v-else class="no-action">-</span>
             </div>
           </template>
         </el-table-column>
@@ -355,16 +633,113 @@ onMounted(() => {
   padding: 16px 20px;
 }
 
+.merchant-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.merchant-name {
+  font-weight: 600;
+  color: var(--svp-text-primary);
+}
+
+.merchant-sub {
+  font-size: 12px;
+  color: var(--svp-text-muted);
+}
+
+.status-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reason-text {
+  font-size: 13px;
+  color: var(--svp-text-secondary);
+}
+
 .row-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
 }
 
-.no-action,
-.time-text {
-  font-size: 12.5px;
+.nested-venues-panel {
+  padding: 14px 20px 18px;
+  background-color: var(--svp-bg-subtle);
+  border-radius: var(--svp-radius-md);
+  margin: 4px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nested-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nested-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--svp-text-primary);
+}
+
+.nested-count {
+  font-weight: 400;
   color: var(--svp-text-muted);
+}
+
+.nested-table-wrap {
+  min-height: 44px;
+}
+
+.nested-empty {
+  padding: 14px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--svp-text-muted);
+  background: var(--svp-bg-card);
+  border: 1px dashed var(--svp-border);
+  border-radius: var(--svp-radius-sm);
+}
+
+.venue-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.venue-name-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--svp-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.venue-name-link:hover {
+  text-decoration: underline;
+}
+
+.venue-addr {
+  font-size: 12px;
+  color: var(--svp-text-muted);
+}
+
+.sport-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .pagination-wrap {

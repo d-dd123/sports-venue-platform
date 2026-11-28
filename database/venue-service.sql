@@ -53,15 +53,14 @@ CREATE TABLE IF NOT EXISTS `venue_sport_type` (
 CREATE TABLE IF NOT EXISTS `court` (
   `court_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局场地ID，主键',
   `venue_id` BIGINT UNSIGNED NOT NULL COMMENT '本服务逻辑引用 sports_venue_venue_db.venue.venue_id（venue-service），本地事务校验场馆归属',
-  `court_code` VARCHAR(48) NOT NULL COMMENT '场馆内场地编号',
-  `court_name` VARCHAR(120) NOT NULL COMMENT '场地名称',
+  `court_code` VARCHAR(48) NOT NULL COMMENT '场馆内场地编号（同场馆同运动类型下唯一）',
   `sport_type` VARCHAR(48) NOT NULL COMMENT '运动类型编码',
   `court_status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '场地状态：ACTIVE/DISABLED',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   PRIMARY KEY (`court_id`),
-  UNIQUE KEY `uk_court_venue_code` (`venue_id`, `court_code`),
+  UNIQUE KEY `uk_court_venue_sport_code` (`venue_id`, `sport_type`, `court_code`),
   CONSTRAINT `chk_court_sport_type` CHECK (`sport_type` IN ('BADMINTON', 'BASKETBALL', 'FOOTBALL', 'TENNIS', 'TABLE_TENNIS', 'SWIMMING', 'FITNESS', 'OTHER')),
   CONSTRAINT `chk_court_status` CHECK (`court_status` IN ('ACTIVE', 'DISABLED'))
 ) ENGINE=InnoDB COMMENT='场馆内可预约的运动场地';

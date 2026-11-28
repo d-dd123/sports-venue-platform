@@ -41,6 +41,7 @@ export const venueApi = {
   listAdminVenues(params?: {
     page?: number;
     pageSize?: number;
+    merchantId?: string;
     reviewStatus?: VenueReviewStatus | '';
     venueStatus?: VenueStatus | '';
   }): Promise<PageResult<VenueSummary>> {
@@ -48,6 +49,7 @@ export const venueApi = {
       params: {
         page: params?.page ?? 1,
         pageSize: params?.pageSize ?? 20,
+        merchantId: params?.merchantId || undefined,
         reviewStatus: params?.reviewStatus || undefined,
         venueStatus: params?.venueStatus || undefined,
       },

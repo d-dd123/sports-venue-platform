@@ -59,11 +59,31 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'merchant/venues/:venueId',
+        name: 'merchant-venue-detail',
+        component: () => import('@/views/merchant/MerchantVenueDetailView.vue'),
+        meta: {
+          title: '场馆与场地管理',
+          requiresAuth: true,
+          roles: ['MERCHANT'],
+        },
+      },
+      {
         path: 'admin',
         name: 'admin',
-        component: () => import('@/views/admin/AdminView.vue'),
+        component: () => import('@/views/admin/AdminMerchantView.vue'),
         meta: {
           title: '平台管理',
+          requiresAuth: true,
+          roles: ['PLATFORM_ADMIN'],
+        },
+      },
+      {
+        path: 'admin/venues/:venueId',
+        name: 'admin-venue-detail',
+        component: () => import('@/views/admin/AdminVenueDetailView.vue'),
+        meta: {
+          title: '场馆详情与监管',
           requiresAuth: true,
           roles: ['PLATFORM_ADMIN'],
         },
