@@ -49,6 +49,24 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'venues',
+        name: 'venues',
+        component: () => import('@/views/venue/VenueDiscoveryView.vue'),
+        meta: {
+          title: '场馆发现',
+          requiresAuth: true,
+        },
+      },
+      {
+        path: 'venues/:venueId',
+        name: 'venue-detail',
+        component: () => import('@/views/venue/VenueDiscoveryDetailView.vue'),
+        meta: {
+          title: '场馆详情',
+          requiresAuth: true,
+        },
+      },
+      {
         path: 'merchant',
         name: 'merchant',
         component: () => import('@/views/merchant/MerchantVenueView.vue'),

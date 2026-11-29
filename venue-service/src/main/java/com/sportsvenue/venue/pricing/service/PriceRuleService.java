@@ -112,6 +112,53 @@ public class PriceRuleService {
     }
 
     /**
+     * 查询场馆在场馆发现详情页可见的有效价格规则（内部只读复用）。
+     */
+    public List<PriceRuleItem> listPriceRulesForDiscovery(
+            Long venueId,
+            LocalDate fromDate,
+            Set<Long> activeCourtIds
+    ) {
+        try {
+            List<PriceRuleEntity> entities = priceRuleMapper.selectList(
+                    Wrappers.lambdaQuery(PriceRuleEntity.class)
+                            .eq(PriceRuleEntity::getVenueId, venueId)
+            );
+            return filterAndSortForDiscovery(entities, fromDate, activeCourtIds);
+        } catch (DataAccessException exception) {
+            log.error("查询公开价格规则失败，venueId={}，错误类型={}",
+                    venueId, exception.getClass().getSimpleName());
+            throw new PriceRuleServiceUnavailableException("价格规则服务暂不可用");
+        }
+    }
+
+    /**
+     * 过滤过期特殊日期价格与已停用场地专属价格，并按统一显示顺序排列。
+     */
+    public static List<PriceRuleItem> filterAndSortForDiscovery(
+            List<PriceRuleEntity> entities,
+            LocalDate fromDate,
+            Set<Long> activeCourtIds
+    ) {
+        Set<Long> validCourtIds = activeCourtIds == null ? Set.of() : activeCourtIds;
+        return entities.stream()
+                .filter(rule -> {
+                    if (CalendarScope.SPECIAL_DATE.equals(rule.getCalendarScope())) {
+                        if (rule.getBusinessDate() == null || rule.getBusinessDate().isBefore(fromDate)) {
+                            return false;
+                        }
+                    }
+                    if (PriceScope.COURT.equals(rule.getPriceScope())) {
+                        return rule.getCourtId() != null && validCourtIds.contains(rule.getCourtId());
+                    }
+                    return true;
+                })
+                .sorted(DISPLAY_COMPARATOR)
+                .map(PriceRuleItem::from)
+                .toList();
+    }
+
+    /**
      * 新增价格规则：同维度下存在重叠时段时自动拆分覆盖旧区间并合并相邻同价区间。
      */
     @Transactional(rollbackFor = Exception.class)

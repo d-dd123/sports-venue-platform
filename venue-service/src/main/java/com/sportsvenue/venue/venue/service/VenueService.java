@@ -553,6 +553,20 @@ public class VenueService {
         return entity;
     }
 
+    /**
+     * 将场馆实体转换为场馆摘要响应（内部只读复用）。
+     */
+    public VenueSummary toVenueSummary(VenueEntity entity) {
+        return toSingleVenueSummary(entity);
+    }
+
+    /**
+     * 将场馆分页实体结果转换为场馆摘要分页响应（内部只读复用）。
+     */
+    public PageResult<VenueSummary> buildVenueSummaryPage(Page<VenueEntity> pageResult) {
+        return toVenueSummaryPage(pageResult);
+    }
+
     private VenueSummary loadRequiredVenueSummary(Long venueId) {
         VenueEntity entity = venueMapper.selectById(venueId);
         if (entity == null) {

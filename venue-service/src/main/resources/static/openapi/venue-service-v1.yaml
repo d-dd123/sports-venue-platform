@@ -3,8 +3,8 @@ info:
   title: 运动场馆商家与场馆服务接口
   version: 1.0.0
   description: |
-    venue-service 唯一 HTTP 接口契约，涵盖商家入驻与审核、商家场馆/场地/排期/定价管理、平台审核与上下架以及公开场馆发现，供 Apifox 导入。
-    所有请求经网关认证后透传 X-User-* 上下文；公开场馆发现接口无需登录。所有有响应体的成功和失败响应均遵循统一 ApiResult 格式（code、message、data）。
+    venue-service 唯一 HTTP 接口契约，涵盖商家入驻与审核、商家场馆/场地/排期/定价管理、平台审核与上下架以及场馆发现，供 Apifox 导入。
+    所有请求均需用户登录并经网关认证后透传 X-User-* 上下文。所有有响应体的成功和失败响应均遵循统一 ApiResult 格式（code、message、data）。
   x-contract-status: baseline-v1.0
 servers:
   - url: http://localhost:8082
@@ -188,9 +188,12 @@ paths:
     get:
       tags: [公开场馆发现]
       operationId: listPublicVenues
-      summary: 公开查询已审核且已上架的场馆列表
-      description: 未登录访客与普通用户均可调用；仅返回 review_status=APPROVED 且 venue_status IN (OPEN, PAUSED) 的场馆。
-      security: []
+      summary: 查询已审核且已上架的场馆列表
+      description: |
+        已登录用户均可调用；仅返回 review_status=APPROVED、venue_status IN (OPEN, PAUSED) 且所属商家为 ACTIVE 的场馆。
+        默认按 OPEN 优先于 PAUSED、同状态按创建时间倒序排列；city、district 与 keyword 均支持包含匹配。
+      security:
+        - userBearerAuth: []
       x-requirement-ids: [DIS-001]
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -205,15 +208,21 @@ paths:
         - name: district
           in: query
           schema: { type: string, maxLength: 64 }
+        - name: keyword
+          in: query
+          description: 场馆名称关键字（模糊包含匹配）
+          schema: { type: string, maxLength: 120 }
       responses:
         '200':
-          description: 公开场馆分页列表
+          description: 已上架场馆分页列表
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/VenuePageSuccess'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/Unavailable'
     post:
@@ -275,9 +284,13 @@ paths:
     get:
       tags: [公开场馆发现]
       operationId: getPublicVenueDetail
-      summary: 查询公开场馆详情
-      description: 返回已审核且未下架场馆的基础信息、有效场地列表、常规与特殊营业排期及价格规则。
-      security: []
+      summary: 查询已上架场馆详情
+      description: |
+        已登录用户均可调用；仅返回 review_status=APPROVED、venue_status IN (OPEN, PAUSED) 且所属商家为 ACTIVE 的场馆详情。
+        详情包含场馆基础信息、ACTIVE 启用中场地列表、常规星期营业排期、场馆当地今日及未来特殊日期排期，以及有效分时价格规则（过滤过期特殊日期价与已停用场地专属价）。
+        不满足可见条件或场馆不存在时统一返回 404。
+      security:
+        - userBearerAuth: []
       x-requirement-ids: [DIS-002]
       parameters:
         - $ref: '#/components/parameters/VenueId'
@@ -288,6 +301,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicVenueDetailSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '503':

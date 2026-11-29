@@ -77,6 +77,27 @@ public class CourtService {
     }
 
     /**
+     * 查询指定场馆下的全部启用中场地，供场馆发现详情展示（内部只读复用）。
+     */
+    public List<CourtSummary> listActiveCourtsForDiscovery(Long venueId) {
+        try {
+            return courtMapper.selectList(
+                            Wrappers.lambdaQuery(CourtEntity.class)
+                                    .eq(CourtEntity::getVenueId, venueId)
+                                    .eq(CourtEntity::getCourtStatus, CourtStatus.ACTIVE)
+                    )
+                    .stream()
+                    .sorted(COURT_DISPLAY_COMPARATOR)
+                    .map(CourtSummary::from)
+                    .toList();
+        } catch (DataAccessException exception) {
+            log.error("查询公开可用场地失败，venueId={}，错误类型={}",
+                    venueId, exception.getClass().getSimpleName());
+            throw new CourtServiceUnavailableException("场地服务暂不可用");
+        }
+    }
+
+    /**
      * 为场馆新增场地：服务端按 (venueId, sportType) 自动生成 01、02... 递增编号。
      */
     @Transactional(rollbackFor = Exception.class)

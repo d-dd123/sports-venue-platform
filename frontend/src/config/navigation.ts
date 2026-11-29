@@ -42,8 +42,8 @@ export const navigationGroups: NavGroupConfig[] = [
         label: '场馆发现',
         path: '/venues',
         icon: 'OfficeBuilding',
-        status: 'planned',
-        description: '按运动类型与城市区域浏览已上架场馆、场地与价格规则',
+        status: 'active',
+        description: '按运动项目、城市区域与场馆名称浏览已上架场馆、场地、排期与分时价格',
       },
       {
         id: 'bookings',

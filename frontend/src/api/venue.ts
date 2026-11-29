@@ -1,4 +1,5 @@
 import { httpClient } from '@/api/http';
+import type { PublicVenueDetail, PublicVenueQueryParams } from '@/types/discovery';
 import type { PageResult } from '@/types/merchant';
 import type {
   VenueForceOfflineRequest,
@@ -12,6 +13,25 @@ import type {
 } from '@/types/venue';
 
 export const venueApi = {
+  /** 场馆发现：分页查询已审核且已上架的场馆列表 */
+  listPublicVenues(params?: PublicVenueQueryParams): Promise<PageResult<VenueSummary>> {
+    return httpClient.get<PageResult<VenueSummary>>('/api/venues', {
+      params: {
+        page: params?.page ?? 1,
+        pageSize: params?.pageSize ?? 20,
+        sportType: params?.sportType || undefined,
+        city: params?.city?.trim() || undefined,
+        district: params?.district?.trim() || undefined,
+        keyword: params?.keyword?.trim() || undefined,
+      },
+    });
+  },
+
+  /** 场馆发现：查询可见场馆详情（场地、营业时间与价格规则） */
+  getPublicVenueDetail(venueId: string): Promise<PublicVenueDetail> {
+    return httpClient.get<PublicVenueDetail>(`/api/venues/${venueId}`);
+  },
+
   /** 商家新增场馆（HTTP 201） */
   createVenue(payload: VenueUpsertRequest): Promise<VenueSummary> {
     return httpClient.post<VenueSummary>('/api/venues', payload);

@@ -74,6 +74,40 @@ public class ScheduleService {
     }
 
     /**
+     * 查询场馆常规星期营业排期，供场馆发现详情展示（内部只读复用）。
+     */
+    public List<ScheduleRuleItem> listSchedulesForDiscovery(Long venueId) {
+        try {
+            return loadOrderedSchedules(venueId);
+        } catch (DataAccessException exception) {
+            log.error("查询公开常规营业排期失败，venueId={}，错误类型={}",
+                    venueId, exception.getClass().getSimpleName());
+            throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
+        }
+    }
+
+    /**
+     * 查询场馆当日及未来特殊日期规则，供场馆发现详情展示（内部只读复用）。
+     */
+    public List<SpecialDateRuleItem> listUpcomingSpecialDatesForDiscovery(Long venueId, LocalDate fromDate) {
+        try {
+            return specialDateRuleMapper.selectList(
+                            Wrappers.lambdaQuery(SpecialDateRuleEntity.class)
+                                    .eq(SpecialDateRuleEntity::getVenueId, venueId)
+                                    .ge(SpecialDateRuleEntity::getBusinessDate, fromDate)
+                                    .orderByAsc(SpecialDateRuleEntity::getBusinessDate)
+                    )
+                    .stream()
+                    .map(SpecialDateRuleItem::from)
+                    .toList();
+        } catch (DataAccessException exception) {
+            log.error("查询公开特殊日期规则失败，venueId={}，错误类型={}",
+                    venueId, exception.getClass().getSimpleName());
+            throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
+        }
+    }
+
+    /**
      * 整周覆盖保存场馆常规营业排期（必须一次提交完整周一至周日 7 天配置）。
      */
     @Transactional(rollbackFor = Exception.class)
