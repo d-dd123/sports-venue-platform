@@ -6,6 +6,7 @@ import { ArrowDown, ArrowLeft, Edit, Location, Phone, Plus, Refresh } from '@ele
 import { courtApi } from '@/api/court';
 import { venueApi } from '@/api/venue';
 import VenueFormDialog from '@/components/merchant/VenueFormDialog.vue';
+import VenuePricingPanel from '@/components/pricing/VenuePricingPanel.vue';
 import VenueSchedulePanel from '@/components/schedule/VenueSchedulePanel.vue';
 import { isApiRequestError } from '@/types/api';
 import {
@@ -39,7 +40,7 @@ const courts = ref<CourtSummary[]>([]);
 
 const activeSportTab = ref<string>('ALL');
 const statusFilter = ref<CourtStatus | 'ALL'>('ALL');
-const activeWorkspaceTab = ref<'courts' | 'schedules'>('courts');
+const activeWorkspaceTab = ref<'courts' | 'schedules' | 'pricing'>('courts');
 
 const venueEditDialogVisible = ref(false);
 
@@ -648,6 +649,10 @@ onMounted(() => {
 
       <el-tab-pane label="营业排期" name="schedules" lazy>
         <VenueSchedulePanel v-if="venue" :venue="venue" />
+      </el-tab-pane>
+
+      <el-tab-pane label="价格规则" name="pricing" lazy>
+        <VenuePricingPanel v-if="venue" :venue="venue" :courts="courts" />
       </el-tab-pane>
     </el-tabs>
 

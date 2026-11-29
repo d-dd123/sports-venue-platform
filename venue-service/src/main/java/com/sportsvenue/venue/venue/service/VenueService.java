@@ -68,7 +68,7 @@ public class VenueService {
     private final MerchantMapper merchantMapper;
     private final UserMembershipClient userMembershipClient;
     private final VenueAuditService auditService;
-    private final VenueSportTypeUsageChecker sportTypeUsageChecker;
+    private final List<VenueSportTypeUsageChecker> sportTypeUsageCheckers;
 
     public VenueService(
             VenueMapper venueMapper,
@@ -76,14 +76,14 @@ public class VenueService {
             MerchantMapper merchantMapper,
             UserMembershipClient userMembershipClient,
             VenueAuditService auditService,
-            VenueSportTypeUsageChecker sportTypeUsageChecker
+            List<VenueSportTypeUsageChecker> sportTypeUsageCheckers
     ) {
         this.venueMapper = venueMapper;
         this.venueSportTypeMapper = venueSportTypeMapper;
         this.merchantMapper = merchantMapper;
         this.userMembershipClient = userMembershipClient;
         this.auditService = auditService;
-        this.sportTypeUsageChecker = sportTypeUsageChecker;
+        this.sportTypeUsageCheckers = sportTypeUsageCheckers;
     }
 
     /**
@@ -166,13 +166,16 @@ public class VenueService {
                 Set<String> removed = new HashSet<>(existingSportTypes);
                 removed.removeAll(targetSet);
                 if (!removed.isEmpty()) {
-                    Set<String> usedRemoved = sportTypeUsageChecker.findUsedSportTypes(venueId, removed);
+                    Set<String> usedRemoved = new HashSet<>();
+                    for (VenueSportTypeUsageChecker checker : sportTypeUsageCheckers) {
+                        usedRemoved.addAll(checker.findUsedSportTypes(venueId, removed));
+                    }
                     if (!usedRemoved.isEmpty()) {
                         List<String> orderedUsed = SportType.ORDERED_ALL.stream()
                                 .filter(usedRemoved::contains)
                                 .toList();
                         throw new VenueStateConflictException(
-                                "以下运动类型下仍存在场地，请先调整对应场地后再移除: " + String.join("、", orderedUsed)
+                                "以下运动类型仍被场地或价格规则引用，请先调整对应配置后再移除: " + String.join("、", orderedUsed)
                         );
                     }
                 }

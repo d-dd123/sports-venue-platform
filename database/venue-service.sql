@@ -102,8 +102,9 @@ CREATE TABLE IF NOT EXISTS `special_date_rule` (
 CREATE TABLE IF NOT EXISTS `price_rule` (
   `price_rule_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的价格规则ID，主键',
   `venue_id` BIGINT UNSIGNED NOT NULL COMMENT '本服务逻辑引用 sports_venue_venue_db.venue.venue_id（venue-service）',
-  `price_scope` VARCHAR(16) NOT NULL COMMENT '价格范围：VENUE_DEFAULT/COURT',
-  `court_id` BIGINT UNSIGNED NULL COMMENT 'COURT 价格时逻辑引用 sports_venue_venue_db.court.court_id（venue-service）；VENUE_DEFAULT 时必须 NULL',
+  `price_scope` VARCHAR(16) NOT NULL COMMENT '价格范围：SPORT_TYPE/COURT',
+  `sport_type` VARCHAR(48) NULL COMMENT 'SPORT_TYPE 价格时填运动类型编码；COURT 价格时必须 NULL',
+  `court_id` BIGINT UNSIGNED NULL COMMENT 'COURT 价格时逻辑引用 sports_venue_venue_db.court.court_id（venue-service）；SPORT_TYPE 时必须 NULL',
   `calendar_scope` VARCHAR(16) NOT NULL COMMENT '日期维度：WEEKLY/SPECIAL_DATE',
   `weekday` TINYINT UNSIGNED NULL COMMENT 'WEEKLY 时 ISO 星期1..7；SPECIAL_DATE 时 NULL',
   `business_date` DATE NULL COMMENT 'SPECIAL_DATE 时场馆本地日期；WEEKLY 时 NULL',
@@ -115,10 +116,10 @@ CREATE TABLE IF NOT EXISTS `price_rule` (
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   PRIMARY KEY (`price_rule_id`),
   KEY `idx_price_venue` (`venue_id`),
-  CONSTRAINT `chk_price_scope` CHECK ((`price_scope` = 'VENUE_DEFAULT' AND `court_id` IS NULL) OR (`price_scope` = 'COURT' AND `court_id` IS NOT NULL)),
+  CONSTRAINT `chk_price_scope` CHECK ((`price_scope` = 'SPORT_TYPE' AND `sport_type` IS NOT NULL AND `sport_type` IN ('BADMINTON', 'BASKETBALL', 'FOOTBALL', 'TENNIS', 'TABLE_TENNIS', 'SWIMMING', 'FITNESS', 'OTHER') AND `court_id` IS NULL) OR (`price_scope` = 'COURT' AND `court_id` IS NOT NULL AND `sport_type` IS NULL)),
   CONSTRAINT `chk_price_calendar` CHECK ((`calendar_scope` = 'WEEKLY' AND `weekday` IS NOT NULL AND `weekday` BETWEEN 1 AND 7 AND `business_date` IS NULL) OR (`calendar_scope` = 'SPECIAL_DATE' AND `weekday` IS NULL AND `business_date` IS NOT NULL)),
   CONSTRAINT `chk_price_amount` CHECK (`amount` >= 0.00)
-) ENGINE=InnoDB COMMENT='场馆默认价与场地专属分时价格规则（改价直接更新原行，历史订单保留价格快照）';
+) ENGINE=InnoDB COMMENT='运动项目默认价与场地专属分时价格规则（同维度重叠自动拆分合并，历史订单保留价格快照）';
 
 CREATE TABLE IF NOT EXISTS `venue_audit_log` (
   `audit_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局审计ID，主键',

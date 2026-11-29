@@ -281,6 +281,19 @@ public class CourtService {
         return entity;
     }
 
+    /**
+     * 校验指定场地属于该场馆并返回实体，供价格规则等子域复用。
+     */
+    public CourtEntity requireCourtInVenue(Long venueId, Long courtId) {
+        try {
+            return loadRequiredCourtEntity(venueId, courtId);
+        } catch (DataAccessException exception) {
+            log.error("校验场地归属失败，venueId={}，courtId={}，错误类型={}",
+                    venueId, courtId, exception.getClass().getSimpleName());
+            throw new CourtServiceUnavailableException("场地服务暂不可用");
+        }
+    }
+
     private CourtSummary loadRequiredCourtSummary(Long venueId, Long courtId) {
         CourtEntity entity = courtMapper.selectOne(
                 Wrappers.lambdaQuery(CourtEntity.class)

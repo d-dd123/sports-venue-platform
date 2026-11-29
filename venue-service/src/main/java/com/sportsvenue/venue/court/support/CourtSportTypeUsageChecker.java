@@ -22,6 +22,7 @@ public class CourtSportTypeUsageChecker implements VenueSportTypeUsageChecker {
         this.courtMapper = courtMapper;
     }
 
+    //返回仍被引用的运动类型子集
     @Override
     public Set<String> findUsedSportTypes(Long venueId, Set<String> candidateSportTypes) {
         if (candidateSportTypes == null || candidateSportTypes.isEmpty()) {

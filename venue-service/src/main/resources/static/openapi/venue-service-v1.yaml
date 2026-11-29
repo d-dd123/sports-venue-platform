@@ -824,11 +824,20 @@ paths:
       tags: [商家场馆管理]
       operationId: listVenuePriceRules
       summary: 查询场馆全部价格规则
+      description: 所属商家（MERCHANT）或平台管理员（PLATFORM_ADMIN）均可调用，支持可选 priceScope / calendarScope 筛选；FORCED_OFFLINE 场馆仍可读。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-007]
       parameters:
         - $ref: '#/components/parameters/VenueId'
+        - name: priceScope
+          in: query
+          schema:
+            $ref: '#/components/schemas/PriceScope'
+        - name: calendarScope
+          in: query
+          schema:
+            $ref: '#/components/schemas/CalendarScope'
       responses:
         '200':
           description: 价格规则列表
@@ -836,6 +845,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PriceRuleListSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -847,8 +858,11 @@ paths:
     post:
       tags: [商家场馆管理]
       operationId: createPriceRule
-      summary: 新增场馆或场地价格规则
-      description: 保存时校验同一范围（VENUE_DEFAULT 或指定 COURT）与同一日期维度（WEEKLY 同星期或 SPECIAL_DATE 同日期）的时间段不得重叠，冲突返回 409。
+      summary: 新增项目默认价或场地专属价格规则
+      description: |
+        仅所属 ACTIVE 商家可调用；FORCED_OFFLINE 场馆禁止写入（409）。
+        要求 startTime 与 endTime 整点对齐（HH:00）且 startTime < endTime；amount >= 0.00（最多 2 位小数）；SPECIAL_DATE 禁止设置早于场馆当地今日的历史日期。
+        同维度（同 priceScope + sportType/courtId + calendarScope + weekday/businessDate）下若存在时间段重叠，将在单事务内自动拆分覆盖旧区间并合并相邻同价区间。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-007]
@@ -862,7 +876,7 @@ paths:
               $ref: '#/components/schemas/PriceRuleUpsertRequest'
       responses:
         '201':
-          description: 价格规则已创建
+          description: 价格规则已创建（含自动拆分合并后的对应规则）
           content:
             application/json:
               schema:
@@ -885,6 +899,9 @@ paths:
       tags: [商家场馆管理]
       operationId: updatePriceRule
       summary: 修改价格规则
+      description: |
+        仅所属 ACTIVE 商家可调用；FORCED_OFFLINE 场馆禁止写入（409）。
+        支持调整价格范围、日期维度、时段或单价；若目标维度下存在其他重叠区间，将在单事务内自动拆分覆盖并合并相邻同价区间。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-007]
@@ -920,6 +937,7 @@ paths:
       tags: [商家场馆管理]
       operationId: deletePriceRule
       summary: 删除价格规则
+      description: 仅所属 ACTIVE 商家可调用；FORCED_OFFLINE 场馆禁止写入（409）。物理删除该规则行，不影响历史订单价格快照。
       security:
         - userBearerAuth: []
       x-requirement-ids: [VEN-007]
@@ -935,6 +953,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -1082,7 +1102,7 @@ components:
       enum: [ACTIVE, DISABLED]
     PriceScope:
       type: string
-      enum: [VENUE_DEFAULT, COURT]
+      enum: [SPORT_TYPE, COURT]
     CalendarScope:
       type: string
       enum: [WEEKLY, SPECIAL_DATE]
@@ -1298,6 +1318,7 @@ components:
       required: [priceScope, calendarScope, startTime, endTime, amount]
       properties:
         priceScope: { $ref: '#/components/schemas/PriceScope' }
+        sportType: { $ref: '#/components/schemas/SportType' }
         courtId: { $ref: '#/components/schemas/Id' }
         calendarScope: { $ref: '#/components/schemas/CalendarScope' }
         weekday: { type: integer, minimum: 1, maximum: 7 }
@@ -1312,6 +1333,7 @@ components:
         priceRuleId: { $ref: '#/components/schemas/Id' }
         venueId: { $ref: '#/components/schemas/Id' }
         priceScope: { $ref: '#/components/schemas/PriceScope' }
+        sportType: { $ref: '#/components/schemas/SportType' }
         courtId: { $ref: '#/components/schemas/Id' }
         calendarScope: { $ref: '#/components/schemas/CalendarScope' }
         weekday: { type: integer, minimum: 1, maximum: 7 }
