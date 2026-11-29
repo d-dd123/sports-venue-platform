@@ -14,6 +14,7 @@ import {
   Shop,
   SwitchButton,
   Tickets,
+  User,
 } from '@element-plus/icons-vue';
 import BrandLogo from '@/components/BrandLogo.vue';
 import { navigationGroups, type NavItemConfig } from '@/config/navigation';
@@ -34,6 +35,7 @@ const iconMap = {
   Tickets,
   Shop,
   Setting,
+  User,
 } as const;
 
 const visibleNavGroups = computed(() =>
@@ -56,8 +58,23 @@ const displayName = computed(() => authStore.user?.nickname || '已登录用户'
 
 const displayInitial = computed(() => Array.from(displayName.value)[0] || 'U');
 
+function matchesNavPath(itemPath: string, currentPath: string): boolean {
+  return currentPath === itemPath || currentPath.startsWith(`${itemPath}/`);
+}
+
 function isItemActive(item: NavItemConfig): boolean {
-  return route.path === item.path || route.path.startsWith(`${item.path}/`);
+  if (!matchesNavPath(item.path, route.path)) {
+    return false;
+  }
+  const hasMoreSpecificSibling = visibleNavGroups.value
+    .flatMap((group) => group.items)
+    .some(
+      (other) =>
+        other.path !== item.path &&
+        other.path.length > item.path.length &&
+        matchesNavPath(other.path, route.path),
+    );
+  return !hasMoreSpecificSibling;
 }
 
 function handleNavClick(item: NavItemConfig): void {

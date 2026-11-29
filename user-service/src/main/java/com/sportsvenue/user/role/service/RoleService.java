@@ -85,4 +85,52 @@ public class RoleService {
         }
         return true;
     }
+
+    /**
+     * 加行锁读取指定生效全局角色记录，供平台管理员授权/撤销并发保护使用。
+     */
+    public RoleEntity lockActiveRole(String roleCode) {
+        RoleEntity role = roleMapper.selectActiveRoleForUpdate(roleCode);
+        if (role == null) {
+            throw new RoleUnavailableException();
+        }
+        return role;
+    }
+
+    /**
+     * 撤销指定用户的全局角色分配。
+     *
+     * @return {@code true} 表示本次实际将 ACTIVE 角色撤销为 REVOKED；{@code false} 表示该用户原本未生效持有该角色
+     */
+    public boolean revokeActiveRole(Long userId, String roleCode) {
+        RoleEntity role = roleMapper.selectOne(
+                Wrappers.lambdaQuery(RoleEntity.class)
+                        .eq(RoleEntity::getRoleCode, roleCode)
+                        .eq(RoleEntity::getRoleStatus, RoleStatus.ACTIVE)
+        );
+        if (role == null) {
+            throw new RoleUnavailableException();
+        }
+
+        UserRoleEntity existing = userRoleMapper.selectOne(
+                Wrappers.lambdaQuery(UserRoleEntity.class)
+                        .eq(UserRoleEntity::getUserId, userId)
+                        .eq(UserRoleEntity::getRoleId, role.getRoleId())
+        );
+        if (existing == null || !RoleStatus.ASSIGNMENT_ACTIVE.equals(existing.getAssignmentStatus())) {
+            return false;
+        }
+
+        LocalDateTime nowUtc = LocalDateTime.now(clock);
+        LambdaUpdateWrapper<UserRoleEntity> revoke = Wrappers.lambdaUpdate(UserRoleEntity.class)
+                .eq(UserRoleEntity::getUserId, userId)
+                .eq(UserRoleEntity::getRoleId, role.getRoleId())
+                .eq(UserRoleEntity::getAssignmentStatus, RoleStatus.ASSIGNMENT_ACTIVE)
+                .set(UserRoleEntity::getAssignmentStatus, RoleStatus.ASSIGNMENT_REVOKED)
+                .set(UserRoleEntity::getRevokedAt, nowUtc);
+        if (userRoleMapper.update(null, revoke) != 1) {
+            throw new IllegalStateException("用户角色分配撤销失败");
+        }
+        return true;
+    }
 }

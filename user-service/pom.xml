@@ -54,11 +54,15 @@
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
 
-        <!-- MyBatis-Plus：Spring Boot 3 专用 starter -->
+        <!-- MyBatis-Plus：Spring Boot 3 专用 starter（版本由根 POM dependencyManagement 统一管理） -->
         <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
-            <version>3.5.12</version>
+        </dependency>
+
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-jsqlparser</artifactId>
         </dependency>
 
         <!-- JWT API -->

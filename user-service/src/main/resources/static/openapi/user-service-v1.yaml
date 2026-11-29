@@ -276,10 +276,15 @@ paths:
         - $ref: '#/components/parameters/PageSize'
         - name: phone
           in: query
+          description: 登录手机号关键字（支持 1 至 11 位数字包含匹配）
           schema:
-            $ref: '#/components/schemas/Phone'
+            type: string
+            minLength: 1
+            maxLength: 11
+            pattern: '^[0-9]{1,11}$'
         - name: nickname
           in: query
+          description: 用户昵称关键字（支持包含匹配）
           schema:
             type: string
             maxLength: 32
@@ -335,6 +340,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: 禁止停用本人账号或触发最后管理员保护冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiFailureResult'
         '503':
           $ref: '#/components/responses/AuthUnavailable'
 

@@ -4,7 +4,7 @@ export interface NavItemConfig {
   id: string;
   label: string;
   path: string;
-  icon: 'HomeFilled' | 'OfficeBuilding' | 'Calendar' | 'Tickets' | 'Shop' | 'Setting';
+  icon: 'HomeFilled' | 'OfficeBuilding' | 'Calendar' | 'Tickets' | 'Shop' | 'Setting' | 'User';
   status: 'active' | 'planned';
   description: string;
   roles?: RoleCode[];
@@ -77,11 +77,20 @@ export const navigationGroups: NavGroupConfig[] = [
       },
       {
         id: 'admin',
-        label: '平台管理',
+        label: '商家与场馆管理',
         path: '/admin',
         icon: 'Setting',
         status: 'active',
         description: '商家入驻审核、商家主体启停与场馆审核监管',
+        roles: ['PLATFORM_ADMIN'],
+      },
+      {
+        id: 'admin-users',
+        label: '用户管理',
+        path: '/admin/users',
+        icon: 'User',
+        status: 'active',
+        description: '检索平台用户账号、启停账号、修改昵称与授权管理员',
         roles: ['PLATFORM_ADMIN'],
       },
     ],

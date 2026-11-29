@@ -1,3 +1,4 @@
 com.sportsvenue.common.auth.config.AuthWebAutoConfiguration
 com.sportsvenue.common.auth.config.ServiceSecurityAutoConfiguration
+com.sportsvenue.common.mybatis.CommonMybatisPlusAutoConfiguration
 com.sportsvenue.common.web.CommonWebAutoConfiguration

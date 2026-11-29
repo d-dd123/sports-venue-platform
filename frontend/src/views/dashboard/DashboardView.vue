@@ -13,6 +13,7 @@ import {
   Shop,
   SwitchButton,
   Tickets,
+  User,
   WarningFilled,
 } from '@element-plus/icons-vue';
 import { merchantApi } from '@/api/merchant';
@@ -52,6 +53,7 @@ const iconMap = {
   Tickets,
   Shop,
   Setting,
+  User,
 } as const;
 
 const plannedModules = computed(() =>
