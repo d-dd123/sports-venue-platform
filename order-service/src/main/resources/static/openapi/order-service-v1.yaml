@@ -1,0 +1,696 @@
+openapi: 3.1.0
+info:
+  title: 运动场馆订单与支付服务接口
+  version: 1.0.0
+  description: |
+    order-service 唯一 HTTP 接口契约，涵盖服务间建单与状态反查、用户订单查询/模拟支付/未支付取消、商家订单分页查询与平台只读订单查询，供 Apifox 导入。
+    公开 /api/... 接口要求用户登录并经网关认证透传 X-User-* 上下文；内部 /internal/... 接口使用 X-Service-Key 鉴权并由网关封堵外网访问。
+    所有有响应体的成功和失败响应均遵循统一 ApiResult 格式（不含 traceId）。
+  x-contract-status: baseline-v1.0
+servers:
+  - url: http://localhost:8084
+    description: 本地 order-service
+  - url: http://localhost:8080
+    description: 本地 gateway-service 统一入口
+tags:
+  - name: 用户订单与支付
+  - name: 商家订单查询
+  - name: 平台订单查询
+  - name: 内部订单协作
+paths:
+  /internal/orders:
+    post:
+      tags: [内部订单协作]
+      operationId: createOrderInternal
+      summary: 服务间幂等创建待支付订单与逐片价格快照
+      description: |
+        仅受信任的下游微服务（booking-service）通过 X-Service-Key 调用。
+        - 建单时直接采信 booking-service 透传的 merchantIdSnapshot 与场馆/场地展示快照。
+        - 在本地事务内写入 orders（15 分钟 paymentDeadline）、order_price_snapshot（不可变逐片交易金额快照）及 order_idempotency（scope_type=CREATE, scope_id=bookingId）。
+        - 严格校验 slots 非空且逐片 unitAmount 之和等于 totalAmount；通过 orders.uk_orders_booking_id 保证一预约最多一单。
+        - 同 Idempotency-Key 同参数重试幂等返回原订单；同键不同参数返回 409。
+      security:
+        - serviceSharedSecretAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternalCreateOrderRequest'
+      responses:
+        '200':
+          description: 订单创建成功或幂等返回已有订单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDetailSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /internal/orders/by-booking/{bookingId}:
+    get:
+      tags: [内部订单协作]
+      operationId: getOrderByBookingIdInternal
+      summary: 按预约 ID 反查订单权威状态（供异常补偿收敛）
+      description: |
+        仅供 booking-service 在建单超时/状态待收敛时通过 X-Service-Key 调用，按 bookingId 查询订单是否存在及当前权威状态（PENDING_PAYMENT / PAID / CLOSED 及 closeReason）。
+      security:
+        - serviceSharedSecretAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: 对应预约的订单权威状态快照
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalOrderStatusSuccess'
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/orders/me:
+    get:
+      tags: [用户订单与支付]
+      operationId: listMyOrders
+      summary: 分页查询当前用户的订单列表
+      description: 仅返回当前登录用户本人的订单列表，按创建时间倒序分页。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ORD-001]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          description: 按订单状态筛选
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+      responses:
+        '200':
+          description: 当前用户订单分页结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderSummaryPageSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/orders/{orderId}:
+    get:
+      tags: [用户订单与支付]
+      operationId: getMyOrderDetail
+      summary: 查询本人订单详情（含逐片价格快照与支付尝试记录）
+      description: 仅订单归属用户本人可查询。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ORD-001]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: 订单详情、逐片价格快照与支付记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDetailSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/orders/{orderId}/pay:
+    post:
+      tags: [用户订单与支付]
+      operationId: payOrder
+      summary: 模拟支付待支付订单
+      description: |
+        仅订单归属用户本人可调用，需携带 Idempotency-Key。
+        - 本地事务内对 orders 行加锁校验：仅允许 PENDING_PAYMENT、支付金额严格等于 orders.total_amount 且当前 UTC 时间严格早于 payment_deadline。
+        - 支付成功：写入 payment_record（SUCCEEDED, successful_order_guard=orderId）、原子将订单置为 PAID，并同事务写入 OrderPaid 至 message_outbox 经 RocketMQ 5.x 投递给 booking-service 生效。
+        - 超时空窗期惰性关单：若请求到达时 now >= payment_deadline 且订单仍为 PENDING_PAYMENT，同事务记录 payment_record（LATE）拒绝支付，并将订单原子关闭为 CLOSED（close_reason=TIMEOUT）同时写入 OrderClosed 至 message_outbox，返回 409。
+        - 迟到/已关闭/金额不符：记录 payment_record（LATE 或 REJECTED）并返回 409，绝不重新激活已关闭订单。
+        - 同 Idempotency-Key 同参数重试幂等返回首次支付结果；同键异参数返回 409。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ORD-002, ORD-003]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayOrderRequest'
+      responses:
+        '200':
+          description: 支付成功（或幂等返回已有支付成功结果）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPaySuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/orders/{orderId}/cancel:
+    post:
+      tags: [用户订单与支付]
+      operationId: cancelOrder
+      summary: 取消未支付订单
+      description: |
+        仅订单归属用户本人可调用，需携带 Idempotency-Key。
+        - 仅 PENDING_PAYMENT 状态可取消：同事务原子更新订单为 CLOSED（close_reason=USER_CANCEL）并写入 OrderClosed 至 message_outbox，经 RocketMQ 5.x 通知 booking-service 删除占片。
+        - 若订单已为 PAID 或 CLOSED(TIMEOUT)，拒绝取消并返回 409（v1.0 不支持已支付退款）。
+        - 若同一订单已因 USER_CANCEL 关闭且同键重试，幂等返回结果。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ORD-004]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 订单已取消关闭
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDetailSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/merchant/orders:
+    get:
+      tags: [商家订单查询]
+      operationId: listMerchantOrders
+      summary: 分页查询当前商家授权范围内的历史与实时订单
+      description: |
+        需具备 MERCHANT 角色。order-service 先调用 user-service 内部接口批量取得当前账号 ACTIVE 的商家成员授权范围（含 OPERATE_AND_HISTORY / HISTORY_READ），再仅按 orders.merchant_id_snapshot 过滤，不跨库读取 venue_db。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [MER-ORD-001]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+        - name: venueId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: businessDate
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: 商家订单分页结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderSummaryPageSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/merchant/orders/{orderId}:
+    get:
+      tags: [商家订单查询]
+      operationId: getMerchantOrderDetail
+      summary: 查询当前商家授权范围内的单笔订单详情
+      description: 需具备 MERCHANT 角色且目标订单 merchant_id_snapshot 属于当前账号有效成员授权范围内。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [MER-ORD-001]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: 商家视角订单详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDetailSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/admin/orders:
+    get:
+      tags: [平台订单查询]
+      operationId: listAdminOrders
+      summary: 平台管理员分页只读查询全平台订单
+      description: 仅 PLATFORM_ADMIN 可调用；提供基础订单只读检索，不代替用户支付、取消或修改订单。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-ORD-001]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+        - name: orderNo
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: userId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: merchantId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: venueId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: businessDate
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: 平台订单分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderSummaryPageSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/admin/orders/{orderId}:
+    get:
+      tags: [平台订单查询]
+      operationId: getAdminOrderDetail
+      summary: 平台管理员只读查询单笔订单详情
+      description: 仅 PLATFORM_ADMIN 可调用。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [ADM-ORD-001]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: 平台视角订单详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDetailSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+components:
+  securitySchemes:
+    userBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 用户访问令牌（经网关验签透传）。商家查询需 MERCHANT 角色，平台查询需 PLATFORM_ADMIN 角色。
+    serviceSharedSecretAuth:
+      type: apiKey
+      in: header
+      name: X-Service-Key
+      description: 服务间内部共享密钥（仅允许下游微服务调用 /internal/**）。
+  parameters:
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    BookingId:
+      name: bookingId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 调用方生成的请求幂等标识（1～128 字符）。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+  responses:
+    BadRequest:
+      description: 请求参数无效或校验失败
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    Unauthorized:
+      description: 访问令牌无效或已失效
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    ServiceUnauthorized:
+      description: 服务间共享密钥缺失或无效
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    Forbidden:
+      description: 当前用户无权操作或查看该订单
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    NotFound:
+      description: 目标订单不存在
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    Conflict:
+      description: 订单状态冲突、已超时关闭、支付金额不匹配或幂等键冲突
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    Unavailable:
+      description: 下游依赖或持久化服务暂不可用
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+  schemas:
+    ApiResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+        message:
+          type: string
+        data: {}
+        details:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string }
+              code: { type: string }
+              message: { type: string }
+    ApiSuccessResult:
+      allOf:
+        - $ref: '#/components/schemas/ApiResult'
+        - type: object
+          properties:
+            code: { const: SUCCESS }
+    ApiFailureResult:
+      allOf:
+        - $ref: '#/components/schemas/ApiResult'
+        - type: object
+          properties:
+            code:
+              not: { const: SUCCESS }
+            data:
+              type: 'null'
+    Id:
+      type: string
+      pattern: '^[0-9]+$'
+      description: 无符号 64 位 ID，以十进制字符串传输。
+    SportType:
+      type: string
+      enum: [BADMINTON, BASKETBALL, FOOTBALL, TENNIS, TABLE_TENNIS, SWIMMING, FITNESS, OTHER]
+    OrderStatus:
+      type: string
+      enum: [PENDING_PAYMENT, PAID, CLOSED]
+    OrderCloseReason:
+      type: string
+      enum: [USER_CANCEL, TIMEOUT]
+    PaymentStatus:
+      type: string
+      enum: [SUCCEEDED, REJECTED, LATE]
+    InternalOrderSlotRequest:
+      type: object
+      required: [bookingSlotId, courtId, slotStartAtUtc, unitAmount]
+      properties:
+        bookingSlotId: { $ref: '#/components/schemas/Id' }
+        courtId: { $ref: '#/components/schemas/Id' }
+        slotStartAtUtc: { type: string, format: date-time }
+        unitAmount: { type: number, minimum: 0 }
+    InternalCreateOrderRequest:
+      type: object
+      required:
+        [bookingId, userId, venueId, courtId, merchantIdSnapshot, venueNameSnapshot, courtCodeSnapshot, sportTypeSnapshot, businessDate, venueZoneId, totalAmount, slots]
+      properties:
+        bookingId: { $ref: '#/components/schemas/Id' }
+        userId: { $ref: '#/components/schemas/Id' }
+        venueId: { $ref: '#/components/schemas/Id' }
+        courtId: { $ref: '#/components/schemas/Id' }
+        merchantIdSnapshot: { $ref: '#/components/schemas/Id' }
+        venueNameSnapshot: { type: string, minLength: 1, maxLength: 160 }
+        courtCodeSnapshot: { type: string, minLength: 1, maxLength: 48 }
+        sportTypeSnapshot: { $ref: '#/components/schemas/SportType' }
+        businessDate: { type: string, format: date }
+        venueZoneId: { type: string, minLength: 1, maxLength: 64 }
+        totalAmount: { type: number, minimum: 0 }
+        slots:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items: { $ref: '#/components/schemas/InternalOrderSlotRequest' }
+    InternalOrderStatusSnapshot:
+      type: object
+      required: [orderId, orderNo, bookingId, userId, orderStatus, paymentDeadline, totalAmount, createdAt]
+      properties:
+        orderId: { $ref: '#/components/schemas/Id' }
+        orderNo: { type: string }
+        bookingId: { $ref: '#/components/schemas/Id' }
+        userId: { $ref: '#/components/schemas/Id' }
+        orderStatus: { $ref: '#/components/schemas/OrderStatus' }
+        closeReason:
+          anyOf:
+            - $ref: '#/components/schemas/OrderCloseReason'
+            - type: 'null'
+        paymentDeadline: { type: string, format: date-time }
+        totalAmount: { type: number, minimum: 0 }
+        paidAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        closedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        createdAt: { type: string, format: date-time }
+    OrderPriceSnapshotItem:
+      type: object
+      required: [snapshotId, bookingSlotId, courtId, slotStartAtUtc, slotEndAtUtc, unitAmount]
+      properties:
+        snapshotId: { $ref: '#/components/schemas/Id' }
+        bookingSlotId: { $ref: '#/components/schemas/Id' }
+        courtId: { $ref: '#/components/schemas/Id' }
+        slotStartAtUtc: { type: string, format: date-time }
+        slotEndAtUtc: { type: string, format: date-time }
+        unitAmount: { type: number, minimum: 0 }
+    PaymentRecordItem:
+      type: object
+      required: [paymentId, paymentRequestKey, amount, paymentStatus, requestedAt]
+      properties:
+        paymentId: { $ref: '#/components/schemas/Id' }
+        paymentRequestKey: { type: string }
+        amount: { type: number, minimum: 0 }
+        paymentStatus: { $ref: '#/components/schemas/PaymentStatus' }
+        requestedAt: { type: string, format: date-time }
+        completedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        failureCode:
+          anyOf:
+            - type: string
+            - type: 'null'
+    OrderSummary:
+      type: object
+      required:
+        [orderId, orderNo, bookingId, userId, venueId, courtId, merchantIdSnapshot, venueNameSnapshot, courtCodeSnapshot, sportTypeSnapshot, businessDate, venueZoneId, slotCount, paymentDeadline, totalAmount, orderStatus, createdAt, updatedAt]
+      properties:
+        orderId: { $ref: '#/components/schemas/Id' }
+        orderNo: { type: string }
+        bookingId: { $ref: '#/components/schemas/Id' }
+        userId: { $ref: '#/components/schemas/Id' }
+        venueId: { $ref: '#/components/schemas/Id' }
+        courtId: { $ref: '#/components/schemas/Id' }
+        merchantIdSnapshot: { $ref: '#/components/schemas/Id' }
+        venueNameSnapshot: { type: string }
+        courtCodeSnapshot: { type: string }
+        sportTypeSnapshot: { $ref: '#/components/schemas/SportType' }
+        businessDate: { type: string, format: date }
+        venueZoneId: { type: string }
+        slotCount: { type: integer, minimum: 1, maximum: 4 }
+        paymentDeadline: { type: string, format: date-time }
+        totalAmount: { type: number, minimum: 0 }
+        orderStatus: { $ref: '#/components/schemas/OrderStatus' }
+        closeReason:
+          anyOf:
+            - $ref: '#/components/schemas/OrderCloseReason'
+            - type: 'null'
+        paidAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        closedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    OrderDetail:
+      allOf:
+        - $ref: '#/components/schemas/OrderSummary'
+        - type: object
+          required: [priceSnapshots, payments]
+          properties:
+            priceSnapshots:
+              type: array
+              items: { $ref: '#/components/schemas/OrderPriceSnapshotItem' }
+            payments:
+              type: array
+              items: { $ref: '#/components/schemas/PaymentRecordItem' }
+    PayOrderRequest:
+      type: object
+      required: [amount]
+      properties:
+        amount:
+          type: number
+          minimum: 0
+          description: 本次待支付确认金额，须严格等于 orders.total_amount。
+    OrderPayResult:
+      type: object
+      required: [orderId, orderNo, bookingId, orderStatus, totalAmount, paidAt, payment]
+      properties:
+        orderId: { $ref: '#/components/schemas/Id' }
+        orderNo: { type: string }
+        bookingId: { $ref: '#/components/schemas/Id' }
+        orderStatus: { $ref: '#/components/schemas/OrderStatus' }
+        totalAmount: { type: number, minimum: 0 }
+        paidAt: { type: string, format: date-time }
+        payment: { $ref: '#/components/schemas/PaymentRecordItem' }
+    InternalOrderStatusSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/InternalOrderStatusSnapshot' }
+    OrderDetailSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/OrderDetail' }
+    OrderPaySuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/OrderPayResult' }
+    OrderSummaryPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OrderSummary' }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+    OrderSummaryPageSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/OrderSummaryPage' }

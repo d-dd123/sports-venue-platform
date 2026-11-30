@@ -3,7 +3,7 @@ info:
   title: 运动场馆预约服务接口
   version: 1.0.0
   description: |
-    booking-service HTTP 接口契约，涵盖实时可预约时间片查询（后续批次逐步扩展预约提交与个人预约查询）。
+    booking-service HTTP 接口契约，涵盖实时可预约时间片查询、预约提交与个人预约查询。
     所有公开 /api/... 接口均要求用户登录并经网关鉴权透传 X-User-* 上下文。所有有响应体的成功和失败响应均遵循统一 ApiResult 格式。
   x-contract-status: baseline-v1.0
 servers:
@@ -13,6 +13,7 @@ servers:
     description: 本地 gateway-service 统一入口
 tags:
   - name: 可预约时间片查询
+  - name: 预约管理
 paths:
   /api/venues/{venueId}/availability:
     get:
@@ -59,6 +60,116 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /api/bookings:
+    post:
+      tags: [预约管理]
+      operationId: createBooking
+      summary: 创建预约并锁定连续时间片
+      description: |
+        已登录 ACTIVE 用户可调用。实现跨场馆规则校验、价格保护、防超卖锁占与幂等建单：
+        - 仅允许对 review_status=APPROVED、venue_status=OPEN、所属商家 ACTIVE 且场地 ACTIVE 的目标创建预约（PAUSED 场馆不可预约）。
+        - 营业日必须在场馆当地今日至今日 + 29 天范围内；所选时间片必须为同一场馆、同一场地、同一营业日内连续 1..4 个整点 60 分钟片，且起点晚于当前 UTC 时间、每片均命中有效价格。
+        - 同一用户同时最多存在 3 笔未支付/处理中预约（CREATING / ORDER_PENDING / PENDING_PAYMENT）。
+        - 请求体需携带页面展示的 expectedTotalAmount；若后端按 venue-service 最新规则重算总价不一致，拒绝创建并返回 409（code: PRICE_CHANGED）。
+        - 请求头 Idempotency-Key 必填：同键同参数幂等返回原结果；同键不同参数返回 409。
+        - 采用 Redis + Lua 多片原子前置锁拦截热点并发，并由 MySQL occupancy_slot 主键 (court_id, slot_start_at_utc) 事务作最终防超卖裁决（冲突返回 409，code: SLOT_ALREADY_OCCUPIED）。
+        - 占片成功后同步调用 order-service POST /internal/orders 建单：建单成功返回 200；若建单结果未知（超时/网络异常），保留 HELD 占片、写入 booking_compensation_task 异步收敛，并返回 202（code: BOOKING_ORDER_PENDING，bookingStatus: ORDER_PENDING），前端需轮询 GET /api/bookings/{bookingId}。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [BOK-002, BOK-003]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+      responses:
+        '200':
+          description: 预约、占片与待支付订单均已确认创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingCreateSuccess'
+        '202':
+          description: 时间片已占用，订单创建结果暂未确认（处理中，前端需短轮询预约详情）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingProcessingSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/bookings/me:
+    get:
+      tags: [预约管理]
+      operationId: listMyBookings
+      summary: 分页查询当前用户的预约列表
+      description: 仅返回当前登录用户本人的预约记录，按创建时间倒序分页。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [BOK-004]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          description: 按预约状态筛选
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+      responses:
+        '200':
+          description: 当前用户预约分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingSummaryPageSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/bookings/{bookingId}:
+    get:
+      tags: [预约管理]
+      operationId: getBookingDetail
+      summary: 查询本人单笔预约详情（含时间片明细）
+      description: 仅预约归属用户本人可查询；用于查看预约状态、时间片明细及 202 处理中/支付后确认状态的轮询。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [BOK-004]
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: 预约详情及时间片明细
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingDetailSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
 components:
   securitySchemes:
     userBearerAuth:
@@ -72,9 +183,38 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Id' }
+    BookingId:
+      name: bookingId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 客户端生成的请求幂等标识（1～128 字符，如 UUID）。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
   responses:
     BadRequest:
-      description: 请求参数无效、日期超限或运动类型无效
+      description: 请求参数无效、日期超限、片数超限或运动类型无效
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiFailureResult' }
@@ -83,13 +223,23 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    Forbidden:
+      description: 当前用户无权访问该预约
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
     NotFound:
-      description: 目标场馆不存在或未满足可浏览条件
+      description: 目标场馆、场地或预约不存在
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    Conflict:
+      description: 时间片已被占用、价格已变更、超出未支付预约上限、场馆暂停营业或幂等键冲突
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiFailureResult' }
     Unavailable:
-      description: 下游场馆服务或持久化依赖暂不可用
+      description: 下游场馆/订单服务或持久化依赖暂不可用
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiFailureResult' }
@@ -204,3 +354,134 @@ components:
         - type: object
           properties:
             data: { $ref: '#/components/schemas/VenueAvailabilityResponse' }
+    BookingStatus:
+      type: string
+      enum: [CREATING, ORDER_PENDING, PENDING_PAYMENT, CONFIRMING, CONFIRMED, RELEASING, CANCELLED, EXPIRED, CREATE_FAILED]
+    CreateBookingRequest:
+      type: object
+      required: [venueId, courtId, businessDate, slotStartAtUtcList, expectedTotalAmount]
+      properties:
+        venueId: { $ref: '#/components/schemas/Id' }
+        courtId: { $ref: '#/components/schemas/Id' }
+        businessDate: { type: string, format: date }
+        slotStartAtUtcList:
+          type: array
+          minItems: 1
+          maxItems: 4
+          description: 同一营业日内连续的 60 分钟整点时间片起点列表（UTC ISO-8601）。
+          items: { type: string, format: date-time }
+        expectedTotalAmount:
+          type: number
+          minimum: 0
+          description: 前端页面展示给用户的预期总价（仅用于防变价核对，不作为成交价）。
+    BookingSlotItem:
+      type: object
+      required: [bookingSlotId, courtId, slotStartAtUtc, slotEndAtUtc, unitAmount]
+      properties:
+        bookingSlotId: { $ref: '#/components/schemas/Id' }
+        courtId: { $ref: '#/components/schemas/Id' }
+        slotStartAtUtc: { type: string, format: date-time }
+        slotEndAtUtc: { type: string, format: date-time }
+        unitAmount: { type: number, minimum: 0 }
+    BookingSummary:
+      type: object
+      required:
+        [bookingId, userId, venueId, courtId, merchantIdSnapshot, venueNameSnapshot, courtCodeSnapshot, sportTypeSnapshot, businessDate, venueZoneId, slotCount, quotedTotalAmount, holdExpiresAt, bookingStatus, createdAt, updatedAt]
+      properties:
+        bookingId: { $ref: '#/components/schemas/Id' }
+        userId: { $ref: '#/components/schemas/Id' }
+        venueId: { $ref: '#/components/schemas/Id' }
+        courtId: { $ref: '#/components/schemas/Id' }
+        merchantIdSnapshot: { $ref: '#/components/schemas/Id' }
+        venueNameSnapshot: { type: string }
+        courtCodeSnapshot: { type: string }
+        sportTypeSnapshot: { $ref: '#/components/schemas/SportType' }
+        businessDate: { type: string, format: date }
+        venueZoneId: { type: string }
+        slotCount: { type: integer, minimum: 1, maximum: 4 }
+        quotedTotalAmount: { type: number, minimum: 0 }
+        holdExpiresAt: { type: string, format: date-time }
+        orderId:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        bookingStatus: { $ref: '#/components/schemas/BookingStatus' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    BookingDetail:
+      allOf:
+        - $ref: '#/components/schemas/BookingSummary'
+        - type: object
+          required: [slots]
+          properties:
+            slots:
+              type: array
+              items: { $ref: '#/components/schemas/BookingSlotItem' }
+    BookingCreateResult:
+      type: object
+      required:
+        [bookingId, bookingStatus, venueId, courtId, venueNameSnapshot, courtCodeSnapshot, sportTypeSnapshot, businessDate, venueZoneId, slotCount, quotedTotalAmount, holdExpiresAt, slots]
+      properties:
+        bookingId: { $ref: '#/components/schemas/Id' }
+        bookingStatus: { $ref: '#/components/schemas/BookingStatus' }
+        orderId:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        orderNo:
+          anyOf:
+            - type: string
+            - type: 'null'
+        paymentDeadline:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        venueId: { $ref: '#/components/schemas/Id' }
+        courtId: { $ref: '#/components/schemas/Id' }
+        venueNameSnapshot: { type: string }
+        courtCodeSnapshot: { type: string }
+        sportTypeSnapshot: { $ref: '#/components/schemas/SportType' }
+        businessDate: { type: string, format: date }
+        venueZoneId: { type: string }
+        slotCount: { type: integer, minimum: 1, maximum: 4 }
+        quotedTotalAmount: { type: number, minimum: 0 }
+        holdExpiresAt: { type: string, format: date-time }
+        slots:
+          type: array
+          items: { $ref: '#/components/schemas/BookingSlotItem' }
+    BookingCreateSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/BookingCreateResult' }
+    BookingProcessingSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiResult'
+        - type: object
+          properties:
+            code: { const: BOOKING_ORDER_PENDING }
+            data: { $ref: '#/components/schemas/BookingCreateResult' }
+    BookingSummaryPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/BookingSummary' }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+    BookingSummaryPageSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/BookingSummaryPage' }
+    BookingDetailSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/BookingDetail' }

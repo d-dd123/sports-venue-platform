@@ -19,7 +19,9 @@
 ## API 契约与数据库
 
 - [user-service OpenAPI YAML](../user-service/src/main/resources/static/openapi/user-service-v1.yaml)：账号认证、注册和成员授权等 HTTP 契约，供 Apifox 导入。
-- [venue-service OpenAPI YAML](../venue-service/src/main/resources/static/openapi/venue-service-v1.yaml)：商家主体申请、申请状态查询和平台审核契约，供 Apifox 导入。
+- [venue-service OpenAPI YAML](../venue-service/src/main/resources/static/openapi/venue-service-v1.yaml)：商家主体申请、场馆/场地/排期/定价、平台审核与场馆发现契约，供 Apifox 导入。
+- [booking-service OpenAPI YAML](../booking-service/src/main/resources/static/openapi/booking-service-v1.yaml)：可预约时间片查询、预约提交与个人预约查询契约，供 Apifox 导入。
+- [order-service OpenAPI YAML](../order-service/src/main/resources/static/openapi/order-service-v1.yaml)：内部建单反查、用户支付取消与三端订单查询契约，供 Apifox 导入。
 - [数据库说明](../database/README.md)、`database/*.sql` 和 `database/migrations/`：本地建库说明、服务 SQL 和增量脚本。
 
 商家主体及申请状态归 venue-service；登录账号、USER/PLATFORM_ADMIN 全局角色和 OWNER 成员授权归 user-service。商家主体和授权关系不构成独立登录账号。

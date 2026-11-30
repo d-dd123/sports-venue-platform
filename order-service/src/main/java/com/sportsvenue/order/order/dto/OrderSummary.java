@@ -1,0 +1,62 @@
+package com.sportsvenue.order.order.dto;
+
+import com.sportsvenue.order.order.entity.OrderEntity;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+
+/**
+ * 订单摘要视图，对应 OpenAPI 的 OrderSummary。
+ */
+public record OrderSummary(
+        String orderId,
+        String orderNo,
+        String bookingId,
+        String userId,
+        String venueId,
+        String courtId,
+        String merchantIdSnapshot,
+        String venueNameSnapshot,
+        String courtCodeSnapshot,
+        String sportTypeSnapshot,
+        LocalDate businessDate,
+        String venueZoneId,
+        int slotCount,
+        Instant paymentDeadline,
+        BigDecimal totalAmount,
+        String orderStatus,
+        String closeReason,
+        Instant paidAt,
+        Instant closedAt,
+        Instant createdAt,
+        Instant updatedAt
+) {
+
+    public static OrderSummary from(OrderEntity entity) {
+        return new OrderSummary(
+                entity.getOrderId().toString(),
+                entity.getOrderNo(),
+                entity.getBookingId().toString(),
+                entity.getUserId().toString(),
+                entity.getVenueId().toString(),
+                entity.getCourtId().toString(),
+                entity.getMerchantIdSnapshot().toString(),
+                entity.getVenueNameSnapshot(),
+                entity.getCourtCodeSnapshot(),
+                entity.getSportTypeSnapshot(),
+                entity.getBusinessDate(),
+                entity.getVenueZoneId(),
+                entity.getSlotCount(),
+                entity.getPaymentDeadline().toInstant(ZoneOffset.UTC),
+                entity.getTotalAmount(),
+                entity.getOrderStatus(),
+                entity.getCloseReason(),
+                entity.getPaidAt() == null ? null : entity.getPaidAt().toInstant(ZoneOffset.UTC),
+                entity.getClosedAt() == null ? null : entity.getClosedAt().toInstant(ZoneOffset.UTC),
+                entity.getCreatedAt().toInstant(ZoneOffset.UTC),
+                entity.getUpdatedAt().toInstant(ZoneOffset.UTC)
+        );
+    }
+}
