@@ -33,6 +33,7 @@ import java.time.format.DateTimeParseException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 场馆常规星期营业排期与特殊日期覆盖/闭馆规则服务。
@@ -103,6 +104,42 @@ public class ScheduleService {
         } catch (DataAccessException exception) {
             log.error("查询公开特殊日期规则失败，venueId={}，错误类型={}",
                     venueId, exception.getClass().getSimpleName());
+            throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
+        }
+    }
+
+    /**
+     * 按营业日精确查询特殊日期规则（内部只读复用）。
+     */
+    public Optional<SpecialDateRuleItem> findSpecialDateForDiscovery(Long venueId, LocalDate businessDate) {
+        try {
+            SpecialDateRuleEntity entity = specialDateRuleMapper.selectOne(
+                    Wrappers.lambdaQuery(SpecialDateRuleEntity.class)
+                            .eq(SpecialDateRuleEntity::getVenueId, venueId)
+                            .eq(SpecialDateRuleEntity::getBusinessDate, businessDate)
+            );
+            return Optional.ofNullable(entity).map(SpecialDateRuleItem::from);
+        } catch (DataAccessException exception) {
+            log.error("按日期查询特殊营业规则失败，venueId={}，businessDate={}，错误类型={}",
+                    venueId, businessDate, exception.getClass().getSimpleName());
+            throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
+        }
+    }
+
+    /**
+     * 按 ISO 星期查询常规营业排期（内部只读复用）。
+     */
+    public Optional<ScheduleRuleItem> findWeeklyScheduleForDiscovery(Long venueId, int weekday) {
+        try {
+            BusinessScheduleRuleEntity entity = scheduleRuleMapper.selectOne(
+                    Wrappers.lambdaQuery(BusinessScheduleRuleEntity.class)
+                            .eq(BusinessScheduleRuleEntity::getVenueId, venueId)
+                            .eq(BusinessScheduleRuleEntity::getWeekday, weekday)
+            );
+            return Optional.ofNullable(entity).map(ScheduleRuleItem::from);
+        } catch (DataAccessException exception) {
+            log.error("按星期查询常规营业排期失败，venueId={}，weekday={}，错误类型={}",
+                    venueId, weekday, exception.getClass().getSimpleName());
             throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
         }
     }

@@ -133,6 +133,49 @@ public class PriceRuleService {
     }
 
     /**
+     * 查询指定营业日可能命中的有效价格规则（当日星期常规价 + 当日特殊日期价，过滤已停用场地专属价）。
+     */
+    public List<PriceRuleItem> listPriceRulesForBookingDate(
+            Long venueId,
+            LocalDate businessDate,
+            Set<Long> activeCourtIds
+    ) {
+        try {
+            int weekday = businessDate.getDayOfWeek().getValue();
+            Set<Long> validCourtIds = activeCourtIds == null ? Set.of() : activeCourtIds;
+            return priceRuleMapper.selectList(
+                            Wrappers.lambdaQuery(PriceRuleEntity.class)
+                                    .eq(PriceRuleEntity::getVenueId, venueId)
+                    )
+                    .stream()
+                    .filter(rule -> {
+                        if (CalendarScope.WEEKLY.equals(rule.getCalendarScope())) {
+                            if (!Objects.equals(rule.getWeekday(), weekday)) {
+                                return false;
+                            }
+                        } else if (CalendarScope.SPECIAL_DATE.equals(rule.getCalendarScope())) {
+                            if (!businessDate.equals(rule.getBusinessDate())) {
+                                return false;
+                            }
+                        } else {
+                            return false;
+                        }
+                        if (PriceScope.COURT.equals(rule.getPriceScope())) {
+                            return rule.getCourtId() != null && validCourtIds.contains(rule.getCourtId());
+                        }
+                        return true;
+                    })
+                    .sorted(DISPLAY_COMPARATOR)
+                    .map(PriceRuleItem::from)
+                    .toList();
+        } catch (DataAccessException exception) {
+            log.error("查询指定营业日价格规则失败，venueId={}，businessDate={}，错误类型={}",
+                    venueId, businessDate, exception.getClass().getSimpleName());
+            throw new PriceRuleServiceUnavailableException("价格规则服务暂不可用");
+        }
+    }
+
+    /**
      * 过滤过期特殊日期价格与已停用场地专属价格，并按统一显示顺序排列。
      */
     public static List<PriceRuleItem> filterAndSortForDiscovery(

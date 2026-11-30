@@ -1,13 +1,13 @@
-import type { CourtSummary } from '@/types/court';
-import type { PriceRuleItem } from '@/types/pricing';
+import type {
+  CourtAvailabilityItem,
+  SlotAvailabilityStatus,
+  SlotUnavailableReason,
+} from '@/types/availability';
 import {
   WEEKDAY_LABEL_MAP,
   type ScheduleRuleItem,
   type SpecialDateRuleItem,
 } from '@/types/schedule';
-import type { VenueStatus } from '@/types/venue';
-
-export type SlotAvailabilityStatus = 'AVAILABLE' | 'BOOKED' | 'UNAVAILABLE' | 'PENDING_SYNC';
 
 export interface VenueNowParts {
   dateStr: string;
@@ -35,18 +35,10 @@ export interface DateOptionItem {
   remark: string;
 }
 
-export interface CourtTimeSlotView {
-  startTime: string;
-  endTime: string;
-  price: number | null;
-  status: SlotAvailabilityStatus;
-  statusLabel: string;
-  statusReason: string;
-}
-
-export interface CourtDailyPriceSummary {
+export interface CourtAvailabilityPriceSummary {
   minPrice: number | null;
   maxPrice: number | null;
+  availableCount: number;
   label: string;
 }
 
@@ -151,14 +143,14 @@ export function formatLocalCalendarDateStr(date: Date): string {
 }
 
 /**
- * 格式化普通用户可见的单价金额。
+ * 格式化普通用户可见的单价或合计金额（精确到分）。
  */
 export function formatConsumerPrice(amount: number): string {
   return `¥ ${Number(amount).toFixed(2)}`;
 }
 
 /**
- * 按“特殊日期优先于常规星期”计算指定日期的有效营业排期。
+ * 按“特殊日期优先于常规星期”计算指定日期的营业排期展示文案（用于未来 7 天日期栏预览）。
  */
 export function resolveDateSchedule(
   dateStr: string,
@@ -249,183 +241,36 @@ export function buildUpcomingDateOptions(
 }
 
 /**
- * 计算单个场地单个 60 分钟时间片的最终生效价格（内部按优先级自动裁决，不向前端暴露规则维度概念）。
+ * 汇总后端 availability 接口返回的场地价格区间与当前可预约时间片数量。
  */
-export function resolveEffectiveSlotPrice(
-  court: CourtSummary,
-  dateStr: string,
-  weekday: number,
-  slotStart: string,
-  slotEnd: string,
-  priceRules: PriceRuleItem[],
-): number | null {
-  const matchesSlot = (rule: PriceRuleItem): boolean => {
-    const start = formatHHmm(rule.startTime);
-    const end = formatHHmm(rule.endTime);
-    if (!start || !end) {
-      return false;
-    }
-    return start <= slotStart && end >= slotEnd;
-  };
-
-  const courtSpecial = priceRules.find(
-    (rule) =>
-      rule.priceScope === 'COURT' &&
-      rule.courtId === court.courtId &&
-      rule.calendarScope === 'SPECIAL_DATE' &&
-      rule.businessDate === dateStr &&
-      matchesSlot(rule),
-  );
-  if (courtSpecial) {
-    return Number(courtSpecial.amount);
-  }
-
-  const courtWeekly = priceRules.find(
-    (rule) =>
-      rule.priceScope === 'COURT' &&
-      rule.courtId === court.courtId &&
-      rule.calendarScope === 'WEEKLY' &&
-      rule.weekday === weekday &&
-      matchesSlot(rule),
-  );
-  if (courtWeekly) {
-    return Number(courtWeekly.amount);
-  }
-
-  const sportSpecial = priceRules.find(
-    (rule) =>
-      rule.priceScope === 'SPORT_TYPE' &&
-      rule.sportType === court.sportType &&
-      rule.calendarScope === 'SPECIAL_DATE' &&
-      rule.businessDate === dateStr &&
-      matchesSlot(rule),
-  );
-  if (sportSpecial) {
-    return Number(sportSpecial.amount);
-  }
-
-  const sportWeekly = priceRules.find(
-    (rule) =>
-      rule.priceScope === 'SPORT_TYPE' &&
-      rule.sportType === court.sportType &&
-      rule.calendarScope === 'WEEKLY' &&
-      rule.weekday === weekday &&
-      matchesSlot(rule),
-  );
-  if (sportWeekly) {
-    return Number(sportWeekly.amount);
-  }
-
-  return null;
-}
-
-/**
- * 切分指定场地在目标营业日下的整点 60 分钟时间片，计算最终价格，并诚实标记当前状态（不伪造可预约/已约满）。
- */
-export function buildCourtTimeSlots(params: {
-  court: CourtSummary;
-  dateStr: string;
-  venueStatus: VenueStatus;
-  venueNow: VenueNowParts;
-  schedules: ScheduleRuleItem[];
-  specialDates: SpecialDateRuleItem[];
-  priceRules: PriceRuleItem[];
-}): { schedule: ResolvedDateSchedule; slots: CourtTimeSlotView[] } {
-  const { court, dateStr, venueStatus, venueNow, schedules, specialDates, priceRules } = params;
-  const schedule = resolveDateSchedule(dateStr, schedules, specialDates);
-  if (!schedule.isOpen || !schedule.openTime || !schedule.closeTime) {
-    return { schedule, slots: [] };
-  }
-
-  const openHour = Number.parseInt(schedule.openTime.slice(0, 2), 10);
-  const closeHour = Number.parseInt(schedule.closeTime.slice(0, 2), 10);
-  if (!Number.isFinite(openHour) || !Number.isFinite(closeHour) || openHour >= closeHour) {
-    return { schedule, slots: [] };
-  }
-
-  const weekday = getIsoWeekdayFromDateStr(dateStr);
-  const slots: CourtTimeSlotView[] = [];
-
-  for (let hour = openHour; hour < closeHour; hour += 1) {
-    const startTime = `${pad2(hour)}:00`;
-    const endTime = `${pad2(hour + 1)}:00`;
-    const price = resolveEffectiveSlotPrice(court, dateStr, weekday, startTime, endTime, priceRules);
-
-    let status: SlotAvailabilityStatus;
-    let statusLabel: string;
-    let statusReason: string;
-
-    if (venueStatus === 'PAUSED') {
-      status = 'UNAVAILABLE';
-      statusLabel = '不可预约';
-      statusReason = '场馆暂停营业';
-    } else if (dateStr < venueNow.dateStr || (dateStr === venueNow.dateStr && hour <= venueNow.hour)) {
-      status = 'UNAVAILABLE';
-      statusLabel = '不可预约';
-      statusReason = '已过可约时段';
-    } else if (price === null) {
-      status = 'UNAVAILABLE';
-      statusLabel = '不可预约';
-      statusReason = '暂未定价';
-    } else {
-      status = 'PENDING_SYNC';
-      statusLabel = '待接入预约';
-      statusReason = '实时余量待预约服务接入';
-    }
-
-    slots.push({
-      startTime,
-      endTime,
-      price,
-      status,
-      statusLabel,
-      statusReason,
-    });
-  }
-
-  return { schedule, slots };
-}
-
-/**
- * 汇总某个场地在指定营业日内的最终价格起步/区间文案。
- */
-export function summarizeCourtDailyPrice(
-  court: CourtSummary,
-  dateStr: string,
-  schedules: ScheduleRuleItem[],
-  specialDates: SpecialDateRuleItem[],
-  priceRules: PriceRuleItem[],
-): CourtDailyPriceSummary {
-  const schedule = resolveDateSchedule(dateStr, schedules, specialDates);
-  if (!schedule.isOpen || !schedule.openTime || !schedule.closeTime) {
+export function summarizeCourtAvailabilityPrice(
+  court: CourtAvailabilityItem,
+  isOpen: boolean,
+  closedReason: string,
+): CourtAvailabilityPriceSummary {
+  if (!isOpen) {
     return {
       minPrice: null,
       maxPrice: null,
-      label: schedule.closedReason,
+      availableCount: 0,
+      label: closedReason || '当日休馆',
     };
   }
 
-  const openHour = Number.parseInt(schedule.openTime.slice(0, 2), 10);
-  const closeHour = Number.parseInt(schedule.closeTime.slice(0, 2), 10);
-  if (!Number.isFinite(openHour) || !Number.isFinite(closeHour) || openHour >= closeHour) {
-    return {
-      minPrice: null,
-      maxPrice: null,
-      label: '暂未定价',
-    };
-  }
-
-  const weekday = getIsoWeekdayFromDateStr(dateStr);
+  let availableCount = 0;
   let minPrice: number | null = null;
   let maxPrice: number | null = null;
 
-  for (let hour = openHour; hour < closeHour; hour += 1) {
-    const startTime = `${pad2(hour)}:00`;
-    const endTime = `${pad2(hour + 1)}:00`;
-    const price = resolveEffectiveSlotPrice(court, dateStr, weekday, startTime, endTime, priceRules);
-    if (price !== null) {
-      minPrice = minPrice === null ? price : Math.min(minPrice, price);
-      maxPrice = maxPrice === null ? price : Math.max(maxPrice, price);
+  for (const slot of court.slots) {
+    if (slot.status === 'AVAILABLE') {
+      availableCount += 1;
+    }
+    if (slot.unitAmount !== null && slot.unitAmount !== undefined) {
+      const price = Number(slot.unitAmount);
+      if (Number.isFinite(price)) {
+        minPrice = minPrice === null ? price : Math.min(minPrice, price);
+        maxPrice = maxPrice === null ? price : Math.max(maxPrice, price);
+      }
     }
   }
 
@@ -433,21 +278,43 @@ export function summarizeCourtDailyPrice(
     return {
       minPrice: null,
       maxPrice: null,
+      availableCount,
       label: '暂未定价',
-    };
-  }
-
-  if (minPrice === maxPrice) {
-    return {
-      minPrice,
-      maxPrice,
-      label: `${formatConsumerPrice(minPrice)} / 时`,
     };
   }
 
   return {
     minPrice,
     maxPrice,
-    label: `${formatConsumerPrice(minPrice)} 起 / 时`,
+    availableCount,
+    label:
+      minPrice === maxPrice
+        ? `${formatConsumerPrice(minPrice)} / 时`
+        : `${formatConsumerPrice(minPrice)} 起 / 时`,
   };
+}
+
+/**
+ * 格式化时间片状态徽标与不可预约原因文案。
+ */
+export function getSlotStatusDisplay(
+  status: SlotAvailabilityStatus,
+  reason: SlotUnavailableReason | null,
+): { badge: string; reasonText: string } {
+  if (status === 'AVAILABLE') {
+    return { badge: '可预约', reasonText: '' };
+  }
+  if (status === 'BOOKED') {
+    return { badge: '已约满', reasonText: '已被占用' };
+  }
+  switch (reason) {
+    case 'VENUE_PAUSED':
+      return { badge: '不可预约', reasonText: '场馆暂停营业' };
+    case 'PAST_SLOT':
+      return { badge: '不可预约', reasonText: '已过可约时段' };
+    case 'NO_PRICE':
+      return { badge: '不可预约', reasonText: '暂未定价' };
+    default:
+      return { badge: '不可预约', reasonText: '暂不可预约' };
+  }
 }

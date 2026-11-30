@@ -10,22 +10,18 @@ CREATE TABLE IF NOT EXISTS `booking` (
   `merchant_id_snapshot` BIGINT UNSIGNED NOT NULL COMMENT '创建时商家主体快照；逻辑引用 sports_venue_venue_db.merchant.merchant_id（venue-service）',
   `business_date` DATE NOT NULL COMMENT '营业日，按场馆所在地自然日；跨午夜归开始日',
   `venue_zone_id` VARCHAR(64) NOT NULL COMMENT '场馆 IANA 时区快照',
-  `schedule_revision` BIGINT UNSIGNED NOT NULL COMMENT '预约创建时场馆排期规则版本',
-  `pricing_revision` BIGINT UNSIGNED NOT NULL COMMENT '预约报价时场馆价格规则版本',
   `slot_count` SMALLINT UNSIGNED NOT NULL COMMENT '本预约连续60分钟片数量',
-  `quoted_total_amount` DECIMAL(12,2) NOT NULL COMMENT '预约报价合计；交易权威金额以 sports_venue_order_db.orders.total_amount 为准',
-  `currency` CHAR(3) NOT NULL DEFAULT 'CNY' COMMENT '币种，v1.0 固定 CNY',
+  `quoted_total_amount` DECIMAL(12,2) NOT NULL COMMENT '预约报价合计（仅支持人民币 CNY）；交易权威金额以 sports_venue_order_db.orders.total_amount 为准',
   `hold_expires_at` DATETIME(3) NOT NULL COMMENT '占用期望截止时间，UTC；不得仅凭到期时间释放数据库占用',
   `order_id` BIGINT UNSIGNED NULL COMMENT '逻辑引用 sports_venue_order_db.orders.order_id（order-service）；跨服务接口/消息校验',
   `booking_status` VARCHAR(24) NOT NULL DEFAULT 'CREATING' COMMENT '预约状态：CREATING/ORDER_PENDING/PENDING_PAYMENT/CONFIRMING/CONFIRMED/RELEASING/CANCELLED/EXPIRED/CREATE_FAILED',
-  `created_by_user_id` BIGINT UNSIGNED NOT NULL COMMENT '发起账号；逻辑引用 sports_venue_user_db.user_account.user_id（user-service）',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号；状态转换同时使用条件更新',
   PRIMARY KEY (`booking_id`),
   UNIQUE KEY `uk_booking_order_id` (`order_id`),
   CONSTRAINT `chk_booking_slot_count` CHECK (`slot_count` > 0),
-  CONSTRAINT `chk_booking_amount` CHECK (`quoted_total_amount` >= 0.00 AND `currency` = 'CNY'),
+  CONSTRAINT `chk_booking_amount` CHECK (`quoted_total_amount` >= 0.00),
   CONSTRAINT `chk_booking_status` CHECK (`booking_status` IN ('CREATING', 'ORDER_PENDING', 'PENDING_PAYMENT', 'CONFIRMING', 'CONFIRMED', 'RELEASING', 'CANCELLED', 'EXPIRED', 'CREATE_FAILED'))
 ) ENGINE=InnoDB COMMENT='预约状态与时间片占用的权威记录；订单状态由 order-service 管理';
 
@@ -33,41 +29,29 @@ CREATE TABLE IF NOT EXISTS `booking_slot` (
   `booking_slot_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局预约片ID，主键',
   `booking_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_booking_db.booking.booking_id（booking-service），本服务事务校验',
   `court_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_venue_db.court.court_id（venue-service）',
-  `business_date` DATE NOT NULL COMMENT '场馆当地营业日',
-  `slot_start_at_utc` DATETIME(3) NOT NULL COMMENT '预约片起始时刻，UTC',
-  `slot_end_at_utc` DATETIME(3) NOT NULL COMMENT '预约片结束时刻，UTC；v1.0 与起点相差60分钟',
-  `local_start_minute` SMALLINT UNSIGNED NOT NULL COMMENT '场馆当地分钟轴起点，0..1439',
-  `venue_zone_id` VARCHAR(64) NOT NULL COMMENT '场馆 IANA 时区快照',
-  `utc_offset_minutes` SMALLINT NOT NULL COMMENT '起始时刻当地 UTC 偏移分钟快照',
-  `schedule_revision` BIGINT UNSIGNED NOT NULL COMMENT '适用排期版本',
-  `pricing_revision` BIGINT UNSIGNED NOT NULL COMMENT '适用价格版本',
-  `price_rule_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_venue_db.price_rule.price_rule_id（venue-service）',
-  `price_rule_version` INT UNSIGNED NOT NULL COMMENT '适用价格规则版本号',
-  `unit_amount` DECIMAL(12,2) NOT NULL COMMENT '本预约片报价，人民币精确到分；不替代订单价格快照',
-  `currency` CHAR(3) NOT NULL DEFAULT 'CNY' COMMENT '币种，v1.0 固定 CNY',
+  `slot_start_at_utc` DATETIME NOT NULL COMMENT '预约片起始时刻，UTC；固定60分钟时间片，结束时间由起点加1小时计算；营业日与时区见 booking 主表',
+  `unit_amount` DECIMAL(12,2) NOT NULL COMMENT '本预约片报价（人民币 CNY，精确到分）；不替代订单价格快照',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
   PRIMARY KEY (`booking_slot_id`),
   UNIQUE KEY `uk_booking_slot_start` (`booking_id`, `slot_start_at_utc`),
-  CONSTRAINT `chk_booking_slot_period` CHECK (`slot_end_at_utc` > `slot_start_at_utc` AND TIMESTAMPDIFF(MINUTE, `slot_start_at_utc`, `slot_end_at_utc`) = 60),
-  CONSTRAINT `chk_booking_slot_local_minute` CHECK (`local_start_minute` < 1440),
-  CONSTRAINT `chk_booking_slot_amount` CHECK (`unit_amount` >= 0.00 AND `currency` = 'CNY')
-) ENGINE=InnoDB COMMENT='一次预约中的连续60分钟明细及创建时逐片报价';
+  CONSTRAINT `chk_booking_slot_amount` CHECK (`unit_amount` >= 0.00),
+  CONSTRAINT `chk_booking_slot_start_precision` CHECK (SECOND(`slot_start_at_utc`) = 0)
+) ENGINE=InnoDB COMMENT='一次预约中的连续60分钟时间片明细及创建时逐片报价（仅支持人民币 CNY）';
 
-CREATE TABLE IF NOT EXISTS `occupancy_minute` (
-  `court_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_venue_db.court.court_id（venue-service）；作为时间单元主键组成部分',
-  `minute_start_at_utc` DATETIME NOT NULL COMMENT 'UTC整分钟起点；与 court_id 共同唯一，覆盖所有重叠区间',
-  `business_date` DATE NOT NULL COMMENT '此占用分钟归属的场馆营业日',
-  `booking_id` BIGINT UNSIGNED NULL COMMENT '占用预约；非空时逻辑引用 sports_venue_booking_db.booking.booking_id（booking-service）',
-  `occupancy_status` VARCHAR(16) NOT NULL DEFAULT 'FREE' COMMENT '占用状态：FREE/HELD/CONFIRMED/RELEASING',
+CREATE TABLE IF NOT EXISTS `occupancy_slot` (
+  `court_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_venue_db.court.court_id（venue-service）；作为60分钟时间片占用主键组成部分',
+  `slot_start_at_utc` DATETIME NOT NULL COMMENT 'UTC 60分钟时间片起始时刻；与 court_id 共同唯一防重',
+  `business_date` DATE NOT NULL COMMENT '此占用时间片归属的场馆营业日',
+  `booking_id` BIGINT UNSIGNED NOT NULL COMMENT '占用预约ID；逻辑引用 sports_venue_booking_db.booking.booking_id（booking-service）',
+  `occupancy_status` VARCHAR(16) NOT NULL DEFAULT 'HELD' COMMENT '占用状态：HELD/CONFIRMED/RELEASING；取消预约或超时关闭后直接删除占用记录，无记录即空闲',
   `hold_expires_at` DATETIME(3) NULL COMMENT '预期支付截止时间，UTC；不是数据库占用自动释放依据',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '首次建行时间，按 UTC 写入',
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '状态更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '条件更新并发版本号',
-  PRIMARY KEY (`court_id`, `minute_start_at_utc`),
-  CONSTRAINT `chk_occupancy_status` CHECK (`occupancy_status` IN ('FREE', 'HELD', 'CONFIRMED', 'RELEASING')),
-  CONSTRAINT `chk_occupancy_owner` CHECK ((`occupancy_status` = 'FREE' AND `booking_id` IS NULL AND `hold_expires_at` IS NULL) OR (`occupancy_status` <> 'FREE' AND `booking_id` IS NOT NULL)),
-  CONSTRAINT `chk_occupancy_minute_precision` CHECK (SECOND(`minute_start_at_utc`) = 0)
-) ENGINE=InnoDB COMMENT='场地UTC分钟原子占用；主键阻止任意不同起点的重叠预约';
+  PRIMARY KEY (`court_id`, `slot_start_at_utc`),
+  CONSTRAINT `chk_occupancy_status` CHECK (`occupancy_status` IN ('HELD', 'CONFIRMED', 'RELEASING')),
+  CONSTRAINT `chk_occupancy_slot_precision` CHECK (SECOND(`slot_start_at_utc`) = 0)
+) ENGINE=InnoDB COMMENT='场地60分钟时间片占用；主键阻止重复预约，无记录代表空闲';
 
 CREATE TABLE IF NOT EXISTS `booking_idempotency` (
   `user_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_user_db.user_account.user_id（user-service）',
@@ -83,23 +67,6 @@ CREATE TABLE IF NOT EXISTS `booking_idempotency` (
   PRIMARY KEY (`user_id`, `idempotency_key`),
   CONSTRAINT `chk_booking_idempotency_status` CHECK (`operation_status` IN ('PROCESSING', 'SUCCEEDED', 'FAILED', 'COMPENSATING'))
 ) ENGINE=InnoDB COMMENT='预约提交幂等结果；同键异请求由 booking-service 拒绝';
-
-CREATE TABLE IF NOT EXISTS `booking_scope_fence` (
-  `fence_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局栅栏记录ID，主键',
-  `venue_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_venue_db.venue.venue_id（venue-service）',
-  `change_id` VARCHAR(64) NOT NULL COMMENT '场馆规则变更幂等标识',
-  `active_venue_guard` BIGINT UNSIGNED NULL COMMENT 'PREPARING 时等于 venue_id，用唯一约束互斥同场馆预约/规则变更',
-  `fence_status` VARCHAR(16) NOT NULL DEFAULT 'PREPARING' COMMENT '栅栏状态：PREPARING/COMMITTED/ABORTED',
-  `candidate_schedule_revision` BIGINT UNSIGNED NULL COMMENT '候选排期版本',
-  `candidate_pricing_revision` BIGINT UNSIGNED NULL COMMENT '候选价格版本',
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
-  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
-  PRIMARY KEY (`fence_id`),
-  UNIQUE KEY `uk_booking_fence_change` (`change_id`),
-  UNIQUE KEY `uk_booking_fence_active_venue` (`active_venue_guard`),
-  CONSTRAINT `chk_booking_fence_status` CHECK (`fence_status` IN ('PREPARING', 'COMMITTED', 'ABORTED')),
-  CONSTRAINT `chk_booking_fence_guard` CHECK ((`fence_status` = 'PREPARING' AND `active_venue_guard` IS NOT NULL AND `active_venue_guard` = `venue_id`) OR (`fence_status` IN ('COMMITTED', 'ABORTED') AND `active_venue_guard` IS NULL))
-) ENGINE=InnoDB COMMENT='按场馆范围串行化规则变更和预约创建，保留已完成栅栏记录';
 
 CREATE TABLE IF NOT EXISTS `booking_compensation_task` (
   `task_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局补偿任务ID，主键',

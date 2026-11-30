@@ -16,6 +16,7 @@ tags:
   - name: 商家场馆管理
   - name: 公开场馆发现
   - name: 平台管理
+  - name: 内部规则查询
 paths:
   /api/merchants/applications:
     post:
@@ -973,6 +974,42 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /internal/venues/{venueId}/booking-rules:
+    get:
+      tags: [内部规则查询]
+      operationId: getVenueBookingRules
+      summary: 服务间获取场馆指定营业日有效预约规则快照
+      description: |
+        供 booking-service 调用的服务间内部接口，使用 X-Service-Key 鉴权。
+        仅对 review_status=APPROVED、venue_status IN (OPEN, PAUSED) 且所属商家为 ACTIVE 的场馆返回数据，其余返回 404。
+        返回场馆基础状态与时区、目标营业日生效营业排期（特殊日期优先于常规星期）、全部 ACTIVE 场地及当日可能命中的价格规则。
+      security:
+        - serviceSharedSecretAuth: []
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+        - name: businessDate
+          in: query
+          required: true
+          description: 目标营业日（YYYY-MM-DD）
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: 场馆指定营业日预约规则快照
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueBookingRulesSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
 components:
   securitySchemes:
     userBearerAuth:
@@ -980,6 +1017,11 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: 用户访问令牌（经网关验签透传）。管理操作需 PLATFORM_ADMIN；商家经营需 MERCHANT 角色及 ACTIVE 商家主体。
+    serviceSharedSecretAuth:
+      type: apiKey
+      in: header
+      name: X-Service-Key
+      description: 服务间内部共享密钥（仅允许下游微服务调用 /internal/**）。
   parameters:
     MerchantId:
       name: merchantId
@@ -1029,6 +1071,11 @@ components:
           schema: { $ref: '#/components/schemas/ApiFailureResult' }
     Unauthorized:
       description: 访问令牌无效或已失效
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    ServiceUnauthorized:
+      description: 服务间共享密钥缺失或无效
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiFailureResult' }
@@ -1471,3 +1518,47 @@ components:
             data:
               type: array
               items: { $ref: '#/components/schemas/PriceRuleItem' }
+    BookingRuleCourt:
+      type: object
+      required: [courtId, courtCode, sportType]
+      properties:
+        courtId: { $ref: '#/components/schemas/Id' }
+        courtCode: { type: string }
+        sportType: { $ref: '#/components/schemas/SportType' }
+    VenueBookingRulesSnapshot:
+      type: object
+      required:
+        [venueId, merchantId, venueName, zoneId, venueStatus, sportTypes, businessDate, isOpen, isSpecialDate, scheduleRemark, courts, priceRules]
+      properties:
+        venueId: { $ref: '#/components/schemas/Id' }
+        merchantId: { $ref: '#/components/schemas/Id' }
+        venueName: { type: string }
+        zoneId: { type: string }
+        venueStatus: { $ref: '#/components/schemas/VenueStatus' }
+        sportTypes:
+          type: array
+          items: { $ref: '#/components/schemas/SportType' }
+        businessDate: { type: string, format: date }
+        isOpen: { type: boolean }
+        openTime:
+          anyOf:
+            - $ref: '#/components/schemas/LocalTimeString'
+            - type: 'null'
+        closeTime:
+          anyOf:
+            - $ref: '#/components/schemas/LocalTimeString'
+            - type: 'null'
+        isSpecialDate: { type: boolean }
+        scheduleRemark: { type: string }
+        courts:
+          type: array
+          items: { $ref: '#/components/schemas/BookingRuleCourt' }
+        priceRules:
+          type: array
+          items: { $ref: '#/components/schemas/PriceRuleItem' }
+    VenueBookingRulesSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/VenueBookingRulesSnapshot' }

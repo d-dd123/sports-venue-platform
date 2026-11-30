@@ -15,6 +15,10 @@ spring:
               uri: http://localhost:8081
               predicates:
                 - Path=/api/users/**,/api/auth/**,/api/admin/users/**
+            - id: booking-service
+              uri: http://localhost:8083
+              predicates:
+                - Path=/api/venues/*/availability,/api/bookings/**
             - id: venue-service
               uri: http://localhost:8082
               predicates:

@@ -10,9 +10,15 @@ import {
   Phone,
   Refresh,
 } from '@element-plus/icons-vue';
+import { bookingApi } from '@/api/booking';
 import { venueApi } from '@/api/venue';
 import { isApiRequestError } from '@/types/api';
-import { formatCourtDisplayName, type CourtSummary } from '@/types/court';
+import type {
+  AvailabilitySlotItem,
+  CourtAvailabilityItem,
+  VenueAvailabilityResponse,
+} from '@/types/availability';
+import { formatCourtDisplayName } from '@/types/court';
 import type { PublicVenueDetail } from '@/types/discovery';
 import { formatBusinessDateWeekday } from '@/types/pricing';
 import {
@@ -24,15 +30,15 @@ import {
 import { SPORT_TYPE_LABEL_MAP, type SportType, type VenueStatus } from '@/types/venue';
 import {
   addDaysToDateStr,
-  buildCourtTimeSlots,
   buildUpcomingDateOptions,
   formatConsumerPrice,
   formatLocalCalendarDateStr,
   getIsoWeekdayFromDateStr,
+  getSlotStatusDisplay,
   getVenueNowParts,
   resolveDateSchedule,
-  summarizeCourtDailyPrice,
-  type CourtDailyPriceSummary,
+  summarizeCourtAvailabilityPrice,
+  type CourtAvailabilityPriceSummary,
 } from '@/utils/venueBookingView';
 
 interface SportSelectorItem {
@@ -41,10 +47,10 @@ interface SportSelectorItem {
   courtCount: number;
 }
 
-interface CourtSelectionCardItem {
-  court: CourtSummary;
+interface CourtDisplayCardItem {
+  court: CourtAvailabilityItem;
   displayName: string;
-  dailyPrice: CourtDailyPriceSummary;
+  priceSummary: CourtAvailabilityPriceSummary;
 }
 
 const route = useRoute();
@@ -52,13 +58,19 @@ const router = useRouter();
 
 const venueId = computed(() => String(route.params.venueId || ''));
 
-const loading = ref(false);
+const loadingDetail = ref(false);
+const loadingAvailability = ref(false);
+const availabilityError = ref('');
 const detail = ref<PublicVenueDetail | null>(null);
+const availability = ref<VenueAvailabilityResponse | null>(null);
 
 const selectedSportType = ref<SportType | null>(null);
 const selectedDate = ref<string>('');
 const selectedCourtId = ref<string | null>(null);
+const selectedSlotStarts = ref<string[]>([]);
 const expandedInfoNames = ref<string[]>([]);
+
+let availabilityRequestSeq = 0;
 
 const venueStatusMeta: Partial<
   Record<VenueStatus, { label: string; type: 'success' | 'warning' | 'info' }>
@@ -68,12 +80,14 @@ const venueStatusMeta: Partial<
 };
 
 const venue = computed(() => detail.value?.venue ?? null);
-const courts = computed(() => detail.value?.courts ?? []);
+const detailCourts = computed(() => detail.value?.courts ?? []);
 const schedules = computed(() => detail.value?.schedules ?? []);
 const specialDates = computed(() => detail.value?.specialDates ?? []);
-const priceRules = computed(() => detail.value?.priceRules ?? []);
 
-const isPaused = computed(() => venue.value?.venueStatus === 'PAUSED');
+const effectiveVenueStatus = computed<VenueStatus | undefined>(
+  () => availability.value?.venueStatus ?? venue.value?.venueStatus,
+);
+const isPaused = computed(() => effectiveVenueStatus.value === 'PAUSED');
 
 const venueNow = computed(() => getVenueNowParts(venue.value?.zoneId || 'Asia/Shanghai'));
 const venueToday = computed(() => venueNow.value.dateStr);
@@ -83,12 +97,14 @@ const sportSelectorItems = computed<SportSelectorItem[]>(() =>
   (venue.value?.sportTypes ?? []).map((sportType) => ({
     sportType,
     label: SPORT_TYPE_LABEL_MAP[sportType] ?? sportType,
-    courtCount: courts.value.filter((court) => court.sportType === sportType).length,
+    courtCount: detailCourts.value.filter((court) => court.sportType === sportType).length,
   })),
 );
 
 const selectedSportLabel = computed(() =>
-  selectedSportType.value ? (SPORT_TYPE_LABEL_MAP[selectedSportType.value] ?? selectedSportType.value) : '',
+  selectedSportType.value
+    ? (SPORT_TYPE_LABEL_MAP[selectedSportType.value] ?? selectedSportType.value)
+    : '',
 );
 
 const sevenDayOptions = computed(() =>
@@ -107,72 +123,104 @@ const selectedDateWeekdayLabel = computed(() => {
   return WEEKDAY_LABEL_MAP[isoWeekday] ?? '';
 });
 
-const selectedDateSchedule = computed(() =>
-  selectedDate.value
-    ? resolveDateSchedule(selectedDate.value, schedules.value, specialDates.value)
-    : {
-        isOpen: false,
-        openTime: null,
-        closeTime: null,
-        isSpecialDate: false,
-        remark: '',
-        closedReason: '',
-      },
-);
-
-const courtsForSelectedSport = computed(() => {
-  if (!selectedSportType.value) {
-    return [];
+const selectedDateSchedule = computed(() => {
+  if (availability.value && availability.value.businessDate === selectedDate.value) {
+    const isSpecial = availability.value.isSpecialDate;
+    const remark = availability.value.scheduleRemark?.trim() ?? '';
+    return {
+      isOpen: availability.value.isOpen,
+      openTime: availability.value.openTime,
+      closeTime: availability.value.closeTime,
+      isSpecialDate: isSpecial,
+      remark,
+      closedReason: availability.value.isOpen
+        ? ''
+        : isSpecial
+          ? remark
+            ? `当日闭馆（${remark}）`
+            : '当日特殊安排闭馆'
+          : '常规休馆或未公布营业时间',
+    };
   }
-  return courts.value.filter((court) => court.sportType === selectedSportType.value);
+  if (selectedDate.value) {
+    return resolveDateSchedule(selectedDate.value, schedules.value, specialDates.value);
+  }
+  return {
+    isOpen: false,
+    openTime: null,
+    closeTime: null,
+    isSpecialDate: false,
+    remark: '',
+    closedReason: '',
+  };
 });
 
-const courtCardItems = computed<CourtSelectionCardItem[]>(() =>
-  courtsForSelectedSport.value.map((court) => ({
+const availabilityCourts = computed<CourtAvailabilityItem[]>(() => availability.value?.courts ?? []);
+
+const courtCardItems = computed<CourtDisplayCardItem[]>(() =>
+  availabilityCourts.value.map((court) => ({
     court,
     displayName: formatCourtDisplayName(court.sportType, court.courtCode),
-    dailyPrice: summarizeCourtDailyPrice(
+    priceSummary: summarizeCourtAvailabilityPrice(
       court,
-      selectedDate.value || venueToday.value,
-      schedules.value,
-      specialDates.value,
-      priceRules.value,
+      selectedDateSchedule.value.isOpen,
+      selectedDateSchedule.value.closedReason,
     ),
   })),
 );
 
-const selectedCourt = computed<CourtSummary | null>(() => {
+const selectedCourtAvailability = computed<CourtAvailabilityItem | null>(() => {
   if (!selectedCourtId.value) {
     return null;
   }
-  return courtsForSelectedSport.value.find((c) => c.courtId === selectedCourtId.value) ?? null;
+  return availabilityCourts.value.find((c) => c.courtId === selectedCourtId.value) ?? null;
 });
 
 const selectedCourtDisplayName = computed(() =>
-  selectedCourt.value
-    ? formatCourtDisplayName(selectedCourt.value.sportType, selectedCourt.value.courtCode)
+  selectedCourtAvailability.value
+    ? formatCourtDisplayName(
+        selectedCourtAvailability.value.sportType,
+        selectedCourtAvailability.value.courtCode,
+      )
     : '',
 );
 
-const slotBuildResult = computed(() => {
-  if (!selectedCourt.value || !venue.value || !selectedDate.value) {
-    return {
-      schedule: selectedDateSchedule.value,
-      slots: [],
-    };
+const currentCourtSlots = computed<AvailabilitySlotItem[]>(
+  () => selectedCourtAvailability.value?.slots ?? [],
+);
+
+const selectedSlotsList = computed<AvailabilitySlotItem[]>(() => {
+  if (selectedSlotStarts.value.length === 0) {
+    return [];
   }
-  return buildCourtTimeSlots({
-    court: selectedCourt.value,
-    dateStr: selectedDate.value,
-    venueStatus: venue.value.venueStatus,
-    venueNow: venueNow.value,
-    schedules: schedules.value,
-    specialDates: specialDates.value,
-    priceRules: priceRules.value,
-  });
+  const selectedSet = new Set(selectedSlotStarts.value);
+  return currentCourtSlots.value.filter(
+    (slot) => slot.status === 'AVAILABLE' && selectedSet.has(slot.startTime),
+  );
 });
 
-const timeSlots = computed(() => slotBuildResult.value.slots);
+const selectedTotalAmount = computed(() => {
+  let total = 0;
+  for (const slot of selectedSlotsList.value) {
+    if (slot.unitAmount !== null && slot.unitAmount !== undefined) {
+      total += Number(slot.unitAmount);
+    }
+  }
+  return Number(total.toFixed(2));
+});
+
+const selectedRangeText = computed(() => {
+  const list = selectedSlotsList.value;
+  if (list.length === 0) {
+    return '';
+  }
+  const first = list[0];
+  const last = list[list.length - 1];
+  if (!first || !last) {
+    return '';
+  }
+  return `${first.startTime} - ${last.endTime}`;
+});
 
 const sortedSchedules = computed<ScheduleRuleItem[]>(() =>
   [...schedules.value].sort((a, b) => a.weekday - b.weekday),
@@ -187,10 +235,13 @@ const bookingActionButtonText = computed(() => {
   if (!selectedDateSchedule.value.isOpen) {
     return '当日暂不营业';
   }
-  if (!selectedCourt.value) {
+  if (!selectedCourtAvailability.value) {
     return '请选择可用场地';
   }
-  return '预约模块接入后开放下单';
+  if (selectedSlotsList.value.length === 0) {
+    return '请选择预约时间片';
+  }
+  return '提交预约（待下一批接入）';
 });
 
 function formatLocation(): string {
@@ -209,11 +260,69 @@ function goBack(): void {
   void router.push({ name: 'venues' });
 }
 
-function syncDefaultSelections(): void {
+function syncCourtSelectionFromAvailability(): void {
+  const list = availabilityCourts.value;
+  if (list.length === 0) {
+    selectedCourtId.value = null;
+    selectedSlotStarts.value = [];
+    return;
+  }
+  if (!selectedCourtId.value || !list.some((c) => c.courtId === selectedCourtId.value)) {
+    selectedCourtId.value = list[0]?.courtId ?? null;
+    selectedSlotStarts.value = [];
+    return;
+  }
+  // 校验已选时段在新数据中仍处于 AVAILABLE
+  const currentCourt = list.find((c) => c.courtId === selectedCourtId.value);
+  if (!currentCourt || selectedSlotStarts.value.length === 0) {
+    return;
+  }
+  const availableSet = new Set(
+    currentCourt.slots.filter((s) => s.status === 'AVAILABLE').map((s) => s.startTime),
+  );
+  if (selectedSlotStarts.value.some((start) => !availableSet.has(start))) {
+    selectedSlotStarts.value = [];
+  }
+}
+
+async function fetchAvailability(): Promise<void> {
+  if (!venueId.value || !selectedDate.value || !selectedSportType.value) {
+    return;
+  }
+  const requestId = ++availabilityRequestSeq;
+  loadingAvailability.value = true;
+  availabilityError.value = '';
+  try {
+    const result = await bookingApi.getVenueAvailability(venueId.value, {
+      businessDate: selectedDate.value,
+      sportType: selectedSportType.value,
+    });
+    if (requestId !== availabilityRequestSeq) {
+      return;
+    }
+    availability.value = result;
+    syncCourtSelectionFromAvailability();
+  } catch (error) {
+    if (requestId !== availabilityRequestSeq) {
+      return;
+    }
+    availability.value = null;
+    selectedSlotStarts.value = [];
+    availabilityError.value = isApiRequestError(error)
+      ? error.message
+      : '获取可预约时间片失败，请稍后重试';
+  } finally {
+    if (requestId === availabilityRequestSeq) {
+      loadingAvailability.value = false;
+    }
+  }
+}
+
+function initializeDefaults(): void {
   const sports = venue.value?.sportTypes ?? [];
   if (!selectedSportType.value || !sports.includes(selectedSportType.value)) {
     const preferred =
-      sports.find((sport) => courts.value.some((court) => court.sportType === sport)) ??
+      sports.find((sport) => detailCourts.value.some((court) => court.sportType === sport)) ??
       sports[0] ??
       null;
     selectedSportType.value = preferred;
@@ -226,13 +335,22 @@ function syncDefaultSelections(): void {
   ) {
     selectedDate.value = venueToday.value;
   }
+}
 
-  const matchingCourts = courtsForSelectedSport.value;
-  if (
-    !selectedCourtId.value ||
-    !matchingCourts.some((court) => court.courtId === selectedCourtId.value)
-  ) {
-    selectedCourtId.value = matchingCourts[0]?.courtId ?? null;
+async function fetchPageData(): Promise<void> {
+  if (!venueId.value) {
+    return;
+  }
+  loadingDetail.value = true;
+  try {
+    detail.value = await venueApi.getPublicVenueDetail(venueId.value);
+    initializeDefaults();
+    await fetchAvailability();
+  } catch (error) {
+    ElMessage.error(isApiRequestError(error) ? error.message : '场馆不存在或暂未上架');
+    await router.replace({ name: 'venues' });
+  } finally {
+    loadingDetail.value = false;
   }
 }
 
@@ -241,50 +359,119 @@ function selectSport(sportType: SportType): void {
     return;
   }
   selectedSportType.value = sportType;
-  const firstCourt = courts.value.find((court) => court.sportType === sportType);
-  selectedCourtId.value = firstCourt?.courtId ?? null;
+  selectedCourtId.value = null;
+  selectedSlotStarts.value = [];
+  void fetchAvailability();
 }
 
 function selectDate(dateStr: string): void {
   if (dateStr < venueToday.value || dateStr > maxBookableDate.value) {
     return;
   }
+  if (selectedDate.value === dateStr) {
+    return;
+  }
   selectedDate.value = dateStr;
+  selectedSlotStarts.value = [];
+  void fetchAvailability();
+}
+
+function handleDatePickerChange(value: string | null): void {
+  if (!value) {
+    return;
+  }
+  selectDate(value);
 }
 
 function selectCourt(courtId: string): void {
-  selectedCourtId.value = courtId;
-}
-
-async function fetchDetail(): Promise<void> {
-  if (!venueId.value) {
+  if (selectedCourtId.value === courtId) {
     return;
   }
-  loading.value = true;
-  try {
-    detail.value = await venueApi.getPublicVenueDetail(venueId.value);
-    syncDefaultSelections();
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '场馆不存在或暂未上架');
-    await router.replace({ name: 'venues' });
-  } finally {
-    loading.value = false;
+  selectedCourtId.value = courtId;
+  selectedSlotStarts.value = [];
+}
+
+function isSlotSelected(startTime: string): boolean {
+  return selectedSlotStarts.value.includes(startTime);
+}
+
+function clearSelectedSlots(): void {
+  selectedSlotStarts.value = [];
+}
+
+function handleSlotClick(slot: AvailabilitySlotItem, index: number): void {
+  if (slot.status !== 'AVAILABLE' || isPaused.value) {
+    return;
   }
+
+  const current = selectedSlotStarts.value;
+  if (current.length === 0) {
+    selectedSlotStarts.value = [slot.startTime];
+    return;
+  }
+
+  const firstStart = current[0];
+  const lastStart = current[current.length - 1];
+  const firstIdx = currentCourtSlots.value.findIndex((item) => item.startTime === firstStart);
+  const lastIdx = currentCourtSlots.value.findIndex((item) => item.startTime === lastStart);
+
+  if (firstIdx < 0 || lastIdx < 0) {
+    selectedSlotStarts.value = [slot.startTime];
+    return;
+  }
+
+  // 点击单选本身 -> 取消选中
+  if (index === firstIdx && firstIdx === lastIdx) {
+    selectedSlotStarts.value = [];
+    return;
+  }
+
+  // 紧邻左边界 -> 向左扩选
+  if (index === firstIdx - 1) {
+    selectedSlotStarts.value = [slot.startTime, ...current];
+    return;
+  }
+
+  // 紧邻右边界 -> 向右扩选
+  if (index === lastIdx + 1) {
+    selectedSlotStarts.value = [...current, slot.startTime];
+    return;
+  }
+
+  // 点击左端 -> 收缩左端
+  if (index === firstIdx) {
+    selectedSlotStarts.value = current.slice(1);
+    return;
+  }
+
+  // 点击右端 -> 收缩右端
+  if (index === lastIdx) {
+    selectedSlotStarts.value = current.slice(0, -1);
+    return;
+  }
+
+  // 点击非相邻时段或连续区间中间时段 -> 重置为本次点击时段
+  selectedSlotStarts.value = [slot.startTime];
+  ElMessage.info('单次预约仅支持同一场地连续时间片，已为您切换为所选时段');
 }
 
 watch(
   () => venueId.value,
   () => {
+    availabilityRequestSeq += 1;
+    availability.value = null;
+    availabilityError.value = '';
     selectedSportType.value = null;
     selectedDate.value = '';
     selectedCourtId.value = null;
+    selectedSlotStarts.value = [];
     expandedInfoNames.value = [];
-    void fetchDetail();
+    void fetchPageData();
   },
 );
 
 onMounted(() => {
-  void fetchDetail();
+  void fetchPageData();
 });
 </script>
 
@@ -294,11 +481,17 @@ onMounted(() => {
       <el-button link :icon="ArrowLeft" class="back-btn" @click="goBack">
         返回场馆发现
       </el-button>
-      <el-button :loading="loading" :icon="Refresh" @click="fetchDetail">刷新</el-button>
+      <el-button
+        :loading="loadingDetail || loadingAvailability"
+        :icon="Refresh"
+        @click="fetchPageData"
+      >
+        刷新状态
+      </el-button>
     </div>
 
     <!-- 1. 场馆头部信息 + 运动项目选择 -->
-    <section v-loading="loading" class="svp-card venue-hero-card">
+    <section v-loading="loadingDetail" class="svp-card venue-hero-card">
       <template v-if="venue">
         <div class="hero-top">
           <div class="hero-main">
@@ -306,10 +499,13 @@ onMounted(() => {
               <h1 class="venue-title">{{ venue.venueName }}</h1>
               <el-tag
                 size="small"
-                :type="venueStatusMeta[venue.venueStatus]?.type ?? 'info'"
+                :type="venueStatusMeta[effectiveVenueStatus ?? venue.venueStatus]?.type ?? 'info'"
                 effect="light"
               >
-                {{ venueStatusMeta[venue.venueStatus]?.label ?? venue.venueStatus }}
+                {{
+                  venueStatusMeta[effectiveVenueStatus ?? venue.venueStatus]?.label ??
+                  venue.venueStatus
+                }}
               </el-tag>
             </div>
 
@@ -353,10 +549,10 @@ onMounted(() => {
       type="warning"
       show-icon
       :closable="false"
-      title="该场馆当前处于「暂停营业」状态，仅支持查看场地与价格信息，暂不可发起预约。"
+      title="该场馆当前处于「暂停营业」状态，仅支持查看场地与价格信息，禁止发起预约。"
     />
 
-    <!-- 2. 主预约工作区：选择日期 -> 选择场地 -> 查看当天时间片与价格 -->
+    <!-- 2. 主预约工作区：选择日期 -> 选择场地 -> 点选当天连续时间片 -->
     <section v-if="detail && selectedSportType" class="svp-card booking-workspace-card">
       <!-- Step 1: 日期栏（未来7天 + 30天日历入口） -->
       <div class="workspace-block">
@@ -364,13 +560,13 @@ onMounted(() => {
           <div>
             <h2 class="block-title">选择预约日期</h2>
             <p class="block-subtitle">
-              支持提前浏览未来 30 天安排（当前显示近 7 天，右侧日历可选第 8~30 天）
+              支持查询未来 30 天安排（默认展示近 7 天，右侧日历可切换未来第 8~30 天）
             </p>
           </div>
 
           <div class="calendar-picker-wrap">
             <el-date-picker
-              v-model="selectedDate"
+              :model-value="selectedDate"
               type="date"
               value-format="YYYY-MM-DD"
               :clearable="false"
@@ -378,6 +574,7 @@ onMounted(() => {
               :disabled-date="disableBeyondThirtyDays"
               placeholder="选择未来 30 天日期"
               style="width: 190px"
+              @update:model-value="handleDatePickerChange"
             />
           </div>
         </div>
@@ -444,49 +641,76 @@ onMounted(() => {
 
       <div class="workspace-divider" />
 
-      <!-- Step 2: 按运动类型展示启用中的场地 -->
+      <!-- Step 2: 按运动类型展示启用中场地 -->
       <div class="workspace-block">
         <div class="block-header">
           <div>
             <h2 class="block-title">选择{{ selectedSportLabel }}场地</h2>
             <p class="block-subtitle">
-              共 {{ courtCardItems.length }} 块启用中场地，卡片内展示所选日期的每小时有效价格
+              共 {{ courtCardItems.length }} 块启用中场地，展示所选日期的最终有效价格与实时可约数量
             </p>
           </div>
         </div>
 
-        <el-empty
-          v-if="courtCardItems.length === 0"
-          :image-size="64"
-          :description="`该场馆暂无可用的${selectedSportLabel}场地`"
-        />
+        <el-alert
+          v-if="availabilityError"
+          type="error"
+          show-icon
+          :closable="false"
+          :title="availabilityError"
+        >
+          <template #default>
+            <el-button link type="primary" @click="fetchAvailability">点击重试</el-button>
+          </template>
+        </el-alert>
 
-        <div v-else class="court-selector-grid">
-          <button
-            v-for="item in courtCardItems"
-            :key="item.court.courtId"
-            type="button"
-            class="court-select-card"
-            :class="{ 'is-active': selectedCourtId === item.court.courtId }"
-            @click="selectCourt(item.court.courtId)"
-          >
-            <div class="court-select-top">
-              <span class="court-select-name">{{ item.displayName }}</span>
-              <span class="court-code-tag mono-text">{{ item.court.courtCode }}</span>
-            </div>
-            <div
-              class="court-daily-price mono-text"
-              :class="{ 'is-muted': item.dailyPrice.minPrice === null }"
+        <div v-loading="loadingAvailability" class="court-selector-wrap">
+          <el-empty
+            v-if="!loadingAvailability && !availabilityError && courtCardItems.length === 0"
+            :image-size="64"
+            :description="`该场馆暂无可用的${selectedSportLabel}场地`"
+          />
+
+          <div v-else-if="courtCardItems.length > 0" class="court-selector-grid">
+            <button
+              v-for="item in courtCardItems"
+              :key="item.court.courtId"
+              type="button"
+              class="court-select-card"
+              :class="{ 'is-active': selectedCourtId === item.court.courtId }"
+              @click="selectCourt(item.court.courtId)"
             >
-              {{ item.dailyPrice.label }}
-            </div>
-          </button>
+              <div class="court-select-top">
+                <span class="court-select-name">{{ item.displayName }}</span>
+                <span
+                  class="court-avail-tag"
+                  :class="{ 'is-zero': item.priceSummary.availableCount === 0 }"
+                >
+                  {{
+                    isPaused
+                      ? '暂停营业'
+                      : !selectedDateSchedule.isOpen
+                        ? '休馆'
+                        : item.priceSummary.availableCount > 0
+                          ? `可约 ${item.priceSummary.availableCount} 场`
+                          : '无可用'
+                  }}
+                </span>
+              </div>
+              <div
+                class="court-daily-price mono-text"
+                :class="{ 'is-muted': item.priceSummary.minPrice === null }"
+              >
+                {{ item.priceSummary.label }}
+              </div>
+            </button>
+          </div>
         </div>
       </div>
 
       <div class="workspace-divider" />
 
-      <!-- Step 3: 选中场地当天时间片、价格与状态 -->
+      <!-- Step 3: 选中场地当天实时时间片、价格与连续多选 -->
       <div class="workspace-block">
         <div class="block-header">
           <div>
@@ -494,8 +718,8 @@ onMounted(() => {
               <h2 class="block-title">
                 {{
                   selectedCourtDisplayName
-                    ? `${selectedCourtDisplayName} · 当天时间片与价格`
-                    : '当天时间片与价格'
+                    ? `${selectedCourtDisplayName} · 当天可预约时间片`
+                    : '当天可预约时间片'
                 }}
               </h2>
               <el-tag v-if="selectedDate" size="small" effect="plain" class="mono-text">
@@ -503,7 +727,7 @@ onMounted(() => {
               </el-tag>
             </div>
             <p class="block-subtitle">
-              按 60 分钟整点切分，展示最终生效价格；暂停营业、已过时段或未定价时段均不可预约
+              点选「可预约」时间片支持同场地连续多选（再次点击已选首尾时段可取消）；已约满或不可预约时段不可点击
             </p>
           </div>
 
@@ -513,6 +737,10 @@ onMounted(() => {
               <span>可预约</span>
             </span>
             <span class="legend-item">
+              <span class="legend-dot is-selected" />
+              <span>已选中</span>
+            </span>
+            <span class="legend-item">
               <span class="legend-dot is-booked" />
               <span>已约满</span>
             </span>
@@ -520,71 +748,93 @@ onMounted(() => {
               <span class="legend-dot is-unavailable" />
               <span>不可预约</span>
             </span>
-            <span class="legend-item">
-              <span class="legend-dot is-pending-sync" />
-              <span>待接入预约</span>
-            </span>
           </div>
         </div>
 
-        <el-alert
-          v-if="!isPaused && selectedCourt && selectedDateSchedule.isOpen"
-          type="info"
-          show-icon
-          :closable="false"
-          title="时间片与单价已对接真实场馆数据；实时余量占用（可预约 / 已约满）及选片下单将在预约模块接入后同步生效。"
-        />
+        <div v-loading="loadingAvailability" class="slots-area-wrap">
+          <el-empty
+            v-if="!loadingAvailability && !selectedCourtAvailability"
+            :image-size="64"
+            description="请先在上方选择一块可用场地"
+          />
 
-        <el-empty
-          v-if="!selectedCourt"
-          :image-size="64"
-          description="请先在上方选择一块可用场地"
-        />
+          <el-empty
+            v-else-if="!loadingAvailability && !selectedDateSchedule.isOpen"
+            :image-size="64"
+            :description="`${selectedDate}（${selectedDateWeekdayLabel}）${selectedDateSchedule.closedReason}，暂无可预约时间片`"
+          />
 
-        <el-empty
-          v-else-if="!selectedDateSchedule.isOpen"
-          :image-size="64"
-          :description="`${selectedDate}（${selectedDateWeekdayLabel}）${selectedDateSchedule.closedReason}，暂无可展示时间片`"
-        />
+          <div v-else-if="currentCourtSlots.length > 0" class="slots-grid">
+            <button
+              v-for="(slot, index) in currentCourtSlots"
+              :key="slot.startTime"
+              type="button"
+              class="slot-card"
+              :class="{
+                'is-available': slot.status === 'AVAILABLE',
+                'is-selected': isSlotSelected(slot.startTime),
+                'is-booked': slot.status === 'BOOKED',
+                'is-unavailable': slot.status === 'UNAVAILABLE',
+              }"
+              :disabled="slot.status !== 'AVAILABLE' || isPaused"
+              @click="handleSlotClick(slot, index)"
+            >
+              <div class="slot-time mono-text">{{ slot.startTime }} - {{ slot.endTime }}</div>
+              <div class="slot-price mono-text" :class="{ 'is-empty': slot.unitAmount === null }">
+                {{
+                  slot.unitAmount !== null ? formatConsumerPrice(slot.unitAmount) : '暂未定价'
+                }}
+              </div>
+              <div class="slot-status-row">
+                <span class="slot-status-badge">
+                  {{
+                    isSlotSelected(slot.startTime)
+                      ? '已选中'
+                      : getSlotStatusDisplay(slot.status, slot.unavailableReason).badge
+                  }}
+                </span>
+                <span
+                  v-if="slot.status === 'UNAVAILABLE'"
+                  class="slot-reason"
+                >
+                  {{ getSlotStatusDisplay(slot.status, slot.unavailableReason).reasonText }}
+                </span>
+              </div>
+            </button>
+          </div>
+        </div>
 
-        <div v-else class="slots-grid">
-          <div
-            v-for="slot in timeSlots"
-            :key="slot.startTime"
-            class="slot-card"
-            :class="{
-              'is-available': slot.status === 'AVAILABLE',
-              'is-booked': slot.status === 'BOOKED',
-              'is-unavailable': slot.status === 'UNAVAILABLE',
-              'is-pending-sync': slot.status === 'PENDING_SYNC',
-            }"
-          >
-            <div class="slot-time mono-text">{{ slot.startTime }} - {{ slot.endTime }}</div>
-            <div class="slot-price mono-text" :class="{ 'is-empty': slot.price === null }">
-              {{ slot.price !== null ? formatConsumerPrice(slot.price) : '暂未定价' }}
+        <!-- 底部实时汇总与待接入下单栏 -->
+        <div class="booking-footer-bar">
+          <div class="booking-summary-left">
+            <div v-if="selectedSlotsList.length > 0" class="selected-summary-main">
+              <div class="summary-title-line">
+                <el-icon><Calendar /></el-icon>
+                <span>
+                  已选：<strong>{{ selectedCourtDisplayName }}</strong> ·
+                  <span class="mono-text">{{ selectedDate }}</span>
+                  （{{ selectedDateWeekdayLabel }}）
+                  <strong class="mono-text range-highlight">{{ selectedRangeText }}</strong>
+                  （共 {{ selectedSlotsList.length }} 小时）
+                </span>
+                <el-button link type="info" @click="clearSelectedSlots">清空</el-button>
+              </div>
+              <div class="summary-total-line">
+                预计金额合计：
+                <span class="total-amount mono-text">
+                  {{ formatConsumerPrice(selectedTotalAmount) }}
+                </span>
+              </div>
             </div>
-            <div class="slot-status-row">
-              <span class="slot-status-badge">{{ slot.statusLabel }}</span>
-              <span
-                v-if="slot.status === 'UNAVAILABLE'"
-                class="slot-reason"
-              >
-                {{ slot.statusReason }}
+
+            <div v-else class="booking-empty-summary">
+              <el-icon><Calendar /></el-icon>
+              <span>
+                <template v-if="isPaused">当前场馆暂停营业，禁止预约</template>
+                <template v-else-if="!selectedDateSchedule.isOpen">当前所选日期不营业</template>
+                <template v-else>请在上方点选「可预约」的连续 60 分钟时间片</template>
               </span>
             </div>
-          </div>
-        </div>
-
-        <!-- 底部预约栏 -->
-        <div class="booking-footer-bar">
-          <div class="booking-selection-summary">
-            <el-icon><Calendar /></el-icon>
-            <span v-if="selectedCourt">
-              当前查看：<strong>{{ selectedCourtDisplayName }}</strong> ·
-              <span class="mono-text">{{ selectedDate }}</span>
-              （{{ selectedDateWeekdayLabel }}）
-            </span>
-            <span v-else>暂未选择具体场地</span>
           </div>
 
           <el-button type="primary" size="large" disabled>
@@ -976,9 +1226,13 @@ onMounted(() => {
   color: var(--svp-text-secondary);
 }
 
+.court-selector-wrap {
+  min-height: 76px;
+}
+
 .court-selector-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
   gap: 12px;
 }
 
@@ -1025,13 +1279,18 @@ onMounted(() => {
   color: var(--svp-primary);
 }
 
-.court-code-tag {
+.court-avail-tag {
   font-size: 11.5px;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: var(--svp-radius-sm);
+  background: var(--svp-success-bg);
+  color: var(--svp-success);
+  font-weight: 500;
+}
+
+.court-avail-tag.is-zero {
   background: var(--svp-bg-subtle);
   color: var(--svp-text-muted);
-  border: 1px solid var(--svp-border);
 }
 
 .court-daily-price {
@@ -1070,6 +1329,10 @@ onMounted(() => {
   background: var(--svp-success);
 }
 
+.legend-dot.is-selected {
+  background: var(--svp-primary);
+}
+
 .legend-dot.is-booked {
   background: var(--svp-danger);
 }
@@ -1078,13 +1341,13 @@ onMounted(() => {
   background: #94a3b8;
 }
 
-.legend-dot.is-pending-sync {
-  background: var(--svp-primary);
+.slots-area-wrap {
+  min-height: 110px;
 }
 
 .slots-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
   gap: 12px;
 }
 
@@ -1095,34 +1358,52 @@ onMounted(() => {
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
+  font-family: inherit;
+  text-align: left;
+  transition: all 0.15s ease;
 }
 
 .slot-card.is-available {
   border-color: #bbf7d0;
   background: var(--svp-success-bg);
+  cursor: pointer;
+}
+
+.slot-card.is-available:hover {
+  border-color: var(--svp-primary);
+  transform: translateY(-1px);
+  box-shadow: var(--svp-shadow-xs);
+}
+
+.slot-card.is-selected {
+  border-color: var(--svp-primary) !important;
+  background: var(--svp-primary-soft) !important;
+  box-shadow: 0 0 0 1.5px var(--svp-primary);
 }
 
 .slot-card.is-booked {
   border-color: #fecaca;
   background: var(--svp-danger-bg);
+  cursor: not-allowed;
 }
 
 .slot-card.is-unavailable {
   border-color: var(--svp-border);
   background: var(--svp-bg-subtle);
   opacity: 0.78;
-}
-
-.slot-card.is-pending-sync {
-  border-color: var(--svp-primary-border);
-  background: #ffffff;
+  cursor: not-allowed;
 }
 
 .slot-time {
   font-size: 14px;
   font-weight: 600;
   color: var(--svp-text-primary);
+}
+
+.slot-card.is-selected .slot-time {
+  color: var(--svp-primary);
 }
 
 .slot-price {
@@ -1138,6 +1419,7 @@ onMounted(() => {
 }
 
 .slot-status-row {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1157,6 +1439,11 @@ onMounted(() => {
   color: var(--svp-success);
 }
 
+.slot-card.is-selected .slot-status-badge {
+  background: var(--svp-primary);
+  color: #ffffff;
+}
+
 .slot-card.is-booked .slot-status-badge {
   background: #fee2e2;
   color: var(--svp-danger);
@@ -1165,11 +1452,6 @@ onMounted(() => {
 .slot-card.is-unavailable .slot-status-badge {
   background: #e2e8f0;
   color: var(--svp-text-muted);
-}
-
-.slot-card.is-pending-sync .slot-status-badge {
-  background: var(--svp-primary-soft);
-  color: var(--svp-primary);
 }
 
 .slot-reason {
@@ -1185,15 +1467,51 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 14px;
 }
 
-.booking-selection-summary {
+.booking-summary-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.selected-summary-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.summary-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--svp-text-primary);
+}
+
+.range-highlight {
+  color: var(--svp-primary);
+}
+
+.summary-total-line {
+  font-size: 13px;
+  color: var(--svp-text-secondary);
+}
+
+.total-amount {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--svp-primary);
+}
+
+.booking-empty-summary {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 13.5px;
-  color: var(--svp-text-secondary);
+  color: var(--svp-text-muted);
 }
 
 .info-collapse-card {

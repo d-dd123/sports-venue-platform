@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sportsvenue.common.response.PageResult;
 import com.sportsvenue.venue.court.dto.CourtSummary;
 import com.sportsvenue.venue.court.service.CourtService;
+import com.sportsvenue.venue.discovery.dto.BookingRuleCourt;
 import com.sportsvenue.venue.discovery.dto.PublicVenueDetail;
+import com.sportsvenue.venue.discovery.dto.VenueBookingRulesSnapshot;
 import com.sportsvenue.venue.merchant.constant.MerchantStatus;
 import com.sportsvenue.venue.merchant.entity.MerchantEntity;
 import com.sportsvenue.venue.merchant.mapper.MerchantMapper;
@@ -32,6 +34,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -106,37 +109,12 @@ public class PublicVenueService {
      * 查询单个可见场馆详情，聚合启用中场地、营业排期与有效价格规则。
      */
     public PublicVenueDetail getPublicVenueDetail(Long venueId) {
-        final VenueEntity venue;
-        try {
-            venue = venueMapper.selectById(venueId);
-            if (!isPubliclyVisibleVenue(venue)) {
-                throw new VenueNotFoundException(HIDDEN_VENUE_MESSAGE);
-            }
-            MerchantEntity merchant = merchantMapper.selectById(venue.getMerchantId());
-            if (merchant == null || !MerchantStatus.ACTIVE.equals(merchant.getMerchantStatus())) {
-                throw new VenueNotFoundException(HIDDEN_VENUE_MESSAGE);
-            }
-        } catch (DataAccessException exception) {
-            log.error("查询场馆发现详情失败，venueId={}，错误类型={}",
-                    venueId, exception.getClass().getSimpleName());
-            throw new VenueServiceUnavailableException("场馆服务暂不可用");
-        }
-
+        VenueEntity venue = requireVisibleVenueEntity(venueId);
         LocalDate venueToday = LocalDate.now(clock.withZone(ZoneId.of(venue.getZoneId())));
-
-        final VenueSummary venueSummary;
-        try {
-            venueSummary = venueService.toVenueSummary(venue);
-        } catch (DataAccessException exception) {
-            log.error("组装场馆摘要失败，venueId={}，错误类型={}",
-                    venueId, exception.getClass().getSimpleName());
-            throw new VenueServiceUnavailableException("场馆服务暂不可用");
-        }
+        VenueSummary venueSummary = buildVenueSummarySafely(venueId, venue);
 
         List<CourtSummary> activeCourts = courtService.listActiveCourtsForDiscovery(venueId);
-        Set<Long> activeCourtIds = activeCourts.stream()
-                .map(court -> Long.parseLong(court.courtId()))
-                .collect(Collectors.toSet());
+        Set<Long> activeCourtIds = extractCourtIds(activeCourts);
         List<ScheduleRuleItem> schedules = scheduleService.listSchedulesForDiscovery(venueId);
         List<SpecialDateRuleItem> specialDates =
                 scheduleService.listUpcomingSpecialDatesForDiscovery(venueId, venueToday);
@@ -144,6 +122,101 @@ public class PublicVenueService {
                 priceRuleService.listPriceRulesForDiscovery(venueId, venueToday, activeCourtIds);
 
         return new PublicVenueDetail(venueSummary, activeCourts, schedules, specialDates, priceRules);
+    }
+
+    /**
+     * 查询指定营业日有效的场馆预约规则快照（供 booking-service 内部只读调用）。
+     */
+    public VenueBookingRulesSnapshot getVenueBookingRules(Long venueId, LocalDate businessDate) {
+        VenueEntity venue = requireVisibleVenueEntity(venueId);
+        VenueSummary venueSummary = buildVenueSummarySafely(venueId, venue);
+
+        List<CourtSummary> activeCourts = courtService.listActiveCourtsForDiscovery(venueId);
+        Set<Long> activeCourtIds = extractCourtIds(activeCourts);
+
+        Optional<SpecialDateRuleItem> specialDate =
+                scheduleService.findSpecialDateForDiscovery(venueId, businessDate);
+        boolean isOpen;
+        String openTime = null;
+        String closeTime = null;
+        boolean isSpecialDate = false;
+        String scheduleRemark = "";
+
+        if (specialDate.isPresent()) {
+            SpecialDateRuleItem item = specialDate.get();
+            isSpecialDate = true;
+            isOpen = item.isOpen();
+            openTime = item.isOpen() ? item.openTime() : null;
+            closeTime = item.isOpen() ? item.closeTime() : null;
+            scheduleRemark = item.remark() == null ? "" : item.remark();
+        } else {
+            int weekday = businessDate.getDayOfWeek().getValue();
+            Optional<ScheduleRuleItem> weekly = scheduleService.findWeeklyScheduleForDiscovery(venueId, weekday);
+            if (weekly.isPresent() && weekly.get().isOpen()) {
+                isOpen = true;
+                openTime = weekly.get().openTime();
+                closeTime = weekly.get().closeTime();
+            } else {
+                isOpen = false;
+            }
+        }
+
+        List<PriceRuleItem> priceRules =
+                priceRuleService.listPriceRulesForBookingDate(venueId, businessDate, activeCourtIds);
+        List<BookingRuleCourt> ruleCourts = activeCourts.stream()
+                .map(BookingRuleCourt::from)
+                .toList();
+
+        return new VenueBookingRulesSnapshot(
+                venueSummary.venueId(),
+                venueSummary.merchantId(),
+                venueSummary.venueName(),
+                venueSummary.zoneId(),
+                venueSummary.venueStatus(),
+                venueSummary.sportTypes(),
+                businessDate,
+                isOpen,
+                openTime,
+                closeTime,
+                isSpecialDate,
+                scheduleRemark,
+                ruleCourts,
+                priceRules
+        );
+    }
+
+    private VenueEntity requireVisibleVenueEntity(Long venueId) {
+        try {
+            VenueEntity venue = venueMapper.selectById(venueId);
+            if (!isPubliclyVisibleVenue(venue)) {
+                throw new VenueNotFoundException(HIDDEN_VENUE_MESSAGE);
+            }
+            MerchantEntity merchant = merchantMapper.selectById(venue.getMerchantId());
+            if (merchant == null || !MerchantStatus.ACTIVE.equals(merchant.getMerchantStatus())) {
+                throw new VenueNotFoundException(HIDDEN_VENUE_MESSAGE);
+            }
+            return venue;
+        } catch (DataAccessException exception) {
+            log.error("校验可见场馆失败，venueId={}，错误类型={}",
+                    venueId, exception.getClass().getSimpleName());
+            throw new VenueServiceUnavailableException("场馆服务暂不可用");
+        }
+    }
+
+    private VenueSummary buildVenueSummarySafely(Long venueId, VenueEntity venue) {
+        try {
+            return venueService.toVenueSummary(venue);
+        } catch (DataAccessException exception) {
+            log.error("组装场馆摘要失败，venueId={}，错误类型={}",
+                    venueId, exception.getClass().getSimpleName());
+            throw new VenueServiceUnavailableException("场馆服务暂不可用");
+        }
+    }
+
+    private Set<Long> extractCourtIds(List<CourtSummary> courts) {
+        return courts.stream()
+                .map(court -> Long.parseLong(court.courtId()))
+                .collect(Collectors.toSet());
     }
 
     /**

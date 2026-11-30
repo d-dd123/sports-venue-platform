@@ -1,0 +1,206 @@
+openapi: 3.1.0
+info:
+  title: 运动场馆预约服务接口
+  version: 1.0.0
+  description: |
+    booking-service HTTP 接口契约，涵盖实时可预约时间片查询（后续批次逐步扩展预约提交与个人预约查询）。
+    所有公开 /api/... 接口均要求用户登录并经网关鉴权透传 X-User-* 上下文。所有有响应体的成功和失败响应均遵循统一 ApiResult 格式。
+  x-contract-status: baseline-v1.0
+servers:
+  - url: http://localhost:8083
+    description: 本地 booking-service
+  - url: http://localhost:8080
+    description: 本地 gateway-service 统一入口
+tags:
+  - name: 可预约时间片查询
+paths:
+  /api/venues/{venueId}/availability:
+    get:
+      tags: [可预约时间片查询]
+      operationId: getVenueAvailability
+      summary: 查询场馆指定营业日实时可预约时间片
+      description: |
+        已登录用户可调用。仅支持查询场馆当地今日至今日 + 29 天内的日期。
+        - 仅对 review_status=APPROVED、venue_status IN (OPEN, PAUSED) 且所属商家为 ACTIVE 的场馆返回数据，其余返回 404。
+        - 特殊日期排期优先于常规星期排期；闭馆/休馆/未配置排期时不生成时间片。
+        - 价格裁决严格按「场地专属特殊日期 > 场地专属常规星期 > 项目默认特殊日期 > 项目默认常规星期」计算最终生效价格。
+        - 状态按「场馆 PAUSED（UNAVAILABLE/VENUE_PAUSED） > 已开始或已过时段（UNAVAILABLE/PAST_SLOT） > 无匹配价格（UNAVAILABLE/NO_PRICE） > occupancy_slot 存在 HELD/CONFIRMED/RELEASING 占用（BOOKED） > 可预约（AVAILABLE）」判定。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [BOK-001]
+      parameters:
+        - $ref: '#/components/parameters/VenueId'
+        - name: businessDate
+          in: query
+          required: true
+          description: 查询营业日（YYYY-MM-DD，限定场馆当地今日至今日 + 29 天）
+          schema:
+            type: string
+            format: date
+        - name: sportType
+          in: query
+          required: false
+          description: 可选运动类型筛选；传入时校验当前场馆已开通该运动类型
+          schema:
+            $ref: '#/components/schemas/SportType'
+      responses:
+        '200':
+          description: 场馆时间片价格与实时占用状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueAvailabilitySuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+components:
+  securitySchemes:
+    userBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 用户访问令牌（经网关验签透传）。
+  parameters:
+    VenueId:
+      name: venueId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+  responses:
+    BadRequest:
+      description: 请求参数无效、日期超限或运动类型无效
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    Unauthorized:
+      description: 访问令牌无效或已失效
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    NotFound:
+      description: 目标场馆不存在或未满足可浏览条件
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+    Unavailable:
+      description: 下游场馆服务或持久化依赖暂不可用
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiFailureResult' }
+  schemas:
+    ApiResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+        message:
+          type: string
+        data: {}
+        details:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string }
+              code: { type: string }
+              message: { type: string }
+    ApiSuccessResult:
+      allOf:
+        - $ref: '#/components/schemas/ApiResult'
+        - type: object
+          properties:
+            code: { const: SUCCESS }
+    ApiFailureResult:
+      allOf:
+        - $ref: '#/components/schemas/ApiResult'
+        - type: object
+          properties:
+            code:
+              not: { const: SUCCESS }
+            data:
+              type: 'null'
+    Id:
+      type: string
+      pattern: '^[0-9]+$'
+      description: 无符号 64 位 ID，以十进制字符串传输。
+    LocalTimeString:
+      type: string
+      pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+    SportType:
+      type: string
+      enum: [BADMINTON, BASKETBALL, FOOTBALL, TENNIS, TABLE_TENNIS, SWIMMING, FITNESS, OTHER]
+    VenueStatus:
+      type: string
+      enum: [OFFLINE, OPEN, PAUSED, FORCED_OFFLINE]
+    SlotAvailabilityStatus:
+      type: string
+      enum: [AVAILABLE, BOOKED, UNAVAILABLE]
+    SlotUnavailableReason:
+      type: string
+      enum: [VENUE_PAUSED, PAST_SLOT, NO_PRICE]
+    AvailabilitySlotItem:
+      type: object
+      required: [startTime, endTime, slotStartAtUtc, slotEndAtUtc, status]
+      properties:
+        startTime: { $ref: '#/components/schemas/LocalTimeString' }
+        endTime: { $ref: '#/components/schemas/LocalTimeString' }
+        slotStartAtUtc: { type: string, format: date-time }
+        slotEndAtUtc: { type: string, format: date-time }
+        unitAmount:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: 'null'
+        status: { $ref: '#/components/schemas/SlotAvailabilityStatus' }
+        unavailableReason:
+          anyOf:
+            - $ref: '#/components/schemas/SlotUnavailableReason'
+            - type: 'null'
+    CourtAvailabilityItem:
+      type: object
+      required: [courtId, courtCode, sportType, slots]
+      properties:
+        courtId: { $ref: '#/components/schemas/Id' }
+        courtCode: { type: string }
+        sportType: { $ref: '#/components/schemas/SportType' }
+        slots:
+          type: array
+          items: { $ref: '#/components/schemas/AvailabilitySlotItem' }
+    VenueAvailabilityResponse:
+      type: object
+      required: [venueId, venueName, venueStatus, zoneId, businessDate, isOpen, isSpecialDate, scheduleRemark, courts]
+      properties:
+        venueId: { $ref: '#/components/schemas/Id' }
+        venueName: { type: string }
+        venueStatus: { $ref: '#/components/schemas/VenueStatus' }
+        zoneId: { type: string }
+        businessDate: { type: string, format: date }
+        isOpen: { type: boolean }
+        openTime:
+          anyOf:
+            - $ref: '#/components/schemas/LocalTimeString'
+            - type: 'null'
+        closeTime:
+          anyOf:
+            - $ref: '#/components/schemas/LocalTimeString'
+            - type: 'null'
+        isSpecialDate: { type: boolean }
+        scheduleRemark: { type: string }
+        courts:
+          type: array
+          items: { $ref: '#/components/schemas/CourtAvailabilityItem' }
+    VenueAvailabilitySuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/VenueAvailabilityResponse' }
