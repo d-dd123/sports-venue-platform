@@ -1,12 +1,13 @@
-package com.sportsvenue.booking.availability.support;
+package com.sportsvenue.booking.shared.support;
 
-import com.sportsvenue.booking.availability.exception.BookingServiceUnavailableException;
-import com.sportsvenue.booking.availability.exception.InvalidAvailabilityRequestException;
-import com.sportsvenue.booking.availability.exception.VenueNotAvailableException;
+import com.sportsvenue.booking.shared.exception.BookingServiceUnavailableException;
+import com.sportsvenue.booking.shared.exception.BookingValidationException;
+import com.sportsvenue.booking.shared.exception.VenueNotAvailableException;
 import com.sportsvenue.common.auth.verifier.InternalServiceProperties;
 import com.sportsvenue.common.auth.verifier.ServiceKeyVerifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -29,7 +30,7 @@ public class VenueRulesClient {
     private final InternalServiceProperties internalServiceProperties;
 
     public VenueRulesClient(
-            RestClient venueServiceRestClient,
+            @Qualifier("venueServiceRestClient") RestClient venueServiceRestClient,
             InternalServiceProperties internalServiceProperties
     ) {
         this.venueServiceRestClient = venueServiceRestClient;
@@ -55,7 +56,7 @@ public class VenueRulesClient {
         } catch (HttpClientErrorException.NotFound exception) {
             throw new VenueNotAvailableException("场馆不存在或暂未上架");
         } catch (HttpClientErrorException.BadRequest exception) {
-            throw new InvalidAvailabilityRequestException("场馆预约查询日期参数无效");
+            throw new BookingValidationException("场馆预约查询日期参数无效");
         } catch (RestClientException exception) {
             log.error("调用 venue-service 获取场馆规则快照失败，venueId={}，businessDate={}，错误类型={}",
                     venueId, businessDate, exception.getClass().getSimpleName());

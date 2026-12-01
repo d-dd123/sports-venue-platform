@@ -32,3 +32,15 @@ booking:
   venue-service:
     base-url: http://localhost:8082
     timeout: 5s
+  order-service:
+    base-url: http://localhost:8084
+    timeout: 5s
+  lock:
+    ttl-seconds: 30
+  compensation:
+    enabled: true
+    poll-interval-ms: 5000
+    reconcile-interval-ms: 30000
+    max-attempts: 8
+    order-create-grace-seconds: 15
+    stale-pending-seconds: 60

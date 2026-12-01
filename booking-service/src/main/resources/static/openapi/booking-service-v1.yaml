@@ -68,8 +68,8 @@ paths:
       description: |
         已登录 ACTIVE 用户可调用。实现跨场馆规则校验、价格保护、防超卖锁占与幂等建单：
         - 仅允许对 review_status=APPROVED、venue_status=OPEN、所属商家 ACTIVE 且场地 ACTIVE 的目标创建预约（PAUSED 场馆不可预约）。
-        - 营业日必须在场馆当地今日至今日 + 29 天范围内；所选时间片必须为同一场馆、同一场地、同一营业日内连续 1..4 个整点 60 分钟片，且起点晚于当前 UTC 时间、每片均命中有效价格。
-        - 同一用户同时最多存在 3 笔未支付/处理中预约（CREATING / ORDER_PENDING / PENDING_PAYMENT）。
+        - 营业日必须在场馆当地未来一周内（今日至今日 + 6 天，查看接口仍支持未来 29 天）；所选时间片必须为同一场馆、同一场地、同一营业日内连续 1..4 个整点 60 分钟片，且起点晚于当前 UTC 时间、每片均命中有效价格。
+        - 同一用户同时最多存在 1 笔未支付/处理中预约（CREATING / ORDER_PENDING / PENDING_PAYMENT），存在未支付订单时不可继续预约。
         - 请求体需携带页面展示的 expectedTotalAmount；若后端按 venue-service 最新规则重算总价不一致，拒绝创建并返回 409（code: PRICE_CHANGED）。
         - 请求头 Idempotency-Key 必填：同键同参数幂等返回原结果；同键不同参数返回 409。
         - 采用 Redis + Lua 多片原子前置锁拦截热点并发，并由 MySQL occupancy_slot 主键 (court_id, slot_start_at_utc) 事务作最终防超卖裁决（冲突返回 409，code: SLOT_ALREADY_OCCUPIED）。

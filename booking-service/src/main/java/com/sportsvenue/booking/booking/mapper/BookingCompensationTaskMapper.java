@@ -1,0 +1,93 @@
+package com.sportsvenue.booking.booking.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.sportsvenue.booking.booking.entity.BookingCompensationTaskEntity;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Mapper
+public interface BookingCompensationTaskMapper extends BaseMapper<BookingCompensationTaskEntity> {
+
+    @Insert("""
+            INSERT IGNORE INTO booking_compensation_task (
+                task_id, booking_id, order_id, task_type, source_event_id,
+                task_status, attempt_count, next_attempt_at, last_error_code,
+                created_at, updated_at
+            ) VALUES (
+                #{taskId}, #{bookingId}, #{orderId}, #{taskType}, #{sourceEventId},
+                #{taskStatus}, #{attemptCount}, #{nextAttemptAt}, #{lastErrorCode},
+                #{createdAt}, #{updatedAt}
+            )
+            """)
+    int insertIgnore(BookingCompensationTaskEntity task);
+
+    @Select("""
+            SELECT task_id, booking_id, order_id, task_type, source_event_id,
+                   task_status, attempt_count, next_attempt_at, last_error_code,
+                   created_at, updated_at
+            FROM booking_compensation_task
+            WHERE task_status IN ('PENDING', 'RETRYING')
+              AND next_attempt_at <= #{nowUtc}
+            ORDER BY next_attempt_at ASC, task_id ASC
+            LIMIT #{limit}
+            """)
+    List<BookingCompensationTaskEntity> findDueTasks(
+            @Param("nowUtc") LocalDateTime nowUtc,
+            @Param("limit") int limit
+    );
+
+    @Update("""
+            UPDATE booking_compensation_task
+            SET task_status = 'DONE',
+                order_id = COALESCE(order_id, #{orderId}),
+                last_error_code = NULL,
+                updated_at = #{updatedAt}
+            WHERE task_id = #{taskId}
+              AND task_status IN ('PENDING', 'RETRYING')
+            """)
+    int markDone(
+            @Param("taskId") Long taskId,
+            @Param("orderId") Long orderId,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
+
+    @Update("""
+            UPDATE booking_compensation_task
+            SET task_status = 'RETRYING',
+                attempt_count = #{attemptCount},
+                next_attempt_at = #{nextAttemptAt},
+                last_error_code = #{lastErrorCode},
+                updated_at = #{updatedAt}
+            WHERE task_id = #{taskId}
+              AND task_status IN ('PENDING', 'RETRYING')
+            """)
+    int markRetry(
+            @Param("taskId") Long taskId,
+            @Param("attemptCount") int attemptCount,
+            @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
+            @Param("lastErrorCode") String lastErrorCode,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
+
+    @Update("""
+            UPDATE booking_compensation_task
+            SET task_status = 'DEAD',
+                attempt_count = #{attemptCount},
+                last_error_code = #{lastErrorCode},
+                updated_at = #{updatedAt}
+            WHERE task_id = #{taskId}
+              AND task_status IN ('PENDING', 'RETRYING')
+            """)
+    int markDead(
+            @Param("taskId") Long taskId,
+            @Param("attemptCount") int attemptCount,
+            @Param("lastErrorCode") String lastErrorCode,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
+}

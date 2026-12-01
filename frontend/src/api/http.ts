@@ -26,11 +26,14 @@ export interface HttpRequestConfig extends AxiosRequestConfig {
   skipAuth?: boolean;
   /** 跳过过期自动刷新重试 */
   skipAutoRefresh?: boolean;
+  /** 返回包含 HTTP 状态码与完整 ApiResult 的原始信封（用于处理 202 等非 SUCCESS 2xx 响应） */
+  rawEnvelope?: boolean;
 }
 
 interface InternalHttpRequestConfig extends InternalAxiosRequestConfig {
   skipAuth?: boolean;
   skipAutoRefresh?: boolean;
+  rawEnvelope?: boolean;
   _retried?: boolean;
 }
 
@@ -133,7 +136,15 @@ axiosInstance.interceptors.response.use(
       return undefined as never;
     }
 
+    const config = response.config as InternalHttpRequestConfig | undefined;
     const body = response.data as ApiResult<unknown> | undefined;
+    if (config?.rawEnvelope) {
+      return {
+        status: response.status,
+        result: body,
+      } as never;
+    }
+
     if (!body || body.code !== 'SUCCESS') {
       throw new ApiRequestError({
         status: response.status,
@@ -231,6 +242,19 @@ export const httpClient = {
   },
   post<T>(url: string, data?: unknown, config?: HttpRequestConfig): Promise<T> {
     return sendRequest<T>({ ...config, method: 'POST', url, data });
+  },
+  postEnvelope<T>(
+    url: string,
+    data?: unknown,
+    config?: HttpRequestConfig,
+  ): Promise<{ status: number; result: ApiResult<T> }> {
+    return sendRequest<{ status: number; result: ApiResult<T> }>({
+      ...config,
+      method: 'POST',
+      url,
+      data,
+      rawEnvelope: true,
+    });
   },
   patch<T>(url: string, data?: unknown, config?: HttpRequestConfig): Promise<T> {
     return sendRequest<T>({ ...config, method: 'PATCH', url, data });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
@@ -18,6 +18,11 @@ import type {
   CourtAvailabilityItem,
   VenueAvailabilityResponse,
 } from '@/types/availability';
+import {
+  BOOKING_STATUS_META,
+  formatUtcSlotInVenueZone,
+  type BookingCreateResult,
+} from '@/types/booking';
 import { formatCourtDisplayName } from '@/types/court';
 import type { PublicVenueDetail } from '@/types/discovery';
 import { formatBusinessDateWeekday } from '@/types/pricing';
@@ -70,7 +75,29 @@ const selectedCourtId = ref<string | null>(null);
 const selectedSlotStarts = ref<string[]>([]);
 const expandedInfoNames = ref<string[]>([]);
 
+const submittingBooking = ref(false);
+const pendingDialogVisible = ref(false);
+const pendingPolling = ref(false);
+const pendingPollCount = ref(0);
+const pendingStatusMessage = ref('');
+const pendingBookingResult = ref<BookingCreateResult | null>(null);
+
 let availabilityRequestSeq = 0;
+let cachedIdempotencySignature = '';
+let cachedIdempotencyKey = '';
+let pendingPollTimer: ReturnType<typeof setTimeout> | null = null;
+
+const MAX_CONTIGUOUS_SLOTS = 4;
+const MAX_PENDING_POLL_ATTEMPTS = 10;
+const REFRESH_ON_CONFLICT_CODES = new Set([
+  'PRICE_CHANGED',
+  'SLOT_ALREADY_OCCUPIED',
+  'SLOT_EXPIRED',
+  'SLOT_NO_PRICE',
+  'VENUE_PAUSED',
+  'VENUE_CLOSED',
+  'VENUE_NOT_OPEN',
+]);
 
 const venueStatusMeta: Partial<
   Record<VenueStatus, { label: string; type: 'success' | 'warning' | 'info' }>
@@ -92,6 +119,10 @@ const isPaused = computed(() => effectiveVenueStatus.value === 'PAUSED');
 const venueNow = computed(() => getVenueNowParts(venue.value?.zoneId || 'Asia/Shanghai'));
 const venueToday = computed(() => venueNow.value.dateStr);
 const maxBookableDate = computed(() => addDaysToDateStr(venueToday.value, 29));
+const maxOrderableDate = computed(() => addDaysToDateStr(venueToday.value, 6));
+const isBeyondBookingWindow = computed(
+  () => Boolean(selectedDate.value) && selectedDate.value > maxOrderableDate.value,
+);
 
 const sportSelectorItems = computed<SportSelectorItem[]>(() =>
   (venue.value?.sportTypes ?? []).map((sportType) => ({
@@ -228,9 +259,22 @@ const sortedSchedules = computed<ScheduleRuleItem[]>(() =>
 
 const openWeekdaysCount = computed(() => sortedSchedules.value.filter((s) => s.isOpen).length);
 
+const canSubmitBooking = computed(
+  () =>
+    !isPaused.value &&
+    !isBeyondBookingWindow.value &&
+    selectedDateSchedule.value.isOpen &&
+    Boolean(selectedCourtAvailability.value) &&
+    selectedSlotsList.value.length > 0 &&
+    !loadingAvailability.value,
+);
+
 const bookingActionButtonText = computed(() => {
   if (isPaused.value) {
     return '场馆暂停营业，暂不可预约';
+  }
+  if (isBeyondBookingWindow.value) {
+    return '仅开放未来一周内预约';
   }
   if (!selectedDateSchedule.value.isOpen) {
     return '当日暂不营业';
@@ -241,7 +285,7 @@ const bookingActionButtonText = computed(() => {
   if (selectedSlotsList.value.length === 0) {
     return '请选择预约时间片';
   }
-  return '提交预约（待下一批接入）';
+  return '确认预约';
 });
 
 function formatLocation(): string {
@@ -400,7 +444,7 @@ function clearSelectedSlots(): void {
 }
 
 function handleSlotClick(slot: AvailabilitySlotItem, index: number): void {
-  if (slot.status !== 'AVAILABLE' || isPaused.value) {
+  if (slot.status !== 'AVAILABLE' || isPaused.value || isBeyondBookingWindow.value) {
     return;
   }
 
@@ -428,12 +472,20 @@ function handleSlotClick(slot: AvailabilitySlotItem, index: number): void {
 
   // 紧邻左边界 -> 向左扩选
   if (index === firstIdx - 1) {
+    if (current.length >= MAX_CONTIGUOUS_SLOTS) {
+      ElMessage.warning('单次预约最多连续选择 4 个时间片（4 小时）');
+      return;
+    }
     selectedSlotStarts.value = [slot.startTime, ...current];
     return;
   }
 
   // 紧邻右边界 -> 向右扩选
   if (index === lastIdx + 1) {
+    if (current.length >= MAX_CONTIGUOUS_SLOTS) {
+      ElMessage.warning('单次预约最多连续选择 4 个时间片（4 小时）');
+      return;
+    }
     selectedSlotStarts.value = [...current, slot.startTime];
     return;
   }
@@ -455,9 +507,179 @@ function handleSlotClick(slot: AvailabilitySlotItem, index: number): void {
   ElMessage.info('单次预约仅支持同一场地连续时间片，已为您切换为所选时段');
 }
 
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `bk-${crypto.randomUUID()}`;
+  }
+  return `bk-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function resolveSubmitIdempotencyKey(signature: string): string {
+  if (cachedIdempotencySignature !== signature || !cachedIdempotencyKey) {
+    cachedIdempotencySignature = signature;
+    cachedIdempotencyKey = generateIdempotencyKey();
+  }
+  return cachedIdempotencyKey;
+}
+
+function resetIdempotencyCache(): void {
+  cachedIdempotencySignature = '';
+  cachedIdempotencyKey = '';
+}
+
+function stopPendingPolling(): void {
+  if (pendingPollTimer !== null) {
+    clearTimeout(pendingPollTimer);
+    pendingPollTimer = null;
+  }
+  pendingPolling.value = false;
+}
+
+async function pollPendingOnce(manual = false): Promise<void> {
+  const bookingId = pendingBookingResult.value?.bookingId;
+  if (!bookingId) {
+    stopPendingPolling();
+    return;
+  }
+  if (manual) {
+    stopPendingPolling();
+  }
+  pendingPolling.value = true;
+  try {
+    const latest = await bookingApi.getBookingDetail(bookingId);
+    if (pendingBookingResult.value) {
+      pendingBookingResult.value = {
+        ...pendingBookingResult.value,
+        bookingStatus: latest.bookingStatus,
+        orderId: latest.orderId ?? null,
+        holdExpiresAt: latest.holdExpiresAt,
+      };
+    }
+
+    if (latest.bookingStatus === 'PENDING_PAYMENT' && latest.orderId) {
+      stopPendingPolling();
+      pendingDialogVisible.value = false;
+      resetIdempotencyCache();
+      ElMessage.success('订单已确认生成，正在前往待支付页面');
+      await router.push({ name: 'order-detail', params: { orderId: latest.orderId } });
+      return;
+    }
+
+    if (latest.bookingStatus === 'CONFIRMED' && latest.orderId) {
+      stopPendingPolling();
+      pendingDialogVisible.value = false;
+      resetIdempotencyCache();
+      ElMessage.success('预约已确认生效');
+      await router.push({ name: 'order-detail', params: { orderId: latest.orderId } });
+      return;
+    }
+
+    if (latest.bookingStatus === 'CREATE_FAILED') {
+      stopPendingPolling();
+      pendingStatusMessage.value = '订单未能生成，已释放锁定时间片，请重新发起预约。';
+      resetIdempotencyCache();
+      void fetchAvailability();
+      return;
+    }
+
+    if (latest.bookingStatus === 'CANCELLED' || latest.bookingStatus === 'EXPIRED') {
+      stopPendingPolling();
+      pendingStatusMessage.value = '该预约已关闭，请重新选择时间片。';
+      resetIdempotencyCache();
+      void fetchAvailability();
+      return;
+    }
+
+    pendingPollCount.value += 1;
+    if (!manual && pendingPollCount.value < MAX_PENDING_POLL_ATTEMPTS && pendingDialogVisible.value) {
+      pendingPollTimer = setTimeout(() => {
+        void pollPendingOnce(false);
+      }, 2000);
+    } else {
+      pendingPolling.value = false;
+      pendingStatusMessage.value = '订单仍在后台确认中，您可以点击“立即刷新状态”或前往「我的预约」查看最终结果。';
+    }
+  } catch (error) {
+    pendingPolling.value = false;
+    pendingStatusMessage.value = isApiRequestError(error)
+      ? `${error.message}，可点击“立即刷新状态”重试`
+      : '查询状态暂不可用，请稍后手动刷新或前往「我的预约」查看';
+  }
+}
+
+async function handleCreateBooking(): Promise<void> {
+  if (submittingBooking.value || !canSubmitBooking.value || !selectedCourtAvailability.value) {
+    return;
+  }
+
+  const slotStartAtUtcList = selectedSlotsList.value.map((slot) => slot.slotStartAtUtc);
+  const signature = [
+    venueId.value,
+    selectedCourtAvailability.value.courtId,
+    selectedDate.value,
+    slotStartAtUtcList.join(','),
+    selectedTotalAmount.value.toFixed(2),
+  ].join('|');
+  const idempotencyKey = resolveSubmitIdempotencyKey(signature);
+
+  submittingBooking.value = true;
+  try {
+    const outcome = await bookingApi.createBooking(
+      {
+        venueId: venueId.value,
+        courtId: selectedCourtAvailability.value.courtId,
+        businessDate: selectedDate.value,
+        slotStartAtUtcList,
+        expectedTotalAmount: selectedTotalAmount.value,
+      },
+      idempotencyKey,
+    );
+
+    if (!outcome.pendingOrder && outcome.result.orderId) {
+      resetIdempotencyCache();
+      ElMessage.success('预约已锁定，请在 15 分钟内完成模拟支付');
+      await router.push({ name: 'order-detail', params: { orderId: outcome.result.orderId } });
+      return;
+    }
+
+    pendingBookingResult.value = outcome.result;
+    pendingPollCount.value = 0;
+    pendingStatusMessage.value = '时间片已为您暂时锁定，正在等待订单服务确认订单状态...';
+    pendingDialogVisible.value = true;
+    stopPendingPolling();
+    pendingPollTimer = setTimeout(() => {
+      void pollPendingOnce(false);
+    }, 1500);
+  } catch (error) {
+    if (isApiRequestError(error)) {
+      ElMessage.error(error.message);
+      if (REFRESH_ON_CONFLICT_CODES.has(error.code) || error.code === 'BOOKING_ALREADY_FAILED') {
+        resetIdempotencyCache();
+        void fetchAvailability();
+      } else if (error.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        resetIdempotencyCache();
+      }
+    } else {
+      ElMessage.error('提交预约失败，请稍后重试');
+    }
+  } finally {
+    submittingBooking.value = false;
+  }
+}
+
+function goToMyBookings(): void {
+  stopPendingPolling();
+  pendingDialogVisible.value = false;
+  void router.push({ name: 'bookings' });
+}
+
 watch(
   () => venueId.value,
   () => {
+    stopPendingPolling();
+    pendingDialogVisible.value = false;
+    pendingBookingResult.value = null;
+    resetIdempotencyCache();
     availabilityRequestSeq += 1;
     availability.value = null;
     availabilityError.value = '';
@@ -472,6 +694,10 @@ watch(
 
 onMounted(() => {
   void fetchPageData();
+});
+
+onBeforeUnmount(() => {
+  stopPendingPolling();
 });
 </script>
 
@@ -727,7 +953,7 @@ onMounted(() => {
               </el-tag>
             </div>
             <p class="block-subtitle">
-              点选「可预约」时间片支持同场地连续多选（再次点击已选首尾时段可取消）；已约满或不可预约时段不可点击
+              点选「可预约」时间片支持同场地连续多选（单次最多 4 小时，再次点击已选首尾时段可取消）；已约满或不可预约时段不可点击
             </p>
           </div>
 
@@ -752,6 +978,15 @@ onMounted(() => {
         </div>
 
         <div v-loading="loadingAvailability" class="slots-area-wrap">
+          <el-alert
+            v-if="isBeyondBookingWindow && selectedDateSchedule.isOpen"
+            type="info"
+            :closable="false"
+            show-icon
+            style="margin-bottom: 12px"
+            :title="`当前仅支持查看未来 29 天内的排期与价格；实际仅开放未来一周内（${venueToday} 至 ${maxOrderableDate}）的场地预约。`"
+          />
+
           <el-empty
             v-if="!loadingAvailability && !selectedCourtAvailability"
             :image-size="64"
@@ -776,7 +1011,7 @@ onMounted(() => {
                 'is-booked': slot.status === 'BOOKED',
                 'is-unavailable': slot.status === 'UNAVAILABLE',
               }"
-              :disabled="slot.status !== 'AVAILABLE' || isPaused"
+              :disabled="slot.status !== 'AVAILABLE' || isPaused || isBeyondBookingWindow"
               @click="handleSlotClick(slot, index)"
             >
               <div class="slot-time mono-text">{{ slot.startTime }} - {{ slot.endTime }}</div>
@@ -831,13 +1066,22 @@ onMounted(() => {
               <el-icon><Calendar /></el-icon>
               <span>
                 <template v-if="isPaused">当前场馆暂停营业，禁止预约</template>
+                <template v-else-if="isBeyondBookingWindow">
+                  仅开放未来一周内（{{ venueToday }} 至 {{ maxOrderableDate }}）预约，当前日期仅供查看排期与价格
+                </template>
                 <template v-else-if="!selectedDateSchedule.isOpen">当前所选日期不营业</template>
                 <template v-else>请在上方点选「可预约」的连续 60 分钟时间片</template>
               </span>
             </div>
           </div>
 
-          <el-button type="primary" size="large" disabled>
+          <el-button
+            type="primary"
+            size="large"
+            :disabled="!canSubmitBooking"
+            :loading="submittingBooking"
+            @click="handleCreateBooking"
+          >
             {{ bookingActionButtonText }}
           </el-button>
         </div>
@@ -953,6 +1197,68 @@ onMounted(() => {
         </el-collapse-item>
       </el-collapse>
     </section>
+
+    <!-- 202 处理中订单确认弹窗 -->
+    <el-dialog
+      v-model="pendingDialogVisible"
+      title="正在确认预约订单"
+      width="480px"
+      :close-on-click-modal="false"
+      @close="stopPendingPolling"
+    >
+      <div v-if="pendingBookingResult" class="pending-dialog-body">
+        <el-alert
+          :type="pendingBookingResult.bookingStatus === 'CREATE_FAILED' ? 'error' : 'warning'"
+          :closable="false"
+          show-icon
+          :title="pendingStatusMessage"
+        />
+        <el-descriptions :column="1" border size="small" class="pending-desc-list">
+          <el-descriptions-item label="预约单号">
+            <span class="mono-text">{{ pendingBookingResult.bookingId }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="当前状态">
+            <el-tag
+              size="small"
+              :type="BOOKING_STATUS_META[pendingBookingResult.bookingStatus]?.type ?? 'warning'"
+            >
+              {{ BOOKING_STATUS_META[pendingBookingResult.bookingStatus]?.label ?? pendingBookingResult.bookingStatus }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="场馆 / 场地">
+            {{ pendingBookingResult.venueNameSnapshot }} · {{ pendingBookingResult.courtCodeSnapshot }}
+          </el-descriptions-item>
+          <el-descriptions-item label="营业日与时段">
+            <span>{{ pendingBookingResult.businessDate }}</span>
+            <span v-if="pendingBookingResult.slots.length > 0" class="mono-text">
+              （{{
+                formatUtcSlotInVenueZone(
+                  pendingBookingResult.slots[0]!.slotStartAtUtc,
+                  pendingBookingResult.slots[pendingBookingResult.slots.length - 1]!.slotEndAtUtc,
+                  pendingBookingResult.venueZoneId,
+                )
+              }}）
+            </span>
+          </el-descriptions-item>
+          <el-descriptions-item label="报价合计">
+            <span class="mono-text">{{ formatConsumerPrice(pendingBookingResult.quotedTotalAmount) }}</span>
+          </el-descriptions-item>
+        </el-descriptions>
+      </div>
+      <template #footer>
+        <div class="pending-dialog-footer">
+          <el-button @click="goToMyBookings">前往我的预约</el-button>
+          <el-button
+            v-if="pendingBookingResult && pendingBookingResult.bookingStatus !== 'CREATE_FAILED'"
+            type="primary"
+            :loading="pendingPolling"
+            @click="pollPendingOnce(true)"
+          >
+            立即刷新状态
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1629,5 +1935,17 @@ onMounted(() => {
   .date-strip {
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   }
+}
+
+.pending-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pending-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 </style>

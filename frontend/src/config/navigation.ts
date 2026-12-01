@@ -47,11 +47,11 @@ export const navigationGroups: NavGroupConfig[] = [
       },
       {
         id: 'bookings',
-        label: '场地预约',
+        label: '我的预约',
         path: '/bookings',
         icon: 'Calendar',
-        status: 'planned',
-        description: '查询 60 分钟连续可预约时间片并创建临时占用预约',
+        status: 'active',
+        description: '查看个人预约记录、时间片明细及关联待支付订单',
       },
       {
         id: 'orders',

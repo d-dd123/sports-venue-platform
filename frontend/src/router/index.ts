@@ -67,6 +67,24 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'bookings',
+        name: 'bookings',
+        component: () => import('@/views/booking/MyBookingsView.vue'),
+        meta: {
+          title: '我的预约',
+          requiresAuth: true,
+        },
+      },
+      {
+        path: 'orders/:orderId',
+        name: 'order-detail',
+        component: () => import('@/views/order/OrderDetailView.vue'),
+        meta: {
+          title: '订单详情',
+          requiresAuth: true,
+        },
+      },
+      {
         path: 'merchant',
         name: 'merchant',
         component: () => import('@/views/merchant/MerchantVenueView.vue'),

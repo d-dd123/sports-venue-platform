@@ -1,4 +1,4 @@
-package com.sportsvenue.booking.availability.exception;
+package com.sportsvenue.booking.shared.exception;
 
 import com.sportsvenue.common.exception.BusinessException;
 import org.springframework.http.HttpStatus;

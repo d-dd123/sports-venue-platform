@@ -3,9 +3,11 @@ package com.sportsvenue.booking.occupancy.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.sportsvenue.booking.occupancy.dto.OccupiedSlotRow;
 import com.sportsvenue.booking.occupancy.entity.OccupancySlotEntity;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -35,4 +37,58 @@ public interface OccupancySlotMapper extends BaseMapper<OccupancySlotEntity> {
             @Param("startUtc") LocalDateTime startUtc,
             @Param("endUtc") LocalDateTime endUtc
     );
+
+    /**
+     * 仅删除处于 HELD 或 RELEASING 状态的占用行（绝不误删 CONFIRMED 正式占用）；无记录即空闲。
+     */
+    @Delete("""
+            DELETE FROM occupancy_slot
+            WHERE booking_id = #{bookingId}
+              AND occupancy_status IN ('HELD', 'RELEASING')
+            """)
+    int deleteHeldOrReleasingByBookingId(@Param("bookingId") Long bookingId);
+
+    /**
+     * 建单成功后同步对齐占用期望截止时间。
+     */
+    @Update("""
+            UPDATE occupancy_slot
+            SET hold_expires_at = #{holdExpiresAt},
+                updated_at = #{updatedAt},
+                version = version + 1
+            WHERE booking_id = #{bookingId}
+              AND occupancy_status = 'HELD'
+            """)
+    int updateHoldExpiresAtByBookingId(
+            @Param("bookingId") Long bookingId,
+            @Param("holdExpiresAt") LocalDateTime holdExpiresAt,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
+
+    /**
+     * 将该预约下的 HELD 占片转为 CONFIRMED 正式占用。
+     */
+    @Update("""
+            UPDATE occupancy_slot
+            SET occupancy_status = 'CONFIRMED',
+                updated_at = #{updatedAt},
+                version = version + 1
+            WHERE booking_id = #{bookingId}
+              AND occupancy_status = 'HELD'
+            """)
+    int confirmHeldSlotsByBookingId(
+            @Param("bookingId") Long bookingId,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
+
+    /**
+     * 统计该预约已确认的占片数量，用于校验全部时间片是否完整确认。
+     */
+    @Select("""
+            SELECT COUNT(*)
+            FROM occupancy_slot
+            WHERE booking_id = #{bookingId}
+              AND occupancy_status = 'CONFIRMED'
+            """)
+    int countConfirmedByBookingId(@Param("bookingId") Long bookingId);
 }

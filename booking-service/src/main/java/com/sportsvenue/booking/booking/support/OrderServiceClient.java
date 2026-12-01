@@ -1,0 +1,206 @@
+package com.sportsvenue.booking.booking.support;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sportsvenue.common.auth.verifier.InternalServiceProperties;
+import com.sportsvenue.common.auth.verifier.ServiceKeyVerifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * 调用 order-service 内部接口创建待支付订单与按预约反查订单权威状态的客户端。
+ */
+@Component
+public class OrderServiceClient {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderServiceClient.class);
+    private static final String SUCCESS_CODE = "SUCCESS";
+    private static final String CODE_IN_PROGRESS = "ORDER_CREATION_IN_PROGRESS";
+
+    private final RestClient orderServiceRestClient;
+    private final InternalServiceProperties internalServiceProperties;
+    private final ObjectMapper objectMapper;
+
+    public OrderServiceClient(
+            @Qualifier("orderServiceRestClient") RestClient orderServiceRestClient,
+            InternalServiceProperties internalServiceProperties,
+            ObjectMapper objectMapper
+    ) {
+        this.orderServiceRestClient = orderServiceRestClient;
+        this.internalServiceProperties = internalServiceProperties;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 调用 order-service 幂等建单，严格区分“成功 / 确定性拒绝(4xx) / 结果未知(超时/5xx/处理中)”。
+     */
+    public CreateOrderOutcome createOrder(String idempotencyKey, CreateOrderCommand command) {
+        try {
+            OrderDetailEnvelope envelope = orderServiceRestClient.post()
+                    .uri("/internal/orders")
+                    .header(ServiceKeyVerifier.HEADER_NAME, internalServiceProperties.getServiceKey())
+                    .header("Idempotency-Key", idempotencyKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(command)
+                    .retrieve()
+                    .body(OrderDetailEnvelope.class);
+
+            if (envelope == null || !SUCCESS_CODE.equals(envelope.code()) || envelope.data() == null) {
+                return new CreateOrderOutcome.Unknown("UNEXPECTED_ORDER_RESPONSE", "订单服务返回了非预期响应");
+            }
+            OrderDetailPayload data = envelope.data();
+            return new CreateOrderOutcome.Succeeded(
+                    Long.parseLong(data.orderId()),
+                    data.orderNo(),
+                    data.paymentDeadline()
+            );
+        } catch (HttpClientErrorException ex) {
+            int statusCode = ex.getStatusCode().value();
+            ErrorBody errorBody = parseErrorBody(ex.getResponseBodyAsString());
+            if (statusCode == 401 || statusCode == 403 || CODE_IN_PROGRESS.equals(errorBody.code())) {
+                log.warn("调用 order-service 建单结果待收敛，bookingId={}，status={}，code={}",
+                        command.bookingId(), statusCode, errorBody.code());
+                return new CreateOrderOutcome.Unknown(
+                        errorBody.code() != null ? errorBody.code() : "HTTP_" + statusCode,
+                        errorBody.message() != null ? errorBody.message() : "订单处理中"
+                );
+            }
+            return new CreateOrderOutcome.Rejected(
+                    statusCode,
+                    errorBody.code() != null ? errorBody.code() : "ORDER_REJECTED",
+                    errorBody.message() != null ? errorBody.message() : "订单创建被拒绝"
+            );
+        } catch (RestClientException | NumberFormatException ex) {
+            log.warn("调用 order-service 建单发生异常（结果未知，进入补偿），bookingId={}，error={}",
+                    command.bookingId(), ex.getClass().getSimpleName());
+            return new CreateOrderOutcome.Unknown(ex.getClass().getSimpleName(), "订单服务通信超时或暂不可用");
+        }
+    }
+
+    /**
+     * 按预约 ID 反查订单权威状态，供补偿与僵尸预约对账使用。
+     */
+    public OrderLookupOutcome getOrderByBookingId(Long bookingId) {
+        try {
+            OrderStatusEnvelope envelope = orderServiceRestClient.get()
+                    .uri("/internal/orders/by-booking/{bookingId}", bookingId)
+                    .header(ServiceKeyVerifier.HEADER_NAME, internalServiceProperties.getServiceKey())
+                    .retrieve()
+                    .body(OrderStatusEnvelope.class);
+
+            if (envelope == null || !SUCCESS_CODE.equals(envelope.code()) || envelope.data() == null) {
+                return new OrderLookupOutcome.Unavailable("UNEXPECTED_ORDER_RESPONSE");
+            }
+            return new OrderLookupOutcome.Found(envelope.data());
+        } catch (HttpClientErrorException.NotFound ex) {
+            return new OrderLookupOutcome.NotFound();
+        } catch (RestClientException ex) {
+            log.warn("反查订单状态失败，bookingId={}，error={}", bookingId, ex.getClass().getSimpleName());
+            return new OrderLookupOutcome.Unavailable(ex.getClass().getSimpleName());
+        }
+    }
+
+    private ErrorBody parseErrorBody(String body) {
+        if (body == null || body.isBlank()) {
+            return new ErrorBody(null, null);
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            String code = root.hasNonNull("code") ? root.get("code").asText() : null;
+            String message = root.hasNonNull("message") ? root.get("message").asText() : null;
+            return new ErrorBody(code, message);
+        } catch (Exception ignored) {
+            return new ErrorBody(null, null);
+        }
+    }
+
+    private record ErrorBody(String code, String message) {
+    }
+
+    private record OrderDetailEnvelope(String code, String message, OrderDetailPayload data) {
+    }
+
+    private record OrderDetailPayload(
+            String orderId,
+            String orderNo,
+            String bookingId,
+            String orderStatus,
+            Instant paymentDeadline
+    ) {
+    }
+
+    private record OrderStatusEnvelope(String code, String message, OrderStatusPayload data) {
+    }
+
+    public record CreateOrderCommand(
+            String bookingId,
+            String userId,
+            String venueId,
+            String courtId,
+            String merchantIdSnapshot,
+            String venueNameSnapshot,
+            String courtCodeSnapshot,
+            String sportTypeSnapshot,
+            LocalDate businessDate,
+            String venueZoneId,
+            BigDecimal totalAmount,
+            List<CreateOrderSlotCommand> slots
+    ) {
+    }
+
+    public record CreateOrderSlotCommand(
+            String bookingSlotId,
+            String courtId,
+            Instant slotStartAtUtc,
+            BigDecimal unitAmount
+    ) {
+    }
+
+    public record OrderStatusPayload(
+            String orderId,
+            String orderNo,
+            String bookingId,
+            String userId,
+            String orderStatus,
+            String closeReason,
+            Instant paymentDeadline,
+            BigDecimal totalAmount,
+            Instant paidAt,
+            Instant closedAt,
+            Instant createdAt
+    ) {
+    }
+
+    public sealed interface CreateOrderOutcome permits CreateOrderOutcome.Succeeded, CreateOrderOutcome.Rejected, CreateOrderOutcome.Unknown {
+        record Succeeded(Long orderId, String orderNo, Instant paymentDeadline) implements CreateOrderOutcome {
+        }
+
+        record Rejected(int statusCode, String code, String message) implements CreateOrderOutcome {
+        }
+
+        record Unknown(String errorCode, String message) implements CreateOrderOutcome {
+        }
+    }
+
+    public sealed interface OrderLookupOutcome permits OrderLookupOutcome.Found, OrderLookupOutcome.NotFound, OrderLookupOutcome.Unavailable {
+        record Found(OrderStatusPayload order) implements OrderLookupOutcome {
+        }
+
+        record NotFound() implements OrderLookupOutcome {
+        }
+
+        record Unavailable(String errorCode) implements OrderLookupOutcome {
+        }
+    }
+}

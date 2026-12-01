@@ -1,0 +1,1345 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>核心预约与订单交易全链路交互式流程图</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-inner: #0e1420;
+      --border: #243045;
+      --border-dashed: #32415c;
+      --text: #e6edf7;
+      --text-muted: #93a3bc;
+      --code: #7dd3fc;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+      --accent: #a855f7;
+      --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-inner: #f8fafc;
+      --border: #d8e0ec;
+      --border-dashed: #b8c5da;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --code: #0369a1;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+      --accent: #7c3aed;
+      --shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 24px 20px 40px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--code);
+    }
+
+    .container {
+      max-width: 1260px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .pill {
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .pill-done {
+      border-color: color-mix(in srgb, var(--success) 55%, var(--border));
+      color: var(--success);
+    }
+
+    .pill-phase3 {
+      border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+      color: var(--warning);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .theme-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--primary);
+      transform: translateY(-1px);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .scenario-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .scenario-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .scenario-summary {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    .scenario-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .scenario-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-inner);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .scenario-btn:hover { border-color: var(--primary); }
+
+    .scenario-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+      font-weight: 500;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (min-width: 1020px) {
+      .main-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(320px, 4fr);
+      }
+    }
+
+    .diagram-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .arrow-line {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-muted);
+      font-size: 11.5px;
+      transition: opacity 0.2s ease;
+    }
+
+    .arrow-dim { opacity: 0.2; }
+
+    .layer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .layer-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .dot-primary { background: var(--primary); }
+    .dot-success { background: var(--success); }
+    .dot-warning { background: var(--warning); }
+    .dot-accent { background: var(--accent); }
+
+    .mono-muted {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    @media (min-width: 680px) {
+      .two-col {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .three-col {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    @media (min-width: 720px) {
+      .three-col {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    .split-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    @media (min-width: 760px) {
+      .split-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(220px, 4fr);
+      }
+    }
+
+    .pipeline {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .substeps-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    @media (min-width: 560px) {
+      .substeps-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .error-rail {
+      background: var(--surface-inner);
+      border: 1px dashed var(--border-dashed);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .error-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .flow-node {
+      width: 100%;
+      text-align: left;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      color: var(--text);
+      font-family: inherit;
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.2s ease, border-color 0.2s ease;
+    }
+
+    .flow-node.sub-node,
+    .flow-node.err-node {
+      background: var(--surface);
+      padding: 8px 10px;
+    }
+
+    .flow-node:hover { transform: translateY(-1px); }
+
+    .node-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .node-title {
+      font-weight: 600;
+      font-size: 13px;
+    }
+
+    .node-sub-title {
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .node-desc {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .node-dim { opacity: 0.28; }
+
+    .node-active {
+      opacity: 1;
+      border-color: var(--primary) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 55%, transparent);
+    }
+
+    .node-success {
+      opacity: 1;
+      border-color: var(--success) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 55%, transparent);
+    }
+
+    .node-error {
+      opacity: 1;
+      border-color: var(--error) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 55%, transparent);
+    }
+
+    .node-warning {
+      opacity: 1;
+      border-color: var(--warning) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 55%, transparent);
+    }
+
+    .node-selected {
+      outline: 2px dashed var(--accent);
+      outline-offset: 2px;
+    }
+
+    .text-success { color: var(--success); }
+    .text-error { color: var(--error); }
+    .text-warning { color: var(--warning); }
+
+    .inspector-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    @media (min-width: 1020px) {
+      .inspector-col {
+        position: sticky;
+        top: 18px;
+      }
+    }
+
+    .detail-title {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .detail-file {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--code);
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      word-break: break-all;
+      margin-bottom: 10px;
+    }
+
+    .detail-desc {
+      margin: 0 0 12px;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--text);
+    }
+
+    .detail-list-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .detail-bullets {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      line-height: 1.5;
+    }
+
+    .dep-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      line-height: 1.45;
+    }
+
+    .dep-box strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <header class="header">
+      <div>
+        <div class="header-meta">
+          <span class="pill">gateway-service :8080</span>
+          <span class="pill">venue-service :8082</span>
+          <span class="pill">booking-service :8083</span>
+          <span class="pill">order-service :8084</span>
+          <span class="pill">Redis/Lua + MySQL 8 + RocketMQ 5.x</span>
+        </div>
+        <h1>核心预约与订单交易全链路交互式流程图</h1>
+      </div>
+      <div class="header-actions">
+        <span class="pill pill-done">绿色边框 = 阶段 1/2 已落地</span>
+        <span class="pill pill-phase3">橙标 = 阶段 3 待实现</span>
+        <span class="hint">切换场景看链路 · 点击任意节点看源码与表细节</span>
+        <button type="button" id="themeToggle" class="theme-btn">切换浅色主题</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="scenario-header">
+        <span class="scenario-title">模拟交易场景（一键高亮端到端路径与分支）</span>
+        <span id="scenarioSummary" class="scenario-summary"></span>
+      </div>
+      <div class="scenario-bar" id="scenarioBar"></div>
+    </section>
+
+    <div class="main-grid">
+      <div class="diagram-col">
+
+        <!-- Layer 0: Client & Gateway -->
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-primary"></span>
+              <span>入口层：前端请求与网关鉴权分发</span>
+            </div>
+            <span class="pill pill-done">已落地</span>
+          </div>
+          <div class="two-col">
+            <button type="button" data-node="client" class="flow-node">
+              <div class="node-head">
+                <span class="node-title">客户端（Vue 3 前端 / Apifox）</span>
+                <span class="pill">Idempotency-Key</span>
+              </div>
+              <p class="node-desc">
+                选片后携带 <code>Bearer JWT</code>、<code>Idempotency-Key</code> 与 <code>expectedTotalAmount</code> 发起预约、支付或取消。
+              </p>
+            </button>
+            <button type="button" data-node="gateway" class="flow-node">
+              <div class="node-head">
+                <span class="node-title">gateway-service 统一入口</span>
+                <span class="pill">8080</span>
+              </div>
+              <p class="node-desc">
+                封堵 <code>/internal/**</code>，验签 JWT + Redis <code>auth:session:{sid}</code> + <code>token_version</code>，注入 <code>X-Gateway-Key</code> / <code>X-User-*</code>。
+              </p>
+            </button>
+          </div>
+        </section>
+
+        <div class="arrow-line" data-arrow="gateway-stageA">
+          <svg width="24" height="18" viewBox="0 0 24 18"><line x1="12" y1="0" x2="12" y2="12" stroke="currentColor" stroke-width="2" /><polygon points="7,10 17,10 12,17" fill="currentColor" /></svg>
+          <span>/api/venues/*/availability、/api/bookings/** → booking-service (8083)</span>
+        </div>
+
+        <!-- Layer 1: Stage A -->
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-primary"></span>
+              <span>环节 1：可约查询、预约提交校验与权威重算（booking-service ↔ venue-service）</span>
+            </div>
+            <span class="pill pill-done">阶段 1/2 已实现</span>
+          </div>
+          <div class="pipeline">
+            <button type="button" data-node="availability" class="flow-node">
+              <div class="node-head">
+                <span class="node-title">0. 实时可预约时间片查询（GET /api/venues/{venueId}/availability）</span>
+                <span class="mono-muted">AvailabilityService</span>
+              </div>
+              <p class="node-desc">
+                校验今日～今日+29天，拉取 <code>venue-service</code> 规则并批量查询 <code>occupancy_slot</code>，返回每片实时状态与单价。
+              </p>
+            </button>
+            <div class="arrow-line" data-arrow="avail-precheck">
+              <svg width="20" height="14" viewBox="0 0 20 14"><line x1="10" y1="0" x2="10" y2="9" stroke="currentColor" stroke-width="2" /><polygon points="5,7 15,7 10,13" fill="currentColor" /></svg>
+            </div>
+            <div class="two-col">
+              <button type="button" data-node="bookingPreCheck" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">1. 参数校验 &amp; 幂等预检</span>
+                  <span class="mono-muted">POST /api/bookings</span>
+                </div>
+                <p class="node-desc">
+                  校验 <code>1..4</code> 个连续整点 60 分钟片、<code>expectedTotalAmount</code> 精度；计算 SHA-256 查 <code>booking_idempotency</code> 重放。
+                </p>
+              </button>
+              <button type="button" data-node="venueRules" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">2. 权威规则校验 &amp; 防变价重算</span>
+                  <span class="mono-muted">VenueRulesClient</span>
+                </div>
+                <p class="node-desc">
+                  调 <code>GET /internal/venues/{venueId}/booking-rules</code>：核验 <code>OPEN</code>/休馆/场地/未过期，按方案 2 重算总价并比对预期总价。
+                </p>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <div class="arrow-line" data-arrow="stageA-stageB">
+          <svg width="24" height="18" viewBox="0 0 24 18"><line x1="12" y1="0" x2="12" y2="12" stroke="currentColor" stroke-width="2" /><polygon points="7,10 17,10 12,17" fill="currentColor" /></svg>
+          <span>规则与价格核验通过 → 进入双层防超卖占片</span>
+        </div>
+
+        <!-- Layer 2: Stage B -->
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-primary"></span>
+              <span>环节 2：Redis/Lua 前置锁 + MySQL 占片本地事务（防超卖核心）</span>
+            </div>
+            <span class="pill pill-done">阶段 2 已实现</span>
+          </div>
+
+          <div class="split-grid">
+            <div class="pipeline">
+              <button type="button" data-node="redisLock" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">3. Redis + Lua 多片原子前置锁（短 TTL 30s 削峰）</span>
+                  <span class="mono-muted">SlotRedisLockSupport</span>
+                </div>
+                <p class="node-desc">
+                  Lua 原子检查并锁定全部 <code>booking:slot:lock:{courtId}:{epochSec}</code>；<code>finally</code> 按 token 解锁，Redis 异常则降级由 MySQL 兜底。
+                </p>
+              </button>
+
+              <div class="arrow-line" data-arrow="redis-holdtx">
+                <svg width="20" height="14" viewBox="0 0 20 14"><line x1="10" y1="0" x2="10" y2="9" stroke="currentColor" stroke-width="2" /><polygon points="5,7 15,7 10,13" fill="currentColor" /></svg>
+              </div>
+
+              <div data-node="holdTx" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">4. BookingService.executeHoldInTransaction 本地事务</span>
+                  <span class="mono-muted">TransactionTemplate</span>
+                </div>
+                <div class="substeps-grid">
+                  <button type="button" data-node="holdStepLimit" class="flow-node sub-node">
+                    <div class="node-sub-title">① 校验未支付上限 ≤ 1 笔</div>
+                    <p class="node-desc">统计 CREATING / ORDER_PENDING / PENDING_PAYMENT</p>
+                  </button>
+                  <button type="button" data-node="holdStepIdem" class="flow-node sub-node">
+                    <div class="node-sub-title">② 写 booking_idempotency</div>
+                    <p class="node-desc">写入 PROCESSING 状态 + 32B request_hash</p>
+                  </button>
+                  <button type="button" data-node="holdStepBooking" class="flow-node sub-node">
+                    <div class="node-sub-title">③ 写 booking + booking_slot</div>
+                    <p class="node-desc">ORDER_PENDING、展示快照与逐片报价</p>
+                  </button>
+                  <button type="button" data-node="holdStepOccupancy" class="flow-node sub-node">
+                    <div class="node-sub-title">④ 写 occupancy_slot(HELD)</div>
+                    <p class="node-desc">升序写入主键 (court_id, slot_start_at_utc) 最终防重</p>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Error Rail -->
+            <aside class="error-rail">
+              <div>
+                <div class="node-sub-title" style="color: var(--text-muted); margin-bottom: 4px;">前置拦截与异常出口</div>
+                <p class="node-desc" style="margin-top: 0;">所有冲突均返回标准 <code>ApiResult</code> 失败体；绝不留下半截占片。</p>
+              </div>
+              <div class="error-list">
+                <button type="button" data-node="err409Price" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 409</span>
+                    <span class="mono-muted">PRICE_CHANGED / CLOSED</span>
+                  </div>
+                  <p class="node-desc">预期总价与最新报价不一致、场馆暂停/休馆/无价格</p>
+                </button>
+                <button type="button" data-node="err409Lock" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 409</span>
+                    <span class="mono-muted">SLOT_ALREADY_OCCUPIED</span>
+                  </div>
+                  <p class="node-desc">Redis Lua 抢锁失败或 MySQL 主键冲突整笔回滚</p>
+                </button>
+                <button type="button" data-node="err409Idem" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-error">HTTP 409</span>
+                    <span class="mono-muted">LIMIT / IDEM_CONFLICT</span>
+                  </div>
+                  <p class="node-desc">已有 1 笔未支付预约、同键异参或处理中重放</p>
+                </button>
+                <button type="button" data-node="err409OrderRej" class="flow-node err-node">
+                  <div class="node-head">
+                    <span class="node-sub-title text-warning">HTTP 409</span>
+                    <span class="mono-muted">ORDER_REJECTED</span>
+                  </div>
+                  <p class="node-desc">建单明确被 4xx 拒绝 → 当场删占片并置 CREATE_FAILED</p>
+                </button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <div class="arrow-line" data-arrow="stageB-stageC">
+          <svg width="24" height="18" viewBox="0 0 24 18"><line x1="12" y1="0" x2="12" y2="12" stroke="currentColor" stroke-width="2" /><polygon points="7,10 17,10 12,17" fill="currentColor" /></svg>
+          <span>释放 Redis 短锁，携 X-Service-Key 同步调用 order-service</span>
+        </div>
+
+        <!-- Layer 3: Stage C -->
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-primary"></span>
+              <span>环节 3：跨服务幂等建单与 200 / 202 双出口（booking-service → order-service）</span>
+            </div>
+            <span class="pill pill-done">阶段 1/2 已实现</span>
+          </div>
+          <div class="pipeline">
+            <button type="button" data-node="orderInternalCreate" class="flow-node">
+              <div class="node-head">
+                <span class="node-title">5. 内部建单 POST /internal/orders（X-Service-Key + Idempotency-Key = booking:{id}）</span>
+                <span class="mono-muted">OrderService.createOrderInternal</span>
+              </div>
+              <p class="node-desc">
+                采信透传快照，校验总额与逐片之和，<code>TransactionTemplate</code> 写入 <code>orders(PENDING_PAYMENT, +15m)</code>、<code>order_price_snapshot</code>(7列) 与 <code>order_idempotency</code>；<code>UNIQUE(booking_id)</code> 保证一预约最多一单。
+              </p>
+            </button>
+
+            <div class="two-col" style="margin-top: 2px;">
+              <button type="button" data-node="resp200Order" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title text-success">6A. 建单成功 → HTTP 200 OK</span>
+                  <span class="pill">PENDING_PAYMENT</span>
+                </div>
+                <p class="node-desc">
+                  回写 <code>booking.order_id</code>、对齐 15 分钟 <code>hold_expires_at</code>、置 <code>booking_idempotency=SUCCEEDED</code>，跳转待支付页倒计时。
+                </p>
+              </button>
+              <button type="button" data-node="resp202Pending" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title text-warning">6B. 超时/未知 → HTTP 202 Accepted</span>
+                  <span class="pill">BOOKING_ORDER_PENDING</span>
+                </div>
+                <p class="node-desc">
+                  保留 <code>occupancy_slot(HELD)</code> 与 <code>ORDER_PENDING</code>，插入 <code>booking_compensation_task(RELEASE_HOLD)</code>，前端轮询 <code>GET /api/bookings/{id}</code>。
+                </p>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <div class="arrow-line" data-arrow="stageC-stageD">
+          <svg width="24" height="18" viewBox="0 0 24 18"><line x1="12" y1="0" x2="12" y2="12" stroke="currentColor" stroke-width="2" /><polygon points="7,10 17,10 12,17" fill="currentColor" /></svg>
+          <span>15 分钟支付窗口内：经 gateway-service (/api/orders/**) 或定时关单触发终态裁决</span>
+        </div>
+
+        <!-- Layer 4: Stage D -->
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-warning"></span>
+              <span>环节 4：订单终态行锁裁决与 Outbox 发件箱（order-service）</span>
+            </div>
+            <span class="pill pill-phase3">阶段 3 待实现</span>
+          </div>
+          <div class="pipeline">
+            <div class="three-col">
+              <button type="button" data-node="orderPay" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title text-success">7A. 模拟支付</span>
+                  <span class="mono-muted">POST /pay</span>
+                </div>
+                <p class="node-desc">
+                  行锁 <code>orders</code> 核验归属、金额与 <code>now &lt; payment_deadline</code>；写 <code>payment_record(SUCCEEDED, successful_order_guard=orderId)</code>，置 <code>PAID</code>。
+                </p>
+              </button>
+              <button type="button" data-node="orderCancel" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title">7B. 主动取消</span>
+                  <span class="mono-muted">POST /cancel</span>
+                </div>
+                <p class="node-desc">
+                  仅本人 <code>PENDING_PAYMENT</code> 可取消（<code>PAID</code> 拒退 409）；原子置 <code>CLOSED(USER_CANCEL)</code>。
+                </p>
+              </button>
+              <button type="button" data-node="orderTimeout" class="flow-node">
+                <div class="node-head">
+                  <span class="node-title text-warning">7C. 超时 &amp; 迟到支付</span>
+                  <span class="mono-muted">@Scheduled / LATE</span>
+                </div>
+                <p class="node-desc">
+                  后台定时扫到期订单关单；若支付踩中超期空窗，记录 <code>payment_record(LATE)</code> 并顺手原子关闭为 <code>CLOSED(TIMEOUT)</code>。
+                </p>
+              </button>
+            </div>
+
+            <div class="arrow-line" data-arrow="adjudicate-outbox">
+              <svg width="20" height="14" viewBox="0 0 20 14"><line x1="10" y1="0" x2="10" y2="9" stroke="currentColor" stroke-width="2" /><polygon points="5,7 15,7 10,13" fill="currentColor" /></svg>
+            </div>
+
+            <button type="button" data-node="outboxRelay" class="flow-node">
+              <div class="node-head">
+                <span class="node-title">8. 同事务写入 message_outbox → RocketMQ 5.x (localhost:9876) 投递器</span>
+                <span class="mono-muted">OrderPaid / OrderClosed</span>
+              </div>
+              <p class="node-desc">
+                业务改态与写发件箱同事务提交；Relay 轮询 <code>PENDING/RETRY</code> 发往 RocketMQ 5.x Remoting Broker，成功改 <code>SENT</code>，失败退避重试。
+              </p>
+            </button>
+          </div>
+        </section>
+
+        <div class="arrow-line" data-arrow="stageD-stageE">
+          <svg width="24" height="18" viewBox="0 0 24 18"><line x1="12" y1="0" x2="12" y2="12" stroke="currentColor" stroke-width="2" /><polygon points="7,10 17,10 12,17" fill="currentColor" /></svg>
+          <span>RocketMQ 5.x 至少一次投递 + 定时反查双保险收敛</span>
+        </div>
+
+        <!-- Layer 5: Stage E -->
+        <section class="card">
+          <div class="layer-head">
+            <div class="layer-title">
+              <span class="dot dot-accent"></span>
+              <span>环节 5：RocketMQ 幂等生效/释放 &amp; 异常补偿对账自愈（booking-service）</span>
+            </div>
+            <span class="pill pill-phase3">MQ 消费阶段 3 · 补偿已实现</span>
+          </div>
+          <div class="three-col">
+            <button type="button" data-node="mqConsumerConfirm" class="flow-node">
+              <div class="node-head">
+                <span class="node-title text-success">9A. 消费 OrderPaid</span>
+                <span class="pill pill-phase3">阶段 3</span>
+              </div>
+              <p class="node-desc">
+                <code>message_inbox</code> 去重；<code>HELD → CONFIRMED</code>，核对影响行数 == <code>slot_count</code> 后置预约 <code>CONFIRMED</code>（前端正式显示成功）。
+              </p>
+            </button>
+            <button type="button" data-node="mqConsumerRelease" class="flow-node">
+              <div class="node-head">
+                <span class="node-title">9B. 消费 OrderClosed</span>
+                <span class="pill pill-phase3">阶段 3</span>
+              </div>
+              <p class="node-desc">
+                <code>message_inbox</code> 去重；<code>DELETE occupancy_slot</code>（仅 <code>HELD/RELEASING</code>），预约置 <code>CANCELLED</code> 或 <code>EXPIRED</code> 放场。
+              </p>
+            </button>
+            <button type="button" data-node="compensationWorker" class="flow-node">
+              <div class="node-head">
+                <span class="node-title">10. 异步补偿 &amp; 僵尸对账</span>
+                <span class="pill pill-done">阶段 2 已实现</span>
+              </div>
+              <p class="node-desc">
+                <code>BookingCompensationService</code> 指数退避调 <code>GET /internal/orders/by-booking/{id}</code>，拉取订单真相兜底收敛 202 与失步单。
+              </p>
+            </button>
+          </div>
+        </section>
+
+      </div>
+
+      <!-- Sticky Right Inspector -->
+      <aside class="inspector-col">
+        <section class="card">
+          <div class="layer-head">
+            <span class="node-title">节点实现详情</span>
+            <span id="detailBadge" class="pill"></span>
+          </div>
+          <h2 id="detailTitle" class="detail-title"></h2>
+          <div id="detailFile" class="detail-file"></div>
+          <p id="detailDesc" class="detail-desc"></p>
+          <div class="detail-list-label">核心逻辑与库表约束</div>
+          <ul id="detailBullets" class="detail-bullets"></ul>
+        </section>
+
+        <section class="card">
+          <div class="node-title" style="margin-bottom: 10px;">核心状态机与防重底线速查</div>
+          <div class="dep-box">
+            <div><strong>booking.booking_status</strong> → CREATING / ORDER_PENDING / PENDING_PAYMENT / CONFIRMING / CONFIRMED / RELEASING / CANCELLED / EXPIRED / CREATE_FAILED</div>
+            <div><strong>occupancy_slot PK</strong> → (court_id, slot_start_at_utc)，状态 HELD / CONFIRMED / RELEASING，无记录即空闲</div>
+            <div><strong>orders.order_status</strong> → PENDING_PAYMENT → PAID | CLOSED(USER_CANCEL / TIMEOUT)</div>
+            <div><strong>payment_record 唯一锁</strong> → UK(order_id, payment_request_key) + UK(successful_order_guard)</div>
+            <div><strong>Redis 前置锁键</strong> → booking:slot:lock:{courtId}:{epochSec}（30s 短 TTL，不替代 DB）</div>
+            <div><strong>跨服务事件</strong> → order_db.message_outbox → RocketMQ 5.x (:9876) → booking_db.message_inbox</div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const NODE_INFO = {
+      client: {
+        badge: 'Vue 3 · 已对齐契约',
+        title: '客户端请求发起与轮询策略',
+        file: 'frontend/src/views/venue/VenueDiscoveryDetailView.vue · booking-service-v1.yaml · order-service-v1.yaml',
+        desc: '用户在详情页选定同一场地同一营业日内连续 1～4 个 60 分钟时间片后，生成前端幂等键并附带页面展示金额 expectedTotalAmount 提交预约。',
+        bullets: [
+          '仅从用户交互采集场馆/场地/时间片与预期总额，userId 与 merchantId 完全由服务端认证及快照体系决定。',
+          '收到 200 后携带 orderId 跳转待支付页并开启 15 分钟倒计时；收到 202（BOOKING_ORDER_PENDING）则提示“确认中”并短轮询 GET /api/bookings/{bookingId}。',
+          '支付成功后等待轮询到 bookingStatus == CONFIRMED 再向用户展示“预约成功”。'
+        ]
+      },
+      gateway: {
+        badge: 'gateway-service · 已落地',
+        title: '统一网关鉴权、防伪造清洗与路由转发',
+        file: 'gateway-service/src/main/resources/application.yaml',
+        desc: '所有公开 /api/** 请求经 8080 网关进入，统一完成 JWT HS256 验签、Redis 会话校验与 user-service 实时授权核对。',
+        bullets: [
+          'InternalPathBlockFilter 严厉封堵外部直接访问任何 /internal/** 内部接口。',
+          '路由优先级：/api/venues/*/availability 与 /api/bookings/** 优先路由至 booking-service (8083)，其余 /api/venues/** 走 venue-service (8082)。',
+          '/api/orders/**、/api/merchant/orders/**、/api/admin/orders/** 统一路由至 order-service (8084)，并透传 X-Gateway-Key 与 X-User-*。'
+        ]
+      },
+      availability: {
+        badge: 'booking-service · 阶段1',
+        title: '0. 实时可预约时间片查询',
+        file: 'booking-service/.../availability/service/AvailabilityService.java',
+        desc: '进入下单前的前置展示与报价入口：实时拉取场馆排期、有效场地与价格规则，并单次批量扫描 occupancy_slot 计算每格状态。',
+        bullets: [
+          '支持今日至今日+29天查询；PAUSED 场馆允许浏览但所有时间片标记 UNAVAILABLE / VENUE_PAUSED。',
+          '严格按方案 2 优先级（场地特殊日 > 场地周规则 > 项目特殊日 > 项目周规则）结算单价。',
+          'OccupancySlotMapper.findOccupiedSlotsByCourtsAndUtcRange 按场馆时区当天 UTC 范围一次性查全馆已占片，避免 N+1 查询。'
+        ]
+      },
+      bookingPreCheck: {
+        badge: 'booking-service · 阶段2',
+        title: '1. 下单入参校验与幂等表预检',
+        file: 'booking-service/.../booking/service/BookingService.java & BookingRequestHashSupport.java',
+        desc: '在请求到达核心锁控前，先完成纯内存参数校验与幂等表快路径命中判断，拦截无效格式及重复重试请求。',
+        bullets: [
+          '校验 Idempotency-Key（1～128 字符）、1～4 片非空且整分对齐、按 UTC 升序相邻间隔严格为 3600 秒、expectedTotalAmount 最多 2 位小数且非负。',
+          'BookingRequestHashSupport 计算 userId|venueId|courtId|businessDate|expectedTotalAmount|slots 的 32 字节 SHA-256 摘要。',
+          '若 booking_idempotency 已存在：同键异参抛 409 IDEMPOTENCY_KEY_CONFLICT；已 SUCCEEDED 直接重放结果，COMPENSATING 返回 202 或已收敛结果。'
+        ]
+      },
+      venueRules: {
+        badge: 'venue-service · 阶段1/2',
+        title: '2. 权威规则快照校验与防变价重算',
+        file: 'booking-service/.../shared/support/VenueRulesClient.java & VenueSlotPricingSupport.java',
+        desc: '由于精简方案去掉了规则版本号与栅栏表，预约提交时实时调用 venue-service 内部接口重算最新权威价格与快照。',
+        bullets: [
+          '调用 GET /internal/venues/{venueId}/booking-rules（X-Service-Key），要求 venueStatus == OPEN（PAUSED 拒绝）、营业日处于未来一周内（今日～今日+6天，查可约支持29天）且目标场地处于 ACTIVE。',
+          '复用 VenueSlotPricingSupport 确认每片严格落在营业时段切片内、slotStartAtUtc > nowUtc 且均可匹配到方案 2 单价。',
+          '服务端累加 quotedTotalAmount 并与前端 expectedTotalAmount 比对，不等则抛 409 PRICE_CHANGED，绝不悄然涨价扣款。'
+        ]
+      },
+      redisLock: {
+        badge: 'Redis + Lua · 阶段2',
+        title: '3. Redis + Lua 多片原子前置锁',
+        file: 'booking-service/.../occupancy/support/SlotRedisLockSupport.java & resources/redis/*.lua',
+        desc: '面向高并发热门场地抢占的并发削峰层：在进入 MySQL 事务前，一次性原子检查并尝试锁定全部目标时间片。',
+        bullets: [
+          'acquire_booking_slot_locks.lua 遍历 KEYS 检查 EXISTS，任一片已存在则返回 0，否则全部 SET key token EX 30 返回 1。',
+          'TTL 仅设 30 秒用于保护写库窗口，绝不充当 15 分钟业务占场依据；finally 块通过 release_booking_slot_locks.lua 校验 token 后精准删除。',
+          '若 Redis 临时不可用，记录警告并降级放行给 MySQL occupancy_slot 主键裁决，保证核心交易不因缓存抖动全面瘫痪。'
+        ]
+      },
+      holdTx: {
+        badge: 'MySQL 本地事务 · 阶段2',
+        title: '4. BookingService.executeHoldInTransaction',
+        file: 'booking-service/.../booking/service/BookingService.java（TransactionTemplate）',
+        desc: '使用编程式 TransactionTemplate 包裹四张本地表的原子写入，确保限额校验、幂等占位、预约记录与时间片占用全成或全败。',
+        bullets: [
+          '采用编程式事务而非声明式 @Transactional，便于在事务回滚退出后外层安全捕获 DuplicateKeyException 做二次幂等回查。',
+          '四步任意一步失败（包括多片中第 2 片撞主键）整笔回滚，不会留下半截占片或孤立预约主表记录。'
+        ]
+      },
+      holdStepLimit: {
+        badge: 'booking_db.booking · 阶段2',
+        title: '4-① 校验同用户未支付/处理中上限 ≤ 1 笔',
+        file: 'booking-service/.../booking/mapper/BookingMapper.java#countActiveUnpaidByUserId',
+        desc: '防止单个账号同时占锁多笔待支付场地资源，每人仅允许保留 1 笔未支付预约。',
+        bullets: [
+          '统计当前用户 booking_status IN (CREATING, ORDER_PENDING, PENDING_PAYMENT) 的记录数。',
+          '达到或超过 1 笔时立即抛出 409 PENDING_BOOKING_LIMIT_EXCEEDED 回滚退出。'
+        ]
+      },
+      holdStepIdem: {
+        badge: 'booking_db.booking_idempotency · 阶段2',
+        title: '4-② 写入幂等处理中记录',
+        file: 'booking-service/.../booking/mapper/BookingIdempotencyMapper.java',
+        desc: '以复合主键 (user_id, idempotency_key) 占位并绑定本次生成的全局 booking_id。',
+        bullets: [
+          '写入 operation_status = PROCESSING、request_hash 及 24 小时过期时间 expires_at。',
+          '若同一毫秒相同请求并发撞主键，事务外捕获 DuplicateKeyException 后自动回查已登记状态实现并发幂等。'
+        ]
+      },
+      holdStepBooking: {
+        badge: 'booking_db.booking & booking_slot · 阶段2',
+        title: '4-③ 写入预约主表与逐片明细',
+        file: 'booking-service/.../booking/entity/BookingEntity.java & BookingSlotEntity.java',
+        desc: '固化建单所需的全部不可变快照与逐片报价。',
+        bullets: [
+          'booking 写入 ORDER_PENDING、merchantIdSnapshot 及 venueName/courtCode/sportType 三项展示快照，初始 hold_expires_at = now + 15m。',
+          'booking_slot 按 UTC 起点升序逐片写入 booking_slot_id 与 unit_amount（唯一键 uk_booking_slot_start 防同单重复片）。'
+        ]
+      },
+      holdStepOccupancy: {
+        badge: 'booking_db.occupancy_slot · 阶段2',
+        title: '4-④ 写入时间片占用事实（最终防超卖）',
+        file: 'booking-service/.../occupancy/entity/OccupancySlotEntity.java & OccupancySlotMapper.java',
+        desc: '按时间升序插入 occupancy_slot 行（状态 HELD），由 MySQL 复合主键 (court_id, slot_start_at_utc) 做出最终物理防重裁决。',
+        bullets: [
+          '取消或超时关闭后直接 DELETE 对应占用行（无记录即空闲），不维护冗余 FREE 行。',
+          '所有时间片严格按 slot_start_at_utc 升序插入，彻底消除交叉锁死锁隐患。'
+        ]
+      },
+      err409Price: {
+        badge: '异常拦截 · 409',
+        title: '价格变更 / 场馆状态或时段不可约',
+        file: 'booking-service/.../booking/exception/BookingConflictException.java',
+        desc: '发生在进入锁占之前：当页面看到的价格与后台重算不一致（PRICE_CHANGED），或场馆处于 PAUSED/CLOSED/过期/无价格时直接拒绝。',
+        bullets: [
+          '未触碰 Redis 锁与数据库写事务，零脏数据产生。',
+          '前端收到 PRICE_CHANGED 后提示用户刷新最新价格并重新确认。'
+        ]
+      },
+      err409Lock: {
+        badge: '防超卖拦截 · 409',
+        title: '时间片并发抢占冲突 (SLOT_ALREADY_OCCUPIED)',
+        file: 'SlotRedisLockSupport / BookingService.resolveHoldDuplicateConflict',
+        desc: '当两人同时抢同一片（或重叠区间）场地时，后到请求要么被 Redis Lua 直接挡回，要么在 MySQL 插入 occupancy_slot 时触发主键冲突整笔回滚。',
+        bullets: [
+          '无论高并发发生在毫秒级还是缓存降级期间，最多只有 1 个请求能提交 occupancy_slot 成功。',
+          '失败请求回滚全部表写入，不产生任何残留占片。'
+        ]
+      },
+      err409Idem: {
+        badge: '风控与幂等 · 409',
+        title: '已有未支付预约 / 幂等键误用冲突',
+        file: 'BookingService.handleExistingIdempotency & executeHoldInTransaction',
+        desc: '拦截已有未支付预约的账号继续占场，以及同 Idempotency-Key 修改请求参数或重复并发提交中请求。',
+        bullets: [
+          'PENDING_BOOKING_LIMIT_EXCEEDED：引导用户先去支付或取消当前待支付单。',
+          'IDEMPOTENCY_KEY_CONFLICT：相同幂等键检测到不同 SHA-256 摘要，拒绝重放。'
+        ]
+      },
+      err409OrderRej: {
+        badge: '确定性回滚 · 409',
+        title: '建单被 order-service 明确拒绝 (ORDER_REJECTED)',
+        file: 'BookingService.createOrderAndFinalize (CreateOrderOutcome.Rejected)',
+        desc: '当 order-service 明确返回 4xx（非 401/403/ORDER_CREATION_IN_PROGRESS），百分百确定订单未创建，booking-service 立即释放已占时间片。',
+        bullets: [
+          '本地事务内执行 deleteHeldOrReleasingByBookingId(bookingId) 删除刚插入的 HELD 占用行。',
+          '将 booking 标为 CREATE_FAILED、booking_idempotency 标为 FAILED，若清理瞬间库异常则落补偿任务兜底。'
+        ]
+      },
+      orderInternalCreate: {
+        badge: 'order-service · 阶段1',
+        title: '5. 服务间幂等建单与不可变价格快照',
+        file: 'order-service/.../order/service/OrderService.java#createOrderInternal',
+        desc: '受 X-Service-Key 保护的内部接口：直接采信 booking-service 透传的商家/场馆快照，写入订单主表与 7 列逐片价格快照，锁定 15 分钟支付截止时间。',
+        bullets: [
+          '入参 Idempotency-Key 固定为 "booking:{bookingId}"，配合 orders.uk_orders_booking_id 物理保证一预约最多一单。',
+          '严格校验 slots 连续 60 分钟且 unitAmount 之和 == totalAmount；若同 bookingId 跨键重发，使用全字段 + 逐片明细 SHA-256 摘要比对防漏判。',
+          'order_price_snapshot 与 orders.total_amount 是历史交易权威金额，后续场馆调价或转让绝不回写。'
+        ]
+      },
+      resp200Order: {
+        badge: '交易出口 · 200 OK',
+        title: '6A. 预约与待支付订单均已确认',
+        file: 'booking-service/.../booking/controller/BookingController.java',
+        desc: '建单成功后，booking-service 将 booking 转为 PENDING_PAYMENT、关联 orderId、同步双方 15 分钟截止时间并返回 HTTP 200。',
+        bullets: [
+          '同时更新 booking_idempotency = SUCCEEDED。',
+          '前端拿到 orderId、orderNo 与 paymentDeadline 后，直接跳转订单待支付页进入 15 分钟倒计时。'
+        ]
+      },
+      resp202Pending: {
+        badge: '未知态保护 · 202 Accepted',
+        title: '6B. 建单超时/网络未知 → 保留占片并入补偿',
+        file: 'BookingService.enterCompensationPending & BookingController',
+        desc: '严格遵守“超时不等于未建单”原则：绝不直接删除 occupancy_slot，而是返回 HTTP 202（code: BOOKING_ORDER_PENDING）并登记异步补偿任务。',
+        bullets: [
+          '保持 booking 为 ORDER_PENDING、occupancy_slot 为 HELD，置 booking_idempotency = COMPENSATING。',
+          'INSERT IGNORE 写入 booking_compensation_task（RELEASE_HOLD, sourceEventId = CREATE_ORDER_UNKNOWN:{bookingId}），5 秒后由后台反查收敛。'
+        ]
+      },
+      orderPay: {
+        badge: 'order-service · 阶段3',
+        title: '7A. 模拟支付（同事务唯一 guard + 发件箱）',
+        file: 'order-service-v1.yaml (POST /api/orders/{orderId}/pay)',
+        desc: '本人对 PENDING_PAYMENT 订单发起支付，在同一本地事务内完成行锁鉴权、唯一支付留痕、订单转 PAID 与写 OrderPaid 发件箱。',
+        bullets: [
+          'SELECT ... FOR UPDATE 行锁住 orders 行，校验本人归属、金额 == total_amount 且 now < payment_deadline。',
+          '写入 payment_record（payment_status = SUCCEEDED, successful_order_guard = order_id），依靠 uk_payment_success_guard 物理保证每单最多成功支付一次。',
+          '同事务更新 orders = PAID 并插入 message_outbox(OrderPaid)。'
+        ]
+      },
+      orderCancel: {
+        badge: 'order-service · 阶段3',
+        title: '7B. 未支付订单主动取消',
+        file: 'order-service-v1.yaml (POST /api/orders/{orderId}/cancel)',
+        desc: '仅允许本人取消 PENDING_PAYMENT 状态订单，已支付订单不允许用户取消（v1.0 无退款）。',
+        bullets: [
+          '行锁核验归属与 PENDING_PAYMENT 状态（PAID / 超时关单返回 409）。',
+          '原子更新 orders 为 CLOSED（close_reason = USER_CANCEL, updated_by_type = USER）并同事务写入 OrderClosed 至 message_outbox。'
+        ]
+      },
+      orderTimeout: {
+        badge: 'order-service · 阶段3',
+        title: '7C. 定时超时关单 & 迟到支付惰性关单',
+        file: 'order-service-v1.yaml (@Scheduled 超时扫描 + payOrder 惰性分支)',
+        desc: '通过后台周期扫描与支付入口惰性检查双路径保证满 15 分钟必关闭，迟到支付绝不复活已关闭订单。',
+        bullets: [
+          '后台 @Scheduled 定时扫描 PENDING_PAYMENT 且 payment_deadline <= now 的订单，逐单原子置为 CLOSED(TIMEOUT) 并写 OrderClosed Outbox。',
+          '若支付请求踩在超时后、扫描前的空窗期到达：行锁检查发现超时，写一条 payment_record(LATE) 拒付，并在同事务顺手原子关单为 CLOSED(TIMEOUT) + 写 OrderClosed。',
+          '订单已 CLOSED 后再收到新支付键，仅记录 payment_record(LATE/REJECTED) 并返回 409。'
+        ]
+      },
+      outboxRelay: {
+        badge: 'RocketMQ 5.x · 阶段3',
+        title: '8. 本地发件箱与 RocketMQ 5.x 可靠投递',
+        file: 'order_db.message_outbox → RocketMQ 5.x (localhost:9876 Remoting)',
+        desc: '保证只要 order-service 本地事务提交，OrderPaid / OrderClosed 事件就一定能可靠送达 RocketMQ，彻底避免“付了钱但没发消息”。',
+        bullets: [
+          'Relay 定时捞取 PENDING / RETRY 且到达 next_attempt_at 的事件发往 RocketMQ 5.x（Broker IP 127.0.0.1:10911）。',
+          '发送成功置 SENT；发送失败按退避策略延后并递增 attempt_count，超限置 DEAD 保留待排查。'
+        ]
+      },
+      mqConsumerConfirm: {
+        badge: 'RocketMQ Consumer · 阶段3',
+        title: '9A. 消费 OrderPaid 生效预约',
+        file: 'booking_db.message_inbox + occupancy_slot + booking',
+        desc: '消费端写入 message_inbox((consumer_name, event_id)) 实现幂等消费，核对占片完整后正式将预约置为 CONFIRMED。',
+        bullets: [
+          '先查/写 message_inbox；若该 event_id 已是 DONE 则直接跳过确认，杜绝重复消息副作用。',
+          '执行 confirmHeldSlotsByBookingId 将 HELD 转 CONFIRMED，并校验 countConfirmedByBookingId == slot_count，一致才置 booking = CONFIRMED。',
+          '若占片数量异常不足，将 booking 置为 CONFIRMING 并交由异常补偿排查。'
+        ]
+      },
+      mqConsumerRelease: {
+        badge: 'RocketMQ Consumer · 阶段3',
+        title: '9B. 消费 OrderClosed 释放占片',
+        file: 'booking_db.message_inbox + OccupancySlotMapper#deleteHeldOrReleasingByBookingId',
+        desc: '严格依据 order-service 权威确认的 OrderClosed 事件释放占片（绝不凭本地 hold_expires_at 到期擅自删库）。',
+        bullets: [
+          '同事务写入 message_inbox 去重，仅删除 occupancy_status IN (HELD, RELEASING) 的占用记录，绝不误删 CONFIRMED。',
+          '按 closeReason 映射预约终态：USER_CANCEL → CANCELLED，TIMEOUT → EXPIRED。',
+          '记录删除提交后，AvailabilityService 查询该时间片立即恢复 AVAILABLE。'
+        ]
+      },
+      compensationWorker: {
+        badge: 'booking-service · 阶段2',
+        title: '10. 异常补偿任务与僵尸预约定时对账',
+        file: 'booking-service/.../booking/service/BookingCompensationService.java',
+        desc: '在同步建单超时（202）或 RocketMQ 消息短暂遗漏/延迟时，主动调用 GET /internal/orders/by-booking/{bookingId} 拉取权威订单状态自愈收敛。',
+        bullets: [
+          'processDueCompensationTasks（每 5s）：按任务触发反查——订单 PENDING_PAYMENT 补齐绑定；订单 PAID 补确认占片；订单 CLOSED 补删占片。',
+          '若订单 404 不存在且已过建单宽限期（15s），安全清理 HELD 占片并将预约标为 CREATE_FAILED；若订单服务仍不可达，按 5s×2^n 指数退避（上限 300s），达 8 次转 DEAD。',
+          'reconcileStaleBookings（每 30s）：扫描滞留超过 60s 的 ORDER_PENDING 或超期未决单，INSERT IGNORE 去重入队兜底。'
+        ]
+      }
+    };
+
+    const SCENARIOS = [
+      {
+        id: 'happyPath',
+        label: '① 完整主链路：下单 → 支付 → 预约生效',
+        summary: '选片查价 → 校重算价 → Redis/Lua+MySQL占片 → 内部建单(200) → 模拟支付(PAID) → RocketMQ(OrderPaid) → 预约 CONFIRMED',
+        active: ['client', 'gateway', 'availability', 'bookingPreCheck', 'venueRules', 'redisLock', 'holdTx', 'holdStepLimit', 'holdStepIdem', 'holdStepBooking', 'holdStepOccupancy', 'orderInternalCreate', 'resp200Order', 'orderPay', 'outboxRelay'],
+        success: ['mqConsumerConfirm'],
+        error: [],
+        warning: [],
+        arrows: ['gateway-stageA', 'avail-precheck', 'stageA-stageB', 'redis-holdtx', 'stageB-stageC', 'stageC-stageD', 'adjudicate-outbox', 'stageD-stageE'],
+        focus: 'mqConsumerConfirm'
+      },
+      {
+        id: 'priceChanged',
+        label: '② 价格变动拦截 (409)',
+        summary: '页面旧价与 venue-service 实时重算价不一致 → 拒绝建单与占片 → 409 PRICE_CHANGED',
+        active: ['client', 'gateway', 'availability', 'bookingPreCheck', 'venueRules'],
+        success: [],
+        error: ['err409Price'],
+        warning: [],
+        arrows: ['gateway-stageA', 'avail-precheck'],
+        focus: 'err409Price'
+      },
+      {
+        id: 'concurrentOversell',
+        label: '③ 并发抢场防超卖 (409)',
+        summary: '两人抢同一片或重叠时段 → Redis Lua 拦截或 MySQL occupancy_slot 主键冲突整体回滚 → 409 SLOT_ALREADY_OCCUPIED',
+        active: ['client', 'gateway', 'bookingPreCheck', 'venueRules', 'redisLock', 'holdTx', 'holdStepOccupancy'],
+        success: [],
+        error: ['err409Lock'],
+        warning: [],
+        arrows: ['gateway-stageA', 'stageA-stageB', 'redis-holdtx'],
+        focus: 'err409Lock'
+      },
+      {
+        id: 'limitOrIdem',
+        label: '④ 已有未支付单 / 幂等冲突 (409)',
+        summary: '同用户已有 1 笔未支付单或同键篡改参数 → 拒绝占片 → 409 PENDING_BOOKING_LIMIT_EXCEEDED / IDEMPOTENCY_KEY_CONFLICT',
+        active: ['client', 'gateway', 'bookingPreCheck', 'venueRules', 'redisLock', 'holdTx', 'holdStepLimit', 'holdStepIdem'],
+        success: [],
+        error: ['err409Idem'],
+        warning: [],
+        arrows: ['gateway-stageA', 'stageA-stageB', 'redis-holdtx'],
+        focus: 'err409Idem'
+      },
+      {
+        id: 'orderTimeout202',
+        label: '⑤ 建单超时未知 → 202 + 补偿收敛',
+        summary: '占片成功但调 POST /internal/orders 超时 → 保留 HELD 返 202 → BookingCompensationService 反查自动收敛',
+        active: ['client', 'gateway', 'bookingPreCheck', 'venueRules', 'redisLock', 'holdTx', 'holdStepBooking', 'holdStepOccupancy', 'orderInternalCreate'],
+        success: [],
+        error: [],
+        warning: ['resp202Pending', 'compensationWorker'],
+        arrows: ['gateway-stageA', 'stageA-stageB', 'redis-holdtx', 'stageB-stageC'],
+        focus: 'resp202Pending'
+      },
+      {
+        id: 'orderRejected',
+        label: '⑥ 建单明确被拒 (4xx) 当场清理',
+        summary: 'order-service 明确 4xx 拒绝 → 本地事务立即删除 HELD 占片、置 CREATE_FAILED → 409 ORDER_REJECTED',
+        active: ['client', 'gateway', 'bookingPreCheck', 'venueRules', 'redisLock', 'holdTx', 'orderInternalCreate'],
+        success: [],
+        error: ['err409OrderRej'],
+        warning: [],
+        arrows: ['gateway-stageA', 'stageA-stageB', 'redis-holdtx', 'stageB-stageC'],
+        focus: 'err409OrderRej'
+      },
+      {
+        id: 'userCancel',
+        label: '⑦ 主动取消未支付订单',
+        summary: '15 分钟内调 POST /cancel → CLOSED(USER_CANCEL) → RocketMQ(OrderClosed) → 删 occupancy_slot、置 CANCELLED',
+        active: ['client', 'gateway', 'orderCancel', 'outboxRelay'],
+        success: ['mqConsumerRelease'],
+        error: [],
+        warning: [],
+        arrows: ['stageC-stageD', 'adjudicate-outbox', 'stageD-stageE'],
+        focus: 'orderCancel'
+      },
+      {
+        id: 'timeoutAndLatePay',
+        label: '⑧ 超时关单 / 迟到支付惰性关单',
+        summary: '定时扫超时或过期支付踩空窗 → payment_record(LATE) + CLOSED(TIMEOUT) → RocketMQ(OrderClosed) → 删占片置 EXPIRED',
+        active: ['client', 'gateway', 'outboxRelay', 'mqConsumerRelease'],
+        success: [],
+        error: [],
+        warning: ['orderTimeout'],
+        arrows: ['stageC-stageD', 'adjudicate-outbox', 'stageD-stageE'],
+        focus: 'orderTimeout'
+      },
+      {
+        id: 'reconcileSelfHeal',
+        label: '⑨ 消息失步 / 僵尸预约定时自愈',
+        summary: 'RocketMQ 短暂失步或超期停滞 → reconcileStaleBookings 入队 → 反查 GET /internal/orders/by-booking/{id} 补生效或释放',
+        active: ['compensationWorker'],
+        success: ['mqConsumerConfirm', 'mqConsumerRelease'],
+        error: [],
+        warning: ['resp202Pending'],
+        arrows: ['stageD-stageE'],
+        focus: 'compensationWorker'
+      }
+    ];
+
+    const scenarioBar = document.getElementById('scenarioBar');
+    const scenarioSummary = document.getElementById('scenarioSummary');
+    const allNodes = document.querySelectorAll('[data-node]');
+    const allArrows = document.querySelectorAll('[data-arrow]');
+    const themeToggle = document.getElementById('themeToggle');
+
+    function selectNode(nodeId) {
+      const info = NODE_INFO[nodeId];
+      if (!info) return;
+      allNodes.forEach(el => el.classList.toggle('node-selected', el.dataset.node === nodeId));
+      document.getElementById('detailBadge').textContent = info.badge;
+      document.getElementById('detailTitle').textContent = info.title;
+      document.getElementById('detailFile').textContent = info.file;
+      document.getElementById('detailDesc').textContent = info.desc;
+      const ul = document.getElementById('detailBullets');
+      ul.innerHTML = '';
+      info.bullets.forEach(text => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        ul.appendChild(li);
+      });
+    }
+
+    function applyScenario(scenarioId) {
+      const sc = SCENARIOS.find(s => s.id === scenarioId) || SCENARIOS[0];
+      scenarioSummary.textContent = sc.summary;
+
+      document.querySelectorAll('.scenario-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.scenario === sc.id);
+      });
+
+      allNodes.forEach(el => {
+        const id = el.dataset.node;
+        el.classList.remove('node-dim', 'node-active', 'node-success', 'node-error', 'node-warning');
+        if (sc.success.includes(id)) {
+          el.classList.add('node-success');
+        } else if (sc.error.includes(id)) {
+          el.classList.add('node-error');
+        } else if (sc.warning.includes(id)) {
+          el.classList.add('node-warning');
+        } else if (sc.active.includes(id)) {
+          el.classList.add('node-active');
+        } else {
+          el.classList.add('node-dim');
+        }
+      });
+
+      allArrows.forEach(el => {
+        el.classList.toggle('arrow-dim', !sc.arrows.includes(el.dataset.arrow));
+      });
+
+      selectNode(sc.focus);
+    }
+
+    SCENARIOS.forEach(sc => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.scenario = sc.id;
+      btn.textContent = sc.label;
+      btn.className = 'scenario-btn';
+      btn.addEventListener('click', () => applyScenario(sc.id));
+      scenarioBar.appendChild(btn);
+    });
+
+    allNodes.forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectNode(el.dataset.node);
+      });
+    });
+
+    themeToggle.addEventListener('click', () => {
+      const html = document.documentElement;
+      const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      html.setAttribute('data-theme', next);
+      themeToggle.textContent = next === 'dark' ? '切换浅色主题' : '切换深色主题';
+    });
+
+    applyScenario('happyPath');
+  </script>
+</body>
+</html>

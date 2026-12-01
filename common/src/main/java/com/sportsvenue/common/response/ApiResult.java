@@ -35,6 +35,10 @@ public final class ApiResult<T> {
         return new ApiResult<>("SUCCESS", "操作成功", data, null);
     }
 
+    public static <T> ApiResult<T> of(String code, String message, T data) {
+        return new ApiResult<>(code, message, data, null);
+    }
+
     public static ApiResult<Void> failure(String code, String message) {
         return failure(code, message, null);
     }

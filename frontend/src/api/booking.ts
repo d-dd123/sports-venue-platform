@@ -1,5 +1,15 @@
 import { httpClient } from '@/api/http';
+import { ApiErrorCode, ApiRequestError } from '@/types/api';
 import type { VenueAvailabilityResponse } from '@/types/availability';
+import type {
+  BookingCreateOutcome,
+  BookingCreateResult,
+  BookingDetail,
+  BookingStatus,
+  BookingSummary,
+  CreateBookingRequest,
+} from '@/types/booking';
+import type { PageResult } from '@/types/merchant';
 import type { SportType } from '@/types/venue';
 
 export const bookingApi = {
@@ -14,5 +24,72 @@ export const bookingApi = {
         sportType: params.sportType || undefined,
       },
     });
+  },
+
+  /** 提交预约并锁定连续时间片，兼容 200 待支付与 202 处理中 */
+  async createBooking(
+    payload: CreateBookingRequest,
+    idempotencyKey: string,
+  ): Promise<BookingCreateOutcome> {
+    const { status, result } = await httpClient.postEnvelope<BookingCreateResult>(
+      '/api/bookings',
+      payload,
+      {
+        headers: {
+          'Idempotency-Key': idempotencyKey,
+        },
+      },
+    );
+
+    if (!result || !result.data) {
+      throw new ApiRequestError({
+        status,
+        code: result?.code || ApiErrorCode.INTERNAL_ERROR,
+        message: result?.message || '预约服务返回了非预期的响应格式',
+      });
+    }
+
+    if (status === 202 || result.code === 'BOOKING_ORDER_PENDING') {
+      return {
+        pendingOrder: true,
+        result: result.data,
+        message: result.message || '预约处理中，订单结果尚未确认，请稍后查询',
+      };
+    }
+
+    if (result.code === 'SUCCESS') {
+      return {
+        pendingOrder: false,
+        result: result.data,
+        message: result.message || '预约已创建',
+      };
+    }
+
+    throw new ApiRequestError({
+      status,
+      code: result.code,
+      message: result.message,
+      details: result.details,
+    });
+  },
+
+  /** 分页查询本人预约列表 */
+  listMyBookings(params: {
+    page?: number;
+    pageSize?: number;
+    status?: BookingStatus | '';
+  }): Promise<PageResult<BookingSummary>> {
+    return httpClient.get<PageResult<BookingSummary>>('/api/bookings/me', {
+      params: {
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 20,
+        status: params.status || undefined,
+      },
+    });
+  },
+
+  /** 查询本人单笔预约详情（含时间片明细） */
+  getBookingDetail(bookingId: string): Promise<BookingDetail> {
+    return httpClient.get<BookingDetail>(`/api/bookings/${bookingId}`);
   },
 };

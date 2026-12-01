@@ -15,6 +15,7 @@
 - [user-service 鉴权与当前用户资料动态流程图](design/diagrams/user-service-auth-flow.html)：基于 Spring Security Filter Chain 的 JWT 权威鉴权与 `GET /api/users/me` 交互图。
 - [user-service 退出当前会话动态流程图](design/diagrams/user-service-logout-flow.html)：`DELETE /api/auth/sessions/current` 的 Redis Lua 原子删除会话、多端隔离与 Fail-Closed 交互图。
 - [user-service 刷新令牌单次轮换动态流程图](design/diagrams/user-service-refresh-flow.html)：`POST /api/auth/tokens/refresh` 的会话/版本校验与 Redis Lua CAS 原子轮换交互图。
+- [核心预约与订单交易全链路动态流程图](design/diagrams/booking-order-lifecycle-flow.html)：预约创建、Redis/Lua + MySQL 防超卖占片、内部建单（200/202）、模拟支付/取消/超时、RocketMQ 5.x 生效释放及补偿对账交互图。
 
 ## API 契约与数据库
 
