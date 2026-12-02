@@ -510,7 +510,7 @@ public class BookingService {
                     });
                 } catch (DataAccessException ex) {
                     log.error("建单被拒绝后清理占片失败，转入补偿，bookingId={}", booking.getBookingId(), ex);
-                    enqueueReleaseHoldTaskSafely(booking.getBookingId(), "ORDER_REJECT_CLEANUP_ERROR");
+                    enqueueOrderPendingCompensationTaskSafely(booking.getBookingId(), "ORDER_REJECT_CLEANUP_ERROR");
                 }
                 throw new BookingConflictException("ORDER_REJECTED", rejected.message());
             }
@@ -536,7 +536,7 @@ public class BookingService {
                         CODE_BOOKING_ORDER_PENDING,
                         nowUtc
                 );
-                insertReleaseHoldTask(booking.getBookingId(), errorCode, nowUtc);
+                insertOrderPendingCompensationTask(booking.getBookingId(), errorCode, nowUtc);
             });
         } catch (DataAccessException ex) {
             log.error("写入预约补偿任务失败，bookingId={}", booking.getBookingId(), ex);
@@ -547,21 +547,24 @@ public class BookingService {
         );
     }
 
-    private void enqueueReleaseHoldTaskSafely(Long bookingId, String errorCode) {
+    private void enqueueOrderPendingCompensationTaskSafely(Long bookingId, String errorCode) {
         try {
-            insertReleaseHoldTask(bookingId, errorCode, currentUtcMillis());
+            insertOrderPendingCompensationTask(bookingId, errorCode, currentUtcMillis());
         } catch (DataAccessException ex) {
-            log.error("补写预约释放补偿任务失败，bookingId={}", bookingId, ex);
+            log.error("补写预约对账补偿任务失败，bookingId={}", bookingId, ex);
         }
     }
 
-    private void insertReleaseHoldTask(Long bookingId, String errorCode, LocalDateTime nowUtc) {
+    private void insertOrderPendingCompensationTask(Long bookingId, String errorCode, LocalDateTime nowUtc) {
         BookingCompensationTaskEntity task = new BookingCompensationTaskEntity();
         task.setTaskId(IdWorker.getId());
         task.setBookingId(bookingId);
         task.setOrderId(null);
-        task.setTaskType(CompensationTaskType.RELEASE_HOLD);
-        task.setSourceEventId("CREATE_ORDER_UNKNOWN:" + bookingId);
+        task.setTaskType(CompensationTaskType.RECONCILE_ORDER_PENDING);
+        task.setSourceEventId(CompensationTaskType.sourceEventId(
+                CompensationTaskType.RECONCILE_ORDER_PENDING,
+                bookingId
+        ));
         task.setTaskStatus(CompensationTaskStatus.PENDING);
         task.setAttemptCount(0);
         task.setNextAttemptAt(nowUtc.plusSeconds(INITIAL_COMPENSATION_DELAY_SECONDS));

@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS `booking_compensation_task` (
   `task_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局补偿任务ID，主键',
   `booking_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_booking_db.booking.booking_id（booking-service）',
   `order_id` BIGINT UNSIGNED NULL COMMENT '逻辑引用 sports_venue_order_db.orders.order_id（order-service）',
-  `task_type` VARCHAR(24) NOT NULL COMMENT '任务类型：RELEASE_HOLD/CONFIRM_PAID/RELEASE_CLOSED',
+  `task_type` VARCHAR(32) NOT NULL COMMENT '任务类型：RECONCILE_ORDER_PENDING/RECONCILE_PENDING_PAYMENT/RECONCILE_CONFIRMING/RECONCILE_RELEASING',
   `source_event_id` VARCHAR(64) NOT NULL COMMENT '触发事件ID；内部任务使用确定性非空任务来源标识',
   `task_status` VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT '任务状态：PENDING/RETRYING/DONE/DEAD',
   `attempt_count` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '已尝试次数',
@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS `booking_compensation_task` (
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   PRIMARY KEY (`task_id`),
   UNIQUE KEY `uk_booking_compensation_dedupe` (`task_type`, `booking_id`, `source_event_id`),
-  CONSTRAINT `chk_booking_compensation_type` CHECK (`task_type` IN ('RELEASE_HOLD', 'CONFIRM_PAID', 'RELEASE_CLOSED')),
+  CONSTRAINT `chk_booking_compensation_type` CHECK (`task_type` IN ('RECONCILE_ORDER_PENDING', 'RECONCILE_PENDING_PAYMENT', 'RECONCILE_CONFIRMING', 'RECONCILE_RELEASING')),
   CONSTRAINT `chk_booking_compensation_status` CHECK (`task_status` IN ('PENDING', 'RETRYING', 'DONE', 'DEAD'))
 ) ENGINE=InnoDB COMMENT='预约确认/释放恢复任务；不能替代预约或订单状态';
 

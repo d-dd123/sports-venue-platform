@@ -749,7 +749,7 @@
                   <span class="pill">BOOKING_ORDER_PENDING</span>
                 </div>
                 <p class="node-desc">
-                  保留 <code>occupancy_slot(HELD)</code> 与 <code>ORDER_PENDING</code>，插入 <code>booking_compensation_task(RELEASE_HOLD)</code>，前端轮询 <code>GET /api/bookings/{id}</code>。
+                  保留 <code>occupancy_slot(HELD)</code> 与 <code>ORDER_PENDING</code>，插入 <code>booking_compensation_task(RECONCILE_ORDER_PENDING)</code>，前端轮询 <code>GET /api/bookings/{id}</code>。
                 </p>
               </button>
             </div>
@@ -1079,7 +1079,7 @@
         desc: '严格遵守“超时不等于未建单”原则：绝不直接删除 occupancy_slot，而是返回 HTTP 202（code: BOOKING_ORDER_PENDING）并登记异步补偿任务。',
         bullets: [
           '保持 booking 为 ORDER_PENDING、occupancy_slot 为 HELD，置 booking_idempotency = COMPENSATING。',
-          'INSERT IGNORE 写入 booking_compensation_task（RELEASE_HOLD, sourceEventId = CREATE_ORDER_UNKNOWN:{bookingId}），5 秒后由后台反查收敛。'
+          'INSERT IGNORE 写入 booking_compensation_task（RECONCILE_ORDER_PENDING, sourceEventId = RECONCILE_ORDER_PENDING:{bookingId}），5 秒后由后台反查收敛。'
         ]
       },
       orderPay: {

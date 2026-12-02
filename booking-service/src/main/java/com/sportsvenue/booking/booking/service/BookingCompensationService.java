@@ -29,22 +29,26 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
  * 预约异步补偿与僵尸预约对账服务：
- * 1) 按指数退避执行 booking_compensation_task，主动反查 order-service 收敛未知建单与失步状态；
- * 2) 周期扫描超期未收敛的 ORDER_PENDING / 逾期 PENDING_PAYMENT 预约，兜底写入补偿任务。
+ * 1) 按任务类型分别收敛 ORDER_PENDING / PENDING_PAYMENT / CONFIRMING / RELEASING 四种中间状态；
+ * 2) 周期按四类超时维度扫描僵尸预约并写入去重补偿任务，防止状态长期悬停。
  */
 @Service
 public class BookingCompensationService {
 
     private static final Logger log = LoggerFactory.getLogger(BookingCompensationService.class);
     private static final int BATCH_LIMIT = 20;
+    private static final long GRACE_RETRY_DELAY_SECONDS = 5L;
+    private static final long CONFIRM_HANDOFF_DELAY_SECONDS = 5L;
     private static final String ORDER_STATUS_PENDING_PAYMENT = "PENDING_PAYMENT";
     private static final String ORDER_STATUS_PAID = "PAID";
     private static final String ORDER_STATUS_CLOSED = "CLOSED";
     private static final String CLOSE_REASON_USER_CANCEL = "USER_CANCEL";
+    private static final String CLOSE_REASON_TIMEOUT = "TIMEOUT";
     private static final Set<String> TERMINAL_BOOKING_STATUSES = Set.of(
             BookingStatus.CONFIRMED,
             BookingStatus.CANCELLED,
@@ -82,7 +86,7 @@ public class BookingCompensationService {
     }
 
     /**
-     * 定时捞取到期的补偿任务并执行收敛。
+     * 定时捞取到期的补偿任务并按任务类型分派收敛。
      */
     @Scheduled(fixedDelayString = "${booking.compensation.poll-interval-ms:5000}")
     public void processDueCompensationTasks() {
@@ -107,7 +111,7 @@ public class BookingCompensationService {
     }
 
     /**
-     * 低频扫描长时间停留在中间态或已过截止时间的僵尸预约，写入去重补偿任务。
+     * 低频分四类扫描停留在中间态的僵尸预约，按阶段写入去重补偿任务。
      */
     @Scheduled(fixedDelayString = "${booking.compensation.reconcile-interval-ms:30000}")
     public void reconcileStaleBookings() {
@@ -117,48 +121,196 @@ public class BookingCompensationService {
         LocalDateTime nowUtc = currentUtcMillis();
         LocalDateTime cutoffUtc = nowUtc.minusSeconds(Math.max(15L, properties.getStalePendingSeconds()));
         try {
-            List<BookingEntity> staleOrderPending = bookingMapper.findStaleOrderPending(cutoffUtc, BATCH_LIMIT);
-            for (BookingEntity booking : staleOrderPending) {
-                enqueueTaskIgnore(
-                        booking.getBookingId(),
-                        booking.getOrderId(),
-                        CompensationTaskType.RELEASE_HOLD,
-                        "RECONCILE_ORDER_PENDING:" + booking.getBookingId(),
-                        nowUtc
-                );
-            }
-
-            List<BookingEntity> staleAfterHold = bookingMapper.findStaleUnresolvedAfterHold(cutoffUtc, BATCH_LIMIT);
-            for (BookingEntity booking : staleAfterHold) {
-                String taskType = BookingStatus.CONFIRMING.equals(booking.getBookingStatus())
-                        ? CompensationTaskType.CONFIRM_PAID
-                        : CompensationTaskType.RELEASE_CLOSED;
-                enqueueTaskIgnore(
-                        booking.getBookingId(),
-                        booking.getOrderId(),
-                        taskType,
-                        "RECONCILE_AFTER_HOLD:" + booking.getBookingId(),
-                        nowUtc
-                );
-            }
+            enqueueStaleBookings(
+                    bookingMapper.findStaleOrderPending(cutoffUtc, BATCH_LIMIT),
+                    CompensationTaskType.RECONCILE_ORDER_PENDING,
+                    nowUtc
+            );
+            enqueueStaleBookings(
+                    bookingMapper.findStalePendingPayment(cutoffUtc, BATCH_LIMIT),
+                    CompensationTaskType.RECONCILE_PENDING_PAYMENT,
+                    nowUtc
+            );
+            enqueueStaleBookings(
+                    bookingMapper.findStaleConfirming(cutoffUtc, BATCH_LIMIT),
+                    CompensationTaskType.RECONCILE_CONFIRMING,
+                    nowUtc
+            );
+            enqueueStaleBookings(
+                    bookingMapper.findStaleReleasing(cutoffUtc, BATCH_LIMIT),
+                    CompensationTaskType.RECONCILE_RELEASING,
+                    nowUtc
+            );
         } catch (DataAccessException ex) {
             log.warn("僵尸预约定时对账扫描失败，error={}", ex.getClass().getSimpleName());
         }
     }
 
-    private void handleSingleTask(BookingCompensationTaskEntity task) {
+    void handleSingleTask(BookingCompensationTaskEntity task) {
         LocalDateTime nowUtc = currentUtcMillis();
         BookingEntity booking = bookingMapper.selectById(task.getBookingId());
         if (booking == null || TERMINAL_BOOKING_STATUSES.contains(booking.getBookingStatus())) {
             compensationTaskMapper.markDone(task.getTaskId(), booking == null ? null : booking.getOrderId(), nowUtc);
             return;
         }
+        if (isTaskObsoleteForStatus(task.getTaskType(), booking.getBookingStatus())) {
+            compensationTaskMapper.markDone(task.getTaskId(), booking.getOrderId(), nowUtc);
+            return;
+        }
 
+        switch (task.getTaskType()) {
+            case CompensationTaskType.RECONCILE_ORDER_PENDING -> handleOrderPendingTask(task, booking, nowUtc);
+            case CompensationTaskType.RECONCILE_PENDING_PAYMENT -> handlePendingPaymentTask(task, booking, nowUtc);
+            case CompensationTaskType.RECONCILE_CONFIRMING -> handleConfirmingTask(task, booking, nowUtc);
+            case CompensationTaskType.RECONCILE_RELEASING -> handleReleasingTask(task, booking, nowUtc);
+            default -> scheduleRetryOrDead(task, "UNKNOWN_TASK_TYPE", nowUtc);
+        }
+    }
+
+    private void enqueueStaleBookings(List<BookingEntity> bookings, String taskType, LocalDateTime nowUtc) {
+        for (BookingEntity booking : bookings) {
+            enqueueTaskIgnore(
+                    booking.getBookingId(),
+                    booking.getOrderId(),
+                    taskType,
+                    CompensationTaskType.sourceEventId(taskType, booking.getBookingId()),
+                    nowUtc,
+                    null,
+                    nowUtc
+            );
+        }
+    }
+
+    private void handleOrderPendingTask(
+            BookingCompensationTaskEntity task,
+            BookingEntity booking,
+            LocalDateTime nowUtc
+    ) {
+        if (!BookingStatus.CREATING.equals(booking.getBookingStatus())
+                && !BookingStatus.ORDER_PENDING.equals(booking.getBookingStatus())) {
+            compensationTaskMapper.markDone(task.getTaskId(), booking.getOrderId(), nowUtc);
+            return;
+        }
+        lookupAndConvergeWithOrder(task, booking, nowUtc);
+    }
+
+    private void handlePendingPaymentTask(
+            BookingCompensationTaskEntity task,
+            BookingEntity booking,
+            LocalDateTime nowUtc
+    ) {
+        if (!BookingStatus.PENDING_PAYMENT.equals(booking.getBookingStatus())) {
+            scheduleRetryOrDead(task, "BOOKING_NOT_PENDING_PAYMENT", nowUtc);
+            return;
+        }
+        lookupAndConvergeWithOrder(task, booking, nowUtc);
+    }
+
+    private void lookupAndConvergeWithOrder(
+            BookingCompensationTaskEntity task,
+            BookingEntity booking,
+            LocalDateTime nowUtc
+    ) {
         OrderLookupOutcome lookup = orderServiceClient.getOrderByBookingId(booking.getBookingId());
         switch (lookup) {
             case OrderLookupOutcome.Found found -> convergeWithOrder(task, booking, found.order(), nowUtc);
             case OrderLookupOutcome.NotFound ignored -> convergeOrderNotFound(task, booking, nowUtc);
             case OrderLookupOutcome.Unavailable unavailable -> scheduleRetryOrDead(task, unavailable.errorCode(), nowUtc);
+        }
+    }
+
+    /**
+     * CONFIRMING 仅在已验证订单支付后才进入（由 bookingStatus=CONFIRMING 且 orderId 非空保证），直接补做本地时间片确认。
+     */
+    private void handleConfirmingTask(
+            BookingCompensationTaskEntity task,
+            BookingEntity booking,
+            LocalDateTime nowUtc
+    ) {
+        if (!BookingStatus.CONFIRMING.equals(booking.getBookingStatus())) {
+            scheduleRetryOrDead(task, "BOOKING_NOT_CONFIRMING", nowUtc);
+            return;
+        }
+        if (booking.getOrderId() == null) {
+            log.error("预约处于 CONFIRMING 但缺少关联 orderId，bookingId={}，taskId={}",
+                    booking.getBookingId(), task.getTaskId());
+            scheduleRetryOrDead(task, "CONFIRMING_MISSING_ORDER_ID", nowUtc);
+            return;
+        }
+
+        ConfirmOutcome outcome = transactionTemplate.execute(status -> {
+            int updated = bookingMapper.markConfirmedByVersion(
+                    booking.getBookingId(),
+                    booking.getOrderId(),
+                    BookingStatus.CONFIRMING,
+                    booking.getVersion(),
+                    nowUtc
+            );
+            if (updated == 0) {
+                status.setRollbackOnly();
+                return ConfirmOutcome.CONCURRENT_STATE_CHANGED;
+            }
+            occupancySlotMapper.confirmHeldSlotsByBookingId(booking.getBookingId(), nowUtc);
+            int confirmedCount = occupancySlotMapper.countConfirmedByBookingId(booking.getBookingId());
+            if (confirmedCount != booking.getSlotCount()) {
+                status.setRollbackOnly();
+                return ConfirmOutcome.SLOT_COUNT_MISMATCH;
+            }
+            bookingIdempotencyMapper.updateCompensatingByBookingId(
+                    booking.getBookingId(),
+                    BookingIdempotencyStatus.SUCCEEDED,
+                    "SUCCESS",
+                    nowUtc
+            );
+            compensationTaskMapper.markDone(task.getTaskId(), booking.getOrderId(), nowUtc);
+            return ConfirmOutcome.CONFIRMED;
+        });
+
+        if (outcome == ConfirmOutcome.CONCURRENT_STATE_CHANGED) {
+            handleConcurrentStateChange(task, nowUtc);
+        } else if (outcome == ConfirmOutcome.SLOT_COUNT_MISMATCH) {
+            log.error("CONFIRMING 本地占片确认数不一致并已回滚，bookingId={}，expectedSlots={}",
+                    booking.getBookingId(), booking.getSlotCount());
+            scheduleRetryOrDead(task, "OCCUPANCY_COUNT_MISMATCH", nowUtc);
+        }
+    }
+
+    /**
+     * RELEASING 本地未保存 closeReason，需按需反查 order-service 确认订单已 CLOSED 并读取权威关闭原因后再释放本地占用。
+     */
+    private void handleReleasingTask(
+            BookingCompensationTaskEntity task,
+            BookingEntity booking,
+            LocalDateTime nowUtc
+    ) {
+        if (!BookingStatus.RELEASING.equals(booking.getBookingStatus())) {
+            scheduleRetryOrDead(task, "BOOKING_NOT_RELEASING", nowUtc);
+            return;
+        }
+        OrderLookupOutcome lookup = orderServiceClient.getOrderByBookingId(booking.getBookingId());
+        switch (lookup) {
+            case OrderLookupOutcome.Unavailable unavailable -> scheduleRetryOrDead(task, unavailable.errorCode(), nowUtc);
+            case OrderLookupOutcome.NotFound ignored -> scheduleRetryOrDead(task, "ORDER_NOT_FOUND_FOR_RELEASING", nowUtc);
+            case OrderLookupOutcome.Found found -> {
+                OrderStatusPayload order = found.order();
+                if (!ORDER_STATUS_CLOSED.equals(order.orderStatus())) {
+                    log.error("预约处于 RELEASING 但订单尚未 CLOSED，拒绝释放，bookingId={}，orderStatus={}",
+                            booking.getBookingId(), order.orderStatus());
+                    scheduleRetryOrDead(task, "ORDER_NOT_CLOSED_FOR_RELEASING", nowUtc);
+                    return;
+                }
+                Long orderId = parseOrderId(order.orderId());
+                if (orderId == null) {
+                    scheduleRetryOrDead(task, "INVALID_ORDER_ID", nowUtc);
+                    return;
+                }
+                String targetStatus = resolveClosedTargetStatus(order.closeReason());
+                if (targetStatus == null) {
+                    scheduleRetryOrDead(task, "UNKNOWN_CLOSE_REASON", nowUtc);
+                    return;
+                }
+                releaseClosedBooking(task, booking, orderId, targetStatus, nowUtc);
+            }
         }
     }
 
@@ -168,68 +320,216 @@ public class BookingCompensationService {
             OrderStatusPayload order,
             LocalDateTime nowUtc
     ) {
-        Long orderId = Long.parseLong(order.orderId());
+        Long orderId = parseOrderId(order.orderId());
+        if (orderId == null) {
+            scheduleRetryOrDead(task, "INVALID_ORDER_ID", nowUtc);
+            return;
+        }
+
         switch (order.orderStatus()) {
-            case ORDER_STATUS_PENDING_PAYMENT -> {
-                LocalDateTime deadlineUtc = LocalDateTime.ofInstant(order.paymentDeadline(), ZoneOffset.UTC);
-                transactionTemplate.executeWithoutResult(status -> {
-                    bookingMapper.markPendingPayment(booking.getBookingId(), orderId, deadlineUtc, nowUtc);
-                    occupancySlotMapper.updateHoldExpiresAtByBookingId(booking.getBookingId(), deadlineUtc, nowUtc);
-                    bookingIdempotencyMapper.updateCompensatingByBookingId(
-                            booking.getBookingId(),
-                            BookingIdempotencyStatus.SUCCEEDED,
-                            "SUCCESS",
-                            nowUtc
-                    );
-                    compensationTaskMapper.markDone(task.getTaskId(), orderId, nowUtc);
-                });
-            }
-            case ORDER_STATUS_PAID -> {
-                Boolean confirmed = transactionTemplate.execute(status -> {
-                    occupancySlotMapper.confirmHeldSlotsByBookingId(booking.getBookingId(), nowUtc);
-                    int confirmedCount = occupancySlotMapper.countConfirmedByBookingId(booking.getBookingId());
-                    if (confirmedCount != booking.getSlotCount()) {
-                        bookingMapper.markConfirming(booking.getBookingId(), orderId, nowUtc);
-                        return false;
-                    }
-                    bookingMapper.markTerminalOrConfirmed(
-                            booking.getBookingId(),
-                            orderId,
-                            BookingStatus.CONFIRMED,
-                            nowUtc
-                    );
-                    bookingIdempotencyMapper.updateCompensatingByBookingId(
-                            booking.getBookingId(),
-                            BookingIdempotencyStatus.SUCCEEDED,
-                            "SUCCESS",
-                            nowUtc
-                    );
-                    compensationTaskMapper.markDone(task.getTaskId(), orderId, nowUtc);
-                    return true;
-                });
-                if (!Boolean.TRUE.equals(confirmed)) {
-                    log.error("订单已支付但占片确认数不一致，bookingId={}，expectedSlots={}",
-                            booking.getBookingId(), booking.getSlotCount());
-                    scheduleRetryOrDead(task, "OCCUPANCY_COUNT_MISMATCH", nowUtc);
-                }
-            }
+            case ORDER_STATUS_PENDING_PAYMENT -> convergePendingPaymentOrder(task, booking, orderId, order, nowUtc);
+            case ORDER_STATUS_PAID -> convergePaidOrder(task, booking, orderId, nowUtc);
             case ORDER_STATUS_CLOSED -> {
-                String targetStatus = CLOSE_REASON_USER_CANCEL.equals(order.closeReason())
-                        ? BookingStatus.CANCELLED
-                        : BookingStatus.EXPIRED;
-                transactionTemplate.executeWithoutResult(status -> {
-                    occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
-                    bookingMapper.markTerminalOrConfirmed(booking.getBookingId(), orderId, targetStatus, nowUtc);
-                    bookingIdempotencyMapper.updateCompensatingByBookingId(
-                            booking.getBookingId(),
-                            BookingIdempotencyStatus.SUCCEEDED,
-                            targetStatus,
-                            nowUtc
-                    );
-                    compensationTaskMapper.markDone(task.getTaskId(), orderId, nowUtc);
-                });
+                String targetStatus = resolveClosedTargetStatus(order.closeReason());
+                if (targetStatus == null) {
+                    scheduleRetryOrDead(task, "UNKNOWN_CLOSE_REASON", nowUtc);
+                    return;
+                }
+                releaseClosedBooking(task, booking, orderId, targetStatus, nowUtc);
             }
             default -> scheduleRetryOrDead(task, "UNKNOWN_ORDER_STATUS", nowUtc);
+        }
+    }
+
+    private void convergePendingPaymentOrder(
+            BookingCompensationTaskEntity task,
+            BookingEntity booking,
+            Long orderId,
+            OrderStatusPayload order,
+            LocalDateTime nowUtc
+    ) {
+        if (order.paymentDeadline() == null) {
+            scheduleRetryOrDead(task, "MISSING_PAYMENT_DEADLINE", nowUtc);
+            return;
+        }
+        LocalDateTime deadlineUtc = LocalDateTime.ofInstant(order.paymentDeadline(), ZoneOffset.UTC);
+
+        if (CompensationTaskType.RECONCILE_ORDER_PENDING.equals(task.getTaskType())) {
+            Boolean transitioned = transactionTemplate.execute(status -> {
+                int updated = bookingMapper.markPendingPaymentByVersion(
+                        booking.getBookingId(),
+                        orderId,
+                        deadlineUtc,
+                        booking.getVersion(),
+                        nowUtc
+                );
+                if (updated == 0) {
+                    status.setRollbackOnly();
+                    return false;
+                }
+                occupancySlotMapper.updateHoldExpiresAtByBookingId(booking.getBookingId(), deadlineUtc, nowUtc);
+                bookingIdempotencyMapper.updateCompensatingByBookingId(
+                        booking.getBookingId(),
+                        BookingIdempotencyStatus.SUCCEEDED,
+                        "SUCCESS",
+                        nowUtc
+                );
+                compensationTaskMapper.markDone(task.getTaskId(), orderId, nowUtc);
+                return true;
+            });
+            if (!Boolean.TRUE.equals(transitioned)) {
+                handleConcurrentStateChange(task, nowUtc);
+            }
+            return;
+        }
+
+        if (!Objects.equals(booking.getHoldExpiresAt(), deadlineUtc) || !Objects.equals(booking.getOrderId(), orderId)) {
+            Boolean synced = transactionTemplate.execute(status -> {
+                int updated = bookingMapper.syncPendingPaymentHoldExpiresAt(
+                        booking.getBookingId(),
+                        orderId,
+                        deadlineUtc,
+                        booking.getVersion(),
+                        nowUtc
+                );
+                if (updated == 0) {
+                    status.setRollbackOnly();
+                    return false;
+                }
+                occupancySlotMapper.updateHoldExpiresAtByBookingId(booking.getBookingId(), deadlineUtc, nowUtc);
+                return true;
+            });
+            if (!Boolean.TRUE.equals(synced)) {
+                handleConcurrentStateChange(task, nowUtc);
+                return;
+            }
+        }
+
+        // 订单仍为 PENDING_PAYMENT 时不得标为 DONE：未到截止时间延后至截止点等待，已过截止时间按退避继续跟踪。
+        if (nowUtc.isBefore(deadlineUtc)) {
+            compensationTaskMapper.markRetry(
+                    task.getTaskId(),
+                    safeAttemptCount(task),
+                    deadlineUtc,
+                    "WAITING_ORDER_PAYMENT_OR_CLOSE",
+                    nowUtc
+            );
+            return;
+        }
+        scheduleRetryOrDead(task, "ORDER_STILL_PENDING_PAYMENT", nowUtc);
+    }
+
+    private void convergePaidOrder(
+            BookingCompensationTaskEntity task,
+            BookingEntity booking,
+            Long orderId,
+            LocalDateTime nowUtc
+    ) {
+        ConfirmOutcome outcome = transactionTemplate.execute(status -> {
+            int updated = bookingMapper.markConfirmedByVersion(
+                    booking.getBookingId(),
+                    orderId,
+                    booking.getBookingStatus(),
+                    booking.getVersion(),
+                    nowUtc
+            );
+            if (updated == 0) {
+                status.setRollbackOnly();
+                return ConfirmOutcome.CONCURRENT_STATE_CHANGED;
+            }
+            occupancySlotMapper.confirmHeldSlotsByBookingId(booking.getBookingId(), nowUtc);
+            int confirmedCount = occupancySlotMapper.countConfirmedByBookingId(booking.getBookingId());
+            if (confirmedCount != booking.getSlotCount()) {
+                status.setRollbackOnly();
+                return ConfirmOutcome.SLOT_COUNT_MISMATCH;
+            }
+            bookingIdempotencyMapper.updateCompensatingByBookingId(
+                    booking.getBookingId(),
+                    BookingIdempotencyStatus.SUCCEEDED,
+                    "SUCCESS",
+                    nowUtc
+            );
+            compensationTaskMapper.markDone(task.getTaskId(), orderId, nowUtc);
+            return ConfirmOutcome.CONFIRMED;
+        });
+
+        if (outcome == ConfirmOutcome.CONCURRENT_STATE_CHANGED) {
+            handleConcurrentStateChange(task, nowUtc);
+            return;
+        }
+        if (outcome == ConfirmOutcome.SLOT_COUNT_MISMATCH) {
+            log.error("订单已支付但占片确认数不一致，已回滚本次确认并转入 CONFIRMING，bookingId={}，expectedSlots={}",
+                    booking.getBookingId(), booking.getSlotCount());
+            handoffToConfirming(task, booking, orderId, nowUtc);
+        }
+    }
+
+    private void handoffToConfirming(
+            BookingCompensationTaskEntity task,
+            BookingEntity booking,
+            Long orderId,
+            LocalDateTime nowUtc
+    ) {
+        Boolean handedOff = transactionTemplate.execute(status -> {
+            int updated = bookingMapper.markConfirmingByVersion(
+                    booking.getBookingId(),
+                    orderId,
+                    booking.getVersion(),
+                    nowUtc
+            );
+            if (updated == 0) {
+                status.setRollbackOnly();
+                return false;
+            }
+            enqueueTaskIgnore(
+                    booking.getBookingId(),
+                    orderId,
+                    CompensationTaskType.RECONCILE_CONFIRMING,
+                    CompensationTaskType.sourceEventId(CompensationTaskType.RECONCILE_CONFIRMING, booking.getBookingId()),
+                    nowUtc.plusSeconds(CONFIRM_HANDOFF_DELAY_SECONDS),
+                    "OCCUPANCY_COUNT_MISMATCH",
+                    nowUtc
+            );
+            compensationTaskMapper.markDone(task.getTaskId(), orderId, nowUtc);
+            return true;
+        });
+        if (!Boolean.TRUE.equals(handedOff)) {
+            handleConcurrentStateChange(task, nowUtc);
+        }
+    }
+
+    private void releaseClosedBooking(
+            BookingCompensationTaskEntity task,
+            BookingEntity booking,
+            Long orderId,
+            String targetStatus,
+            LocalDateTime nowUtc
+    ) {
+        Boolean released = transactionTemplate.execute(status -> {
+            int updated = bookingMapper.markClosedByVersion(
+                    booking.getBookingId(),
+                    orderId,
+                    targetStatus,
+                    booking.getBookingStatus(),
+                    booking.getVersion(),
+                    nowUtc
+            );
+            if (updated == 0) {
+                status.setRollbackOnly();
+                return false;
+            }
+            occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
+            bookingIdempotencyMapper.updateCompensatingByBookingId(
+                    booking.getBookingId(),
+                    BookingIdempotencyStatus.SUCCEEDED,
+                    targetStatus,
+                    nowUtc
+            );
+            compensationTaskMapper.markDone(task.getTaskId(), orderId, nowUtc);
+            return true;
+        });
+        if (!Boolean.TRUE.equals(released)) {
+            handleConcurrentStateChange(task, nowUtc);
         }
     }
 
@@ -238,35 +538,96 @@ public class BookingCompensationService {
             BookingEntity booking,
             LocalDateTime nowUtc
     ) {
+        boolean canExpirePendingOrderCreation = CompensationTaskType.RECONCILE_ORDER_PENDING.equals(task.getTaskType())
+                && (BookingStatus.CREATING.equals(booking.getBookingStatus())
+                || BookingStatus.ORDER_PENDING.equals(booking.getBookingStatus()));
+        if (!canExpirePendingOrderCreation) {
+            log.error("非建单中预约未查询到关联订单，拒绝盲目完成或释放，taskId={}，bookingId={}，bookingStatus={}，taskType={}",
+                    task.getTaskId(), booking.getBookingId(), booking.getBookingStatus(), task.getTaskType());
+            scheduleRetryOrDead(task, "ORDER_NOT_FOUND_FOR_BOOKING", nowUtc);
+            return;
+        }
+
         LocalDateTime graceEndUtc = booking.getCreatedAt().plusSeconds(Math.max(5L, properties.getOrderCreateGraceSeconds()));
         if (nowUtc.isBefore(graceEndUtc)) {
             compensationTaskMapper.markRetry(
                     task.getTaskId(),
-                    task.getAttemptCount(),
-                    nowUtc.plusSeconds(5L),
+                    safeAttemptCount(task),
+                    nowUtc.plusSeconds(GRACE_RETRY_DELAY_SECONDS),
                     "WAITING_ORDER_GRACE",
                     nowUtc
             );
             return;
         }
 
-        if (BookingStatus.CREATING.equals(booking.getBookingStatus())
-                || BookingStatus.ORDER_PENDING.equals(booking.getBookingStatus())) {
-            transactionTemplate.executeWithoutResult(status -> {
-                occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
-                bookingMapper.markCreateFailed(booking.getBookingId(), nowUtc);
-                bookingIdempotencyMapper.updateCompensatingByBookingId(
-                        booking.getBookingId(),
-                        BookingIdempotencyStatus.FAILED,
-                        "ORDER_NOT_CREATED",
-                        nowUtc
-                );
-                compensationTaskMapper.markDone(task.getTaskId(), null, nowUtc);
-            });
+        Boolean markedFailed = transactionTemplate.execute(status -> {
+            int updated = bookingMapper.markCreateFailedByVersion(
+                    booking.getBookingId(),
+                    booking.getVersion(),
+                    nowUtc
+            );
+            if (updated == 0) {
+                status.setRollbackOnly();
+                return false;
+            }
+            occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
+            bookingIdempotencyMapper.updateCompensatingByBookingId(
+                    booking.getBookingId(),
+                    BookingIdempotencyStatus.FAILED,
+                    "ORDER_NOT_CREATED",
+                    nowUtc
+            );
+            compensationTaskMapper.markDone(task.getTaskId(), null, nowUtc);
+            return true;
+        });
+        if (!Boolean.TRUE.equals(markedFailed)) {
+            handleConcurrentStateChange(task, nowUtc);
+        }
+    }
+
+    private void handleConcurrentStateChange(BookingCompensationTaskEntity task, LocalDateTime nowUtc) {
+        BookingEntity latest = bookingMapper.selectById(task.getBookingId());
+        if (latest == null
+                || TERMINAL_BOOKING_STATUSES.contains(latest.getBookingStatus())
+                || isTaskObsoleteForStatus(task.getTaskType(), latest.getBookingStatus())) {
+            compensationTaskMapper.markDone(task.getTaskId(), latest == null ? null : latest.getOrderId(), nowUtc);
             return;
         }
+        scheduleRetryOrDead(task, "BOOKING_VERSION_CONFLICT", nowUtc);
+    }
 
-        compensationTaskMapper.markDone(task.getTaskId(), booking.getOrderId(), nowUtc);
+    private boolean isTaskObsoleteForStatus(String taskType, String bookingStatus) {
+        if (CompensationTaskType.RECONCILE_ORDER_PENDING.equals(taskType)) {
+            return BookingStatus.PENDING_PAYMENT.equals(bookingStatus)
+                    || BookingStatus.CONFIRMING.equals(bookingStatus)
+                    || BookingStatus.RELEASING.equals(bookingStatus);
+        }
+        if (CompensationTaskType.RECONCILE_PENDING_PAYMENT.equals(taskType)) {
+            return BookingStatus.CONFIRMING.equals(bookingStatus)
+                    || BookingStatus.RELEASING.equals(bookingStatus);
+        }
+        return false;
+    }
+
+    private String resolveClosedTargetStatus(String closeReason) {
+        if (CLOSE_REASON_USER_CANCEL.equals(closeReason)) {
+            return BookingStatus.CANCELLED;
+        }
+        if (CLOSE_REASON_TIMEOUT.equals(closeReason)) {
+            return BookingStatus.EXPIRED;
+        }
+        return null;
+    }
+
+    private Long parseOrderId(String orderIdText) {
+        if (orderIdText == null || orderIdText.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(orderIdText);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private void scheduleRetryOrDead(
@@ -274,7 +635,7 @@ public class BookingCompensationService {
             String errorCode,
             LocalDateTime nowUtc
     ) {
-        int nextAttempt = (task.getAttemptCount() == null ? 0 : task.getAttemptCount()) + 1;
+        int nextAttempt = safeAttemptCount(task) + 1;
         String truncatedError = truncateErrorCode(errorCode);
         if (nextAttempt >= Math.max(1, properties.getMaxAttempts())) {
             compensationTaskMapper.markDead(task.getTaskId(), nextAttempt, truncatedError, nowUtc);
@@ -292,11 +653,17 @@ public class BookingCompensationService {
         );
     }
 
+    private int safeAttemptCount(BookingCompensationTaskEntity task) {
+        return task.getAttemptCount() == null ? 0 : task.getAttemptCount();
+    }
+
     private void enqueueTaskIgnore(
             Long bookingId,
             Long orderId,
             String taskType,
             String sourceEventId,
+            LocalDateTime nextAttemptAt,
+            String lastErrorCode,
             LocalDateTime nowUtc
     ) {
         BookingCompensationTaskEntity task = new BookingCompensationTaskEntity();
@@ -307,8 +674,8 @@ public class BookingCompensationService {
         task.setSourceEventId(sourceEventId);
         task.setTaskStatus(CompensationTaskStatus.PENDING);
         task.setAttemptCount(0);
-        task.setNextAttemptAt(nowUtc);
-        task.setLastErrorCode(null);
+        task.setNextAttemptAt(nextAttemptAt);
+        task.setLastErrorCode(truncateErrorCode(lastErrorCode));
         task.setCreatedAt(nowUtc);
         task.setUpdatedAt(nowUtc);
         compensationTaskMapper.insertIgnore(task);
@@ -324,5 +691,11 @@ public class BookingCompensationService {
         }
         String trimmed = errorCode.trim();
         return trimmed.length() <= 64 ? trimmed : trimmed.substring(0, 64);
+    }
+
+    private enum ConfirmOutcome {
+        CONFIRMED,
+        SLOT_COUNT_MISMATCH,
+        CONCURRENT_STATE_CHANGED
     }
 }
