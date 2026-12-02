@@ -19,4 +19,17 @@ public interface PaymentRecordMapper extends BaseMapper<PaymentRecordEntity> {
             ORDER BY requested_at ASC, payment_id ASC
             """)
     List<PaymentRecordEntity> findByOrderIdOrderByRequestedAt(@Param("orderId") Long orderId);
+
+    @Select("""
+            SELECT payment_id, order_id, payment_request_key, amount, payment_status,
+                   successful_order_guard, requested_at, completed_at, failure_code, created_at
+            FROM payment_record
+            WHERE order_id = #{orderId}
+              AND payment_request_key = #{paymentRequestKey}
+            LIMIT 1
+            """)
+    PaymentRecordEntity findByOrderIdAndRequestKey(
+            @Param("orderId") Long orderId,
+            @Param("paymentRequestKey") String paymentRequestKey
+    );
 }

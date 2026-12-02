@@ -3,6 +3,7 @@ package com.sportsvenue.order.order.service;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.sportsvenue.common.auth.context.AuthenticatedUser;
 import com.sportsvenue.order.order.constant.OrderActorType;
+import com.sportsvenue.order.order.constant.OrderCloseReason;
 import com.sportsvenue.order.order.constant.OrderIdempotencyScope;
 import com.sportsvenue.order.order.constant.OrderIdempotencyStatus;
 import com.sportsvenue.order.order.constant.OrderStatus;
@@ -10,6 +11,8 @@ import com.sportsvenue.order.order.dto.InternalCreateOrderRequest;
 import com.sportsvenue.order.order.dto.InternalOrderSlotRequest;
 import com.sportsvenue.order.order.dto.InternalOrderStatusSnapshot;
 import com.sportsvenue.order.order.dto.OrderDetail;
+import com.sportsvenue.order.order.dto.OrderPayResult;
+import com.sportsvenue.order.order.dto.PayOrderRequest;
 import com.sportsvenue.order.order.entity.OrderEntity;
 import com.sportsvenue.order.order.entity.OrderIdempotencyEntity;
 import com.sportsvenue.order.order.entity.OrderPriceSnapshotEntity;
@@ -23,8 +26,12 @@ import com.sportsvenue.order.order.mapper.OrderMapper;
 import com.sportsvenue.order.order.mapper.OrderPriceSnapshotMapper;
 import com.sportsvenue.order.order.support.OrderRequestHashSupport;
 import com.sportsvenue.order.order.support.OrderRequestHashSupport.CanonicalSlot;
+import com.sportsvenue.order.outbox.service.OrderOutboxService;
+import com.sportsvenue.order.payment.constant.PaymentFailureCode;
+import com.sportsvenue.order.payment.constant.PaymentStatus;
 import com.sportsvenue.order.payment.entity.PaymentRecordEntity;
 import com.sportsvenue.order.payment.mapper.PaymentRecordMapper;
+import com.sportsvenue.order.payment.service.PaymentRecordService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -51,7 +58,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 订单核心服务：负责内部幂等建单、按预约反查权威状态与订单详情查询。
+ * 订单核心服务：负责内部幂等建单、按预约反查权威状态、订单详情查询与模拟支付裁决。
  */
 @Service
 public class OrderService {
@@ -70,6 +77,8 @@ public class OrderService {
     private final OrderPriceSnapshotMapper orderPriceSnapshotMapper;
     private final OrderIdempotencyMapper orderIdempotencyMapper;
     private final PaymentRecordMapper paymentRecordMapper;
+    private final PaymentRecordService paymentRecordService;
+    private final OrderOutboxService orderOutboxService;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
@@ -78,6 +87,8 @@ public class OrderService {
             OrderPriceSnapshotMapper orderPriceSnapshotMapper,
             OrderIdempotencyMapper orderIdempotencyMapper,
             PaymentRecordMapper paymentRecordMapper,
+            PaymentRecordService paymentRecordService,
+            OrderOutboxService orderOutboxService,
             PlatformTransactionManager transactionManager,
             Clock applicationClock
     ) {
@@ -85,6 +96,8 @@ public class OrderService {
         this.orderPriceSnapshotMapper = orderPriceSnapshotMapper;
         this.orderIdempotencyMapper = orderIdempotencyMapper;
         this.paymentRecordMapper = paymentRecordMapper;
+        this.paymentRecordService = paymentRecordService;
+        this.orderOutboxService = orderOutboxService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.clock = applicationClock;
     }
@@ -155,6 +168,240 @@ public class OrderService {
             log.error("Database failure while querying orderId={}", orderId, ex);
             throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
         }
+    }
+
+    /**
+     * 模拟支付本人待支付订单：
+     * 1) 在订单行锁事务内校验归属、幂等键、状态、支付截止时间与金额；
+     * 2) 支付成功写入 payment_record(SUCCEEDED, successful_order_guard=orderId)、原子置 PAID 并同事务落库 OrderPaid Outbox；
+     * 3) 超时空窗期（now >= payment_deadline）惰性关单为 CLOSED(TIMEOUT)、记录 LATE 支付并同事务落库 OrderClosed Outbox；
+     * 4) 迟到、已关闭、已支付或金额不符的尝试记录留痕后提交事务，再向客户端返回 409 冲突。
+     */
+    public OrderPayResult payOrder(
+            AuthenticatedUser currentUser,
+            String rawOrderId,
+            String rawIdempotencyKey,
+            PayOrderRequest request
+    ) {
+        String idempotencyKey = normalizeIdempotencyKey(rawIdempotencyKey);
+        Long orderId = parsePositiveId(rawOrderId, "orderId");
+        BigDecimal payAmount = normalizeMoney(request == null ? null : request.amount(), "amount");
+        byte[] requestHash = OrderRequestHashSupport.hashPayOrderRequest(orderId, currentUser.userId(), payAmount);
+
+        PayTransactionOutcome outcome;
+        try {
+            outcome = transactionTemplate.execute(status ->
+                    executePayInTransaction(currentUser.userId(), orderId, idempotencyKey, payAmount, requestHash));
+        } catch (DuplicateKeyException ex) {
+            outcome = resolvePayDuplicateConflict(orderId, idempotencyKey, requestHash, ex);
+        } catch (DataAccessException ex) {
+            log.error("Database failure while paying orderId={}", orderId, ex);
+            throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
+        }
+
+        if (outcome instanceof PayTransactionOutcome.Succeeded succeeded) {
+            return succeeded.result();
+        }
+        if (outcome instanceof PayTransactionOutcome.Conflict conflict) {
+            throw new OrderConflictException(conflict.errorCode(), conflict.message());
+        }
+        throw new OrderServiceUnavailableException("订单支付处理异常，请稍后查询订单状态");
+    }
+
+    private PayTransactionOutcome executePayInTransaction(
+            Long userId,
+            Long orderId,
+            String idempotencyKey,
+            BigDecimal payAmount,
+            byte[] requestHash
+    ) {
+        OrderEntity order = orderMapper.findByIdForUpdate(orderId);
+        if (order == null) {
+            throw new OrderNotFoundException("订单不存在");
+        }
+        if (!order.getUserId().equals(userId)) {
+            throw new OrderAccessDeniedException("无权支付他人订单");
+        }
+
+        OrderIdempotencyEntity existingIdem = orderIdempotencyMapper.findByKey(
+                OrderIdempotencyScope.PAY, orderId, idempotencyKey
+        );
+        if (existingIdem != null) {
+            return resolveExistingPayIdempotency(order, existingIdem, requestHash);
+        }
+
+        Instant nowInstant = Instant.now(clock).truncatedTo(ChronoUnit.MILLIS);
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC);
+
+        // 1. 已支付：拒绝重复支付并记录 REJECTED
+        if (OrderStatus.PAID.equals(order.getOrderStatus())) {
+            PaymentRecordEntity payment = paymentRecordService.recordFailure(
+                    orderId, idempotencyKey, payAmount, PaymentStatus.REJECTED, PaymentFailureCode.ORDER_ALREADY_PAID, nowUtc
+            );
+            insertPayIdempotency(orderId, idempotencyKey, requestHash, OrderIdempotencyStatus.FAILED, payment.getPaymentId(), nowUtc);
+            return new PayTransactionOutcome.Conflict(
+                    PaymentFailureCode.ORDER_ALREADY_PAID,
+                    failureMessageFor(PaymentFailureCode.ORDER_ALREADY_PAID)
+            );
+        }
+
+        // 2. 已关闭：绝不重新激活，按关闭原因记录 LATE 或 REJECTED
+        if (OrderStatus.CLOSED.equals(order.getOrderStatus())) {
+            boolean timeoutClosed = OrderCloseReason.TIMEOUT.equals(order.getCloseReason());
+            String paymentStatus = timeoutClosed ? PaymentStatus.LATE : PaymentStatus.REJECTED;
+            String failureCode = timeoutClosed ? PaymentFailureCode.ORDER_TIMEOUT_CLOSED : PaymentFailureCode.ORDER_CLOSED;
+            PaymentRecordEntity payment = paymentRecordService.recordFailure(
+                    orderId, idempotencyKey, payAmount, paymentStatus, failureCode, nowUtc
+            );
+            insertPayIdempotency(orderId, idempotencyKey, requestHash, OrderIdempotencyStatus.FAILED, payment.getPaymentId(), nowUtc);
+            return new PayTransactionOutcome.Conflict(failureCode, failureMessageFor(failureCode));
+        }
+
+        if (!OrderStatus.PENDING_PAYMENT.equals(order.getOrderStatus())) {
+            throw new OrderConflictException("ORDER_STATE_INVALID", "订单当前状态不支持支付");
+        }
+
+        // 3. 超时空窗期惰性关单（now >= payment_deadline）：原子关闭为 CLOSED(TIMEOUT) + 记录 LATE + 写 OrderClosed Outbox
+        if (!nowUtc.isBefore(order.getPaymentDeadline())) {
+            int closedRows = orderMapper.markClosedByTimeout(orderId, order.getVersion(), nowUtc);
+            if (closedRows != 1) {
+                throw new OrderConflictException("ORDER_STATE_CONFLICT", "订单状态已变更，请刷新后重试");
+            }
+            PaymentRecordEntity payment = paymentRecordService.recordFailure(
+                    orderId, idempotencyKey, payAmount, PaymentStatus.LATE, PaymentFailureCode.ORDER_PAYMENT_EXPIRED, nowUtc
+            );
+            insertPayIdempotency(orderId, idempotencyKey, requestHash, OrderIdempotencyStatus.FAILED, payment.getPaymentId(), nowUtc);
+            orderOutboxService.saveOrderClosedEvent(
+                    orderId,
+                    order.getOrderNo(),
+                    order.getBookingId(),
+                    order.getUserId(),
+                    OrderCloseReason.TIMEOUT,
+                    order.getVersion() + 1L,
+                    nowUtc
+            );
+            return new PayTransactionOutcome.Conflict(
+                    PaymentFailureCode.ORDER_PAYMENT_EXPIRED,
+                    failureMessageFor(PaymentFailureCode.ORDER_PAYMENT_EXPIRED)
+            );
+        }
+
+        // 4. 金额校验：须严格等于 orders.total_amount，不符则保留 PENDING_PAYMENT 并记录 REJECTED
+        if (payAmount.compareTo(order.getTotalAmount()) != 0) {
+            PaymentRecordEntity payment = paymentRecordService.recordFailure(
+                    orderId, idempotencyKey, payAmount, PaymentStatus.REJECTED, PaymentFailureCode.PAYMENT_AMOUNT_MISMATCH, nowUtc
+            );
+            insertPayIdempotency(orderId, idempotencyKey, requestHash, OrderIdempotencyStatus.FAILED, payment.getPaymentId(), nowUtc);
+            return new PayTransactionOutcome.Conflict(
+                    PaymentFailureCode.PAYMENT_AMOUNT_MISMATCH,
+                    failureMessageFor(PaymentFailureCode.PAYMENT_AMOUNT_MISMATCH)
+            );
+        }
+
+        // 5. 支付成功：写 SUCCEEDED 留痕（唯一 successful_order_guard）+ 原子置 PAID + 写幂等 + 写 OrderPaid Outbox
+        PaymentRecordEntity payment = paymentRecordService.recordSucceeded(orderId, idempotencyKey, payAmount, nowUtc);
+        int paidRows = orderMapper.markPaid(orderId, userId, order.getVersion(), nowUtc);
+        if (paidRows != 1) {
+            throw new OrderConflictException("ORDER_STATE_CONFLICT", "订单状态已变更，请刷新后重试");
+        }
+        insertPayIdempotency(orderId, idempotencyKey, requestHash, OrderIdempotencyStatus.SUCCEEDED, payment.getPaymentId(), nowUtc);
+        long nextVersion = order.getVersion() + 1L;
+        orderOutboxService.saveOrderPaidEvent(
+                orderId,
+                order.getOrderNo(),
+                order.getBookingId(),
+                order.getUserId(),
+                payment.getPaymentId(),
+                order.getTotalAmount(),
+                nextVersion,
+                nowUtc
+        );
+
+        order.setOrderStatus(OrderStatus.PAID);
+        order.setCloseReason(null);
+        order.setPaidAt(nowUtc);
+        order.setClosedAt(null);
+        order.setUpdatedByType(OrderActorType.USER);
+        order.setUpdatedById(userId);
+        order.setUpdatedAt(nowUtc);
+        order.setVersion(nextVersion);
+        return new PayTransactionOutcome.Succeeded(OrderPayResult.from(order, payment));
+    }
+
+    private PayTransactionOutcome resolvePayDuplicateConflict(
+            Long orderId,
+            String idempotencyKey,
+            byte[] requestHash,
+            DuplicateKeyException originalException
+    ) {
+        try {
+            OrderEntity order = orderMapper.selectById(orderId);
+            OrderIdempotencyEntity existingIdem = orderIdempotencyMapper.findByKey(
+                    OrderIdempotencyScope.PAY, orderId, idempotencyKey
+            );
+            if (order != null && existingIdem != null) {
+                return resolveExistingPayIdempotency(order, existingIdem, requestHash);
+            }
+        } catch (DataAccessException ex) {
+            log.error("Failed to resolve payment duplicate conflict for orderId={}", orderId, ex);
+            throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
+        }
+        throw new OrderConflictException("ORDER_PAY_CONFLICT", "订单支付发生并发冲突: " + originalException.getMostSpecificCause().getMessage());
+    }
+
+    private PayTransactionOutcome resolveExistingPayIdempotency(
+            OrderEntity order,
+            OrderIdempotencyEntity existingIdem,
+            byte[] requestHash
+    ) {
+        if (!Arrays.equals(existingIdem.getRequestHash(), requestHash)) {
+            throw new OrderConflictException("IDEMPOTENCY_KEY_CONFLICT", "幂等键已用于不同的支付请求");
+        }
+        PaymentRecordEntity payment = existingIdem.getResultRefId() != null
+                ? paymentRecordMapper.selectById(existingIdem.getResultRefId())
+                : paymentRecordMapper.findByOrderIdAndRequestKey(order.getOrderId(), existingIdem.getIdempotencyKey());
+        if (OrderIdempotencyStatus.SUCCEEDED.equals(existingIdem.getOperationStatus()) && payment != null) {
+            return new PayTransactionOutcome.Succeeded(OrderPayResult.from(order, payment));
+        }
+        if (OrderIdempotencyStatus.FAILED.equals(existingIdem.getOperationStatus())) {
+            String failureCode = payment != null && payment.getFailureCode() != null
+                    ? payment.getFailureCode()
+                    : "PAYMENT_REJECTED";
+            return new PayTransactionOutcome.Conflict(failureCode, failureMessageFor(failureCode));
+        }
+        return new PayTransactionOutcome.Conflict("PAYMENT_IN_PROGRESS", "相同支付请求正在处理中，请稍后查询");
+    }
+
+    private void insertPayIdempotency(
+            Long orderId,
+            String idempotencyKey,
+            byte[] requestHash,
+            String operationStatus,
+            Long paymentId,
+            LocalDateTime nowUtc
+    ) {
+        OrderIdempotencyEntity idempotency = new OrderIdempotencyEntity();
+        idempotency.setScopeType(OrderIdempotencyScope.PAY);
+        idempotency.setScopeId(orderId);
+        idempotency.setIdempotencyKey(idempotencyKey);
+        idempotency.setRequestHash(requestHash);
+        idempotency.setOperationStatus(operationStatus);
+        idempotency.setResultRefId(paymentId);
+        idempotency.setCreatedAt(nowUtc);
+        idempotency.setUpdatedAt(nowUtc);
+        idempotency.setExpiresAt(nowUtc.plusHours(IDEMPOTENCY_TTL_HOURS));
+        orderIdempotencyMapper.insert(idempotency);
+    }
+
+    private String failureMessageFor(String failureCode) {
+        return switch (failureCode) {
+            case PaymentFailureCode.ORDER_ALREADY_PAID -> "订单已支付，请勿重复支付";
+            case PaymentFailureCode.ORDER_TIMEOUT_CLOSED -> "订单已超时关闭，无法支付";
+            case PaymentFailureCode.ORDER_CLOSED -> "订单已关闭，无法支付";
+            case PaymentFailureCode.ORDER_PAYMENT_EXPIRED -> "订单已超过支付截止时间并已关闭";
+            case PaymentFailureCode.PAYMENT_AMOUNT_MISMATCH -> "支付金额与订单应付金额不一致";
+            default -> "订单支付未通过，请刷新订单状态后确认";
+        };
     }
 
     private OrderDetail executeCreateInTransaction(
@@ -450,5 +697,15 @@ public class OrderService {
             BigDecimal totalAmount,
             List<CanonicalSlot> sortedSlots
     ) {
+    }
+
+    private sealed interface PayTransactionOutcome
+            permits PayTransactionOutcome.Succeeded, PayTransactionOutcome.Conflict {
+
+        record Succeeded(OrderPayResult result) implements PayTransactionOutcome {
+        }
+
+        record Conflict(String errorCode, String message) implements PayTransactionOutcome {
+        }
     }
 }

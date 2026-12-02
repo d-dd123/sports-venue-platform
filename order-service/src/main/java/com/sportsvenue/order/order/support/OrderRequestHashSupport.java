@@ -54,6 +54,14 @@ public final class OrderRequestHashSupport {
         return sha256(sb.toString());
     }
 
+    public static byte[] hashPayOrderRequest(Long orderId, Long userId, BigDecimal amount) {
+        String raw = "PAY|"
+                + orderId + '|'
+                + userId + '|'
+                + amount.setScale(2, RoundingMode.UNNECESSARY).toPlainString();
+        return sha256(raw);
+    }
+
     public static byte[] sha256(String raw) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
