@@ -44,3 +44,10 @@ booking:
     max-attempts: 8
     order-create-grace-seconds: 15
     stale-pending-seconds: 60
+  rocketmq:
+    enabled: true
+    name-server: localhost:9876
+    consumer-group: booking-service-order-event-consumer
+    topic: sports-venue-order-events
+    consume-thread-min: 2
+    consume-thread-max: 8

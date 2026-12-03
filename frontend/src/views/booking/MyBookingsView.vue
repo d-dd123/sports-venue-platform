@@ -250,11 +250,11 @@ onMounted(() => {
               <el-button
                 v-if="(row as BookingSummary).orderId"
                 link
-                type="success"
+                :type="(row as BookingSummary).bookingStatus === 'PENDING_PAYMENT' ? 'primary' : 'success'"
                 :icon="Tickets"
                 @click="goToOrder((row as BookingSummary).orderId!)"
               >
-                查看订单
+                {{ (row as BookingSummary).bookingStatus === 'PENDING_PAYMENT' ? '去支付' : '查看订单' }}
               </el-button>
             </div>
           </template>
@@ -309,7 +309,7 @@ onMounted(() => {
                 :icon="Tickets"
                 @click="goToOrder(currentDetail.orderId)"
               >
-                前往订单详情
+                {{ currentDetail.bookingStatus === 'PENDING_PAYMENT' ? '去支付' : '前往订单详情' }}
               </el-button>
             </div>
           </div>

@@ -33,3 +33,13 @@ order:
     enabled: true
     scan-interval-ms: 5000
     batch-size: 50
+  rocketmq:
+    enabled: true
+    name-server: localhost:9876
+    producer-group: order-service-outbox-producer
+    topic: sports-venue-order-events
+    send-msg-timeout-ms: 3000
+    poll-interval-ms: 2000
+    batch-size: 50
+    max-attempts: 10
+    sending-timeout-seconds: 60

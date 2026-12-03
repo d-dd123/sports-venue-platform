@@ -21,6 +21,17 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
             """)
     int countActiveUnpaidByUserId(@Param("userId") Long userId);
 
+    @Select("""
+            SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
+                   venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
+                   business_date, venue_zone_id, slot_count, quoted_total_amount,
+                   hold_expires_at, order_id, booking_status, created_at, updated_at, version
+            FROM booking
+            WHERE booking_id = #{bookingId}
+            FOR UPDATE
+            """)
+    BookingEntity findByIdForUpdate(@Param("bookingId") Long bookingId);
+
     @Update("""
             UPDATE booking
             SET order_id = #{orderId},

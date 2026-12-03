@@ -76,3 +76,17 @@ export interface OrderDetail extends OrderSummary {
   priceSnapshots: OrderPriceSnapshotItem[];
   payments: PaymentRecordItem[];
 }
+
+export interface PayOrderRequest {
+  amount: number;
+}
+
+export interface OrderPayResult {
+  orderId: string;
+  orderNo: string;
+  bookingId: string;
+  orderStatus: OrderStatus;
+  totalAmount: number;
+  paidAt: string;
+  payment: PaymentRecordItem;
+}

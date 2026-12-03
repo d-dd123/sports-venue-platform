@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
-import { ArrowLeft, Calendar, Clock, Refresh } from '@element-plus/icons-vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { ArrowLeft, Calendar, Check, Clock, Close, Refresh } from '@element-plus/icons-vue';
+import { bookingApi } from '@/api/booking';
 import { orderApi } from '@/api/order';
 import { isApiRequestError } from '@/types/api';
-import { formatUtcDateTimeInZone, formatUtcSlotInVenueZone } from '@/types/booking';
+import {
+  BOOKING_STATUS_META,
+  formatUtcDateTimeInZone,
+  formatUtcSlotInVenueZone,
+  type BookingDetail,
+  type BookingStatus,
+} from '@/types/booking';
 import { formatCourtDisplayName } from '@/types/court';
 import {
   ORDER_CLOSE_REASON_LABEL,
@@ -19,13 +26,32 @@ import { formatConsumerPrice } from '@/utils/venueBookingView';
 const route = useRoute();
 const router = useRouter();
 
+const CLOSED_BOOKING_STATUSES: ReadonlySet<BookingStatus> = new Set([
+  'CANCELLED',
+  'EXPIRED',
+  'CREATE_FAILED',
+]);
+
 const orderId = computed(() => String(route.params.orderId || ''));
 const loading = ref(false);
+const loadingBooking = ref(false);
+const syncingBooking = ref(false);
+const payingOrder = ref(false);
+const cancellingOrder = ref(false);
 const errorMessage = ref('');
 const order = ref<OrderDetail | null>(null);
+const booking = ref<BookingDetail | null>(null);
 const nowMs = ref(Date.now());
 
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
+let bookingPollTimer: ReturnType<typeof setTimeout> | null = null;
+let timeoutPollTimer: ReturnType<typeof setTimeout> | null = null;
+let timeoutRefreshTriggered = false;
+
+let cachedPayKeyOrderId = '';
+let cachedPayIdempotencyKey = '';
+let cachedCancelKeyOrderId = '';
+let cachedCancelIdempotencyKey = '';
 
 const remainingSeconds = computed(() => {
   if (!order.value || order.value.orderStatus !== 'PENDING_PAYMENT') {
@@ -45,6 +71,10 @@ const countdownText = computed(() => {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 });
 
+const isBookingClosed = computed(() =>
+  booking.value ? CLOSED_BOOKING_STATUSES.has(booking.value.bookingStatus) : false,
+);
+
 const statusBanner = computed<{
   type: 'info' | 'success' | 'warning';
   title: string;
@@ -54,27 +84,45 @@ const statusBanner = computed<{
     return { type: 'info', title: '', description: '' };
   }
   if (order.value.orderStatus === 'PAID') {
+    const paidAtText = formatUtcDateTimeInZone(order.value.paidAt, order.value.venueZoneId);
+    if (booking.value?.bookingStatus === 'CONFIRMED') {
+      return {
+        type: 'success',
+        title: '订单已支付，预约已确认生效',
+        description: `支付完成时间：${paidAtText}，场馆时间片已正式锁定。`,
+      };
+    }
     return {
-      type: 'success',
-      title: '订单已支付',
-      description: `支付完成时间：${formatUtcDateTimeInZone(order.value.paidAt, order.value.venueZoneId)}`,
+      type: 'warning',
+      title: '订单已支付，预约确认中',
+      description: syncingBooking.value
+        ? `支付完成时间：${paidAtText}，正在等待异步消息确认时间片占用并自动同步状态…`
+        : `支付完成时间：${paidAtText}，正在等待异步消息确认时间片占用，请稍后刷新查看。`,
     };
   }
   if (order.value.orderStatus === 'CLOSED') {
     const reasonText = order.value.closeReason
       ? ORDER_CLOSE_REASON_LABEL[order.value.closeReason]
       : '已关闭';
+    const closedAtText = formatUtcDateTimeInZone(order.value.closedAt, order.value.venueZoneId);
+    if (isBookingClosed.value) {
+      return {
+        type: 'info',
+        title: `订单已关闭（${reasonText}），锁定时间片已释放`,
+        description: `关闭时间：${closedAtText}`,
+      };
+    }
     return {
       type: 'info',
-      title: `订单已关闭（${reasonText}）`,
-      description: `关闭时间：${formatUtcDateTimeInZone(order.value.closedAt, order.value.venueZoneId)}`,
+      title: `订单已关闭（${reasonText}），正在同步释放锁定时间片`,
+      description: `关闭时间：${closedAtText}`,
     };
   }
   if (remainingSeconds.value <= 0) {
     return {
       type: 'warning',
       title: '支付截止时间已到',
-      description: '系统将自动关闭该超时订单并释放锁定时间片，请刷新状态确认。',
+      description: '系统正在自动关闭超时订单并释放时间片，请稍候或点击刷新状态确认。',
     };
   }
   return {
@@ -84,14 +132,34 @@ const statusBanner = computed<{
   };
 });
 
-function startCountdownIfNeeded(): void {
-  stopCountdown();
-  if (order.value?.orderStatus === 'PENDING_PAYMENT') {
-    nowMs.value = Date.now();
-    countdownTimer = setInterval(() => {
-      nowMs.value = Date.now();
-    }, 1000);
+function generateActionIdempotencyKey(prefix: 'pay' | 'cancel'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
   }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function resolvePayIdempotencyKey(targetOrderId: string): string {
+  if (cachedPayKeyOrderId !== targetOrderId || !cachedPayIdempotencyKey) {
+    cachedPayKeyOrderId = targetOrderId;
+    cachedPayIdempotencyKey = generateActionIdempotencyKey('pay');
+  }
+  return cachedPayIdempotencyKey;
+}
+
+function resolveCancelIdempotencyKey(targetOrderId: string): string {
+  if (cachedCancelKeyOrderId !== targetOrderId || !cachedCancelIdempotencyKey) {
+    cachedCancelKeyOrderId = targetOrderId;
+    cachedCancelIdempotencyKey = generateActionIdempotencyKey('cancel');
+  }
+  return cachedCancelIdempotencyKey;
+}
+
+function resetIdempotencyCaches(): void {
+  cachedPayKeyOrderId = '';
+  cachedPayIdempotencyKey = '';
+  cachedCancelKeyOrderId = '';
+  cachedCancelIdempotencyKey = '';
 }
 
 function stopCountdown(): void {
@@ -101,22 +169,237 @@ function stopCountdown(): void {
   }
 }
 
-async function fetchOrderDetail(): Promise<void> {
+function stopBookingSyncPolling(): void {
+  if (bookingPollTimer !== null) {
+    clearTimeout(bookingPollTimer);
+    bookingPollTimer = null;
+  }
+  syncingBooking.value = false;
+}
+
+function stopTimeoutRefreshPolling(): void {
+  if (timeoutPollTimer !== null) {
+    clearTimeout(timeoutPollTimer);
+    timeoutPollTimer = null;
+  }
+}
+
+function clearAllTimers(): void {
+  stopCountdown();
+  stopBookingSyncPolling();
+  stopTimeoutRefreshPolling();
+}
+
+function shouldSyncBooking(): boolean {
+  if (!order.value || !booking.value) {
+    return false;
+  }
+  if (order.value.orderStatus === 'PAID') {
+    return booking.value.bookingStatus !== 'CONFIRMED';
+  }
+  if (order.value.orderStatus === 'CLOSED') {
+    return !CLOSED_BOOKING_STATUSES.has(booking.value.bookingStatus);
+  }
+  return false;
+}
+
+function startCountdownIfNeeded(): void {
+  stopCountdown();
+  if (order.value?.orderStatus !== 'PENDING_PAYMENT') {
+    stopTimeoutRefreshPolling();
+    return;
+  }
+  nowMs.value = Date.now();
+  if (remainingSeconds.value <= 0 && !timeoutRefreshTriggered) {
+    timeoutRefreshTriggered = true;
+    startTimeoutRefreshPolling();
+    return;
+  }
+  countdownTimer = setInterval(() => {
+    nowMs.value = Date.now();
+    if (remainingSeconds.value <= 0 && !timeoutRefreshTriggered) {
+      timeoutRefreshTriggered = true;
+      stopCountdown();
+      startTimeoutRefreshPolling();
+    }
+  }, 1000);
+}
+
+function startTimeoutRefreshPolling(attempt = 0): void {
+  stopTimeoutRefreshPolling();
+  if (!order.value || order.value.orderStatus !== 'PENDING_PAYMENT' || attempt >= 5) {
+    return;
+  }
+  const delayMs = attempt === 0 ? 1500 : 3000;
+  timeoutPollTimer = setTimeout(async () => {
+    await refreshOrderAndBooking(true);
+    if (order.value?.orderStatus === 'PENDING_PAYMENT') {
+      startTimeoutRefreshPolling(attempt + 1);
+    }
+  }, delayMs);
+}
+
+function startBookingSyncPolling(attempt = 0): void {
+  stopBookingSyncPolling();
+  if (!shouldSyncBooking() || !order.value || attempt >= 12) {
+    return;
+  }
+  const targetOrderStatus = order.value.orderStatus;
+  const targetBookingId = order.value.bookingId;
+  syncingBooking.value = true;
+  bookingPollTimer = setTimeout(async () => {
+    await loadBookingDetail(targetBookingId);
+    if (!order.value || order.value.orderStatus !== targetOrderStatus) {
+      syncingBooking.value = false;
+      return;
+    }
+    if (targetOrderStatus === 'PAID' && booking.value?.bookingStatus === 'CONFIRMED') {
+      syncingBooking.value = false;
+      ElMessage.success('预约已确认生效');
+      return;
+    }
+    if (targetOrderStatus === 'CLOSED' && isBookingClosed.value) {
+      syncingBooking.value = false;
+      ElMessage.info('锁定时间片已释放');
+      return;
+    }
+    startBookingSyncPolling(attempt + 1);
+  }, 1500);
+}
+
+async function loadBookingDetail(bookingId: string): Promise<void> {
+  if (!bookingId) {
+    booking.value = null;
+    return;
+  }
+  loadingBooking.value = true;
+  try {
+    booking.value = await bookingApi.getBookingDetail(bookingId);
+  } catch {
+    // 预约状态查询失败不阻断订单主视图展示
+  } finally {
+    loadingBooking.value = false;
+  }
+}
+
+async function syncOrderAndBookingAfterLoad(): Promise<void> {
+  if (!order.value) {
+    booking.value = null;
+    clearAllTimers();
+    return;
+  }
+  startCountdownIfNeeded();
+  await loadBookingDetail(order.value.bookingId);
+  if (shouldSyncBooking()) {
+    startBookingSyncPolling();
+  } else {
+    stopBookingSyncPolling();
+  }
+}
+
+async function refreshOrderAndBooking(silent = false): Promise<void> {
   if (!orderId.value) {
     return;
   }
-  loading.value = true;
+  if (!silent) {
+    loading.value = true;
+  }
   errorMessage.value = '';
   try {
     order.value = await orderApi.getMyOrderDetail(orderId.value);
-    startCountdownIfNeeded();
+    await syncOrderAndBookingAfterLoad();
   } catch (error) {
-    order.value = null;
-    stopCountdown();
-    errorMessage.value = isApiRequestError(error) ? error.message : '加载订单详情失败';
-    ElMessage.error(errorMessage.value);
+    if (!silent) {
+      order.value = null;
+      booking.value = null;
+      clearAllTimers();
+      errorMessage.value = isApiRequestError(error) ? error.message : '加载订单详情失败';
+      ElMessage.error(errorMessage.value);
+    }
   } finally {
-    loading.value = false;
+    if (!silent) {
+      loading.value = false;
+    }
+  }
+}
+
+async function handlePayOrder(): Promise<void> {
+  if (!order.value || payingOrder.value || cancellingOrder.value || remainingSeconds.value <= 0) {
+    return;
+  }
+  const currentOrder = order.value;
+  try {
+    await ElMessageBox.confirm(
+      `确认模拟支付订单 ${currentOrder.orderNo}？\n场馆场地：${currentOrder.venueNameSnapshot} · ${formatCourtDisplayName(currentOrder.sportTypeSnapshot, currentOrder.courtCodeSnapshot)}\n应付金额：${formatConsumerPrice(currentOrder.totalAmount)}`,
+      '确认模拟支付',
+      {
+        confirmButtonText: '确认支付',
+        cancelButtonText: '暂不支付',
+        type: 'info',
+      },
+    );
+  } catch {
+    return;
+  }
+
+  const key = resolvePayIdempotencyKey(currentOrder.orderId);
+  payingOrder.value = true;
+  try {
+    await orderApi.payOrder(currentOrder.orderId, { amount: currentOrder.totalAmount }, key);
+    cachedPayIdempotencyKey = '';
+    ElMessage.success('模拟支付成功，正在同步预约确认状态');
+    await refreshOrderAndBooking(true);
+  } catch (error) {
+    const message = isApiRequestError(error) ? error.message : '模拟支付失败，请稍后重试';
+    if (isApiRequestError(error) && error.status === 409) {
+      cachedPayIdempotencyKey = '';
+      ElMessage.warning(message);
+      await refreshOrderAndBooking(true);
+    } else {
+      ElMessage.error(message);
+    }
+  } finally {
+    payingOrder.value = false;
+  }
+}
+
+async function handleCancelOrder(): Promise<void> {
+  if (!order.value || cancellingOrder.value || payingOrder.value || remainingSeconds.value <= 0) {
+    return;
+  }
+  const currentOrder = order.value;
+  try {
+    await ElMessageBox.confirm(
+      `确定取消待支付订单 ${currentOrder.orderNo} 吗？取消后将立即关闭订单并释放已锁定的时间片。`,
+      '取消未支付订单',
+      {
+        confirmButtonText: '确认取消订单',
+        cancelButtonText: '继续保留',
+        type: 'warning',
+      },
+    );
+  } catch {
+    return;
+  }
+
+  const key = resolveCancelIdempotencyKey(currentOrder.orderId);
+  cancellingOrder.value = true;
+  try {
+    order.value = await orderApi.cancelOrder(currentOrder.orderId, key);
+    cachedCancelIdempotencyKey = '';
+    ElMessage.success('订单已取消，正在释放锁定时间片');
+    await syncOrderAndBookingAfterLoad();
+  } catch (error) {
+    const message = isApiRequestError(error) ? error.message : '取消订单失败，请稍后重试';
+    if (isApiRequestError(error) && error.status === 409) {
+      cachedCancelIdempotencyKey = '';
+      ElMessage.warning(message);
+      await refreshOrderAndBooking(true);
+    } else {
+      ElMessage.error(message);
+    }
+  } finally {
+    cancellingOrder.value = false;
   }
 }
 
@@ -135,16 +418,20 @@ function goToVenue(): void {
 watch(
   () => orderId.value,
   () => {
-    void fetchOrderDetail();
+    clearAllTimers();
+    timeoutRefreshTriggered = false;
+    resetIdempotencyCaches();
+    booking.value = null;
+    void refreshOrderAndBooking();
   },
 );
 
 onMounted(() => {
-  void fetchOrderDetail();
+  void refreshOrderAndBooking();
 });
 
 onBeforeUnmount(() => {
-  stopCountdown();
+  clearAllTimers();
 });
 </script>
 
@@ -155,7 +442,7 @@ onBeforeUnmount(() => {
         返回我的预约
       </el-button>
       <div class="nav-right-actions">
-        <el-button :icon="Refresh" :loading="loading" @click="fetchOrderDetail">
+        <el-button :icon="Refresh" :loading="loading || loadingBooking" @click="refreshOrderAndBooking()">
           刷新订单状态
         </el-button>
       </div>
@@ -178,9 +465,19 @@ onBeforeUnmount(() => {
               {{ formatCourtDisplayName(order.sportTypeSnapshot, order.courtCodeSnapshot) }}
             </h1>
           </div>
-          <el-tag :type="ORDER_STATUS_META[order.orderStatus]?.type ?? 'info'" size="large">
-            {{ ORDER_STATUS_META[order.orderStatus]?.label ?? order.orderStatus }}
-          </el-tag>
+          <div class="head-status-tags">
+            <el-tag :type="ORDER_STATUS_META[order.orderStatus]?.type ?? 'info'" size="large">
+              订单：{{ ORDER_STATUS_META[order.orderStatus]?.label ?? order.orderStatus }}
+            </el-tag>
+            <el-tag
+              v-if="booking"
+              :type="BOOKING_STATUS_META[booking.bookingStatus]?.type ?? 'info'"
+              size="large"
+              effect="plain"
+            >
+              预约：{{ BOOKING_STATUS_META[booking.bookingStatus]?.label ?? booking.bookingStatus }}
+            </el-tag>
+          </div>
         </div>
 
         <el-alert
@@ -207,6 +504,18 @@ onBeforeUnmount(() => {
           <el-descriptions-item label="关联预约 ID">
             <span class="mono-text">{{ order.bookingId }}</span>
           </el-descriptions-item>
+          <el-descriptions-item label="关联预约状态">
+            <el-tag
+              v-if="booking"
+              size="small"
+              :type="BOOKING_STATUS_META[booking.bookingStatus]?.type ?? 'info'"
+            >
+              {{ BOOKING_STATUS_META[booking.bookingStatus]?.label ?? booking.bookingStatus }}
+            </el-tag>
+            <span v-else class="empty-payments-text">
+              {{ loadingBooking ? '加载中…' : '暂未获取' }}
+            </span>
+          </el-descriptions-item>
           <el-descriptions-item label="创建时间">
             <span class="mono-text">{{ formatUtcDateTimeInZone(order.createdAt, order.venueZoneId) }}</span>
           </el-descriptions-item>
@@ -215,6 +524,9 @@ onBeforeUnmount(() => {
           </el-descriptions-item>
           <el-descriptions-item label="订单 ID">
             <span class="mono-text">{{ order.orderId }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="状态更新时间">
+            <span class="mono-text">{{ formatUtcDateTimeInZone(order.updatedAt, order.venueZoneId) }}</span>
           </el-descriptions-item>
         </el-descriptions>
 
@@ -295,8 +607,23 @@ onBeforeUnmount(() => {
           <el-button @click="goToVenue">查看场馆详情</el-button>
           <div class="action-footer-right">
             <template v-if="order.orderStatus === 'PENDING_PAYMENT'">
-              <el-button disabled>取消订单（阶段 3 接入）</el-button>
-              <el-button type="primary" disabled>模拟支付（阶段 3 接入）</el-button>
+              <el-button
+                :icon="Close"
+                :loading="cancellingOrder"
+                :disabled="payingOrder || remainingSeconds <= 0"
+                @click="handleCancelOrder"
+              >
+                取消订单
+              </el-button>
+              <el-button
+                type="primary"
+                :icon="Check"
+                :loading="payingOrder"
+                :disabled="cancellingOrder || remainingSeconds <= 0"
+                @click="handlePayOrder"
+              >
+                模拟支付
+              </el-button>
             </template>
           </div>
         </div>
@@ -337,6 +664,13 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+.head-status-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .order-no-line {
