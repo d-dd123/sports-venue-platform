@@ -1,7 +1,10 @@
 package com.sportsvenue.order.order.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sportsvenue.common.auth.context.AuthenticatedUser;
+import com.sportsvenue.common.response.PageResult;
 import com.sportsvenue.order.order.constant.OrderActorType;
 import com.sportsvenue.order.order.constant.OrderCloseReason;
 import com.sportsvenue.order.order.constant.OrderIdempotencyScope;
@@ -12,6 +15,7 @@ import com.sportsvenue.order.order.dto.InternalOrderSlotRequest;
 import com.sportsvenue.order.order.dto.InternalOrderStatusSnapshot;
 import com.sportsvenue.order.order.dto.OrderDetail;
 import com.sportsvenue.order.order.dto.OrderPayResult;
+import com.sportsvenue.order.order.dto.OrderSummary;
 import com.sportsvenue.order.order.dto.PayOrderRequest;
 import com.sportsvenue.order.order.entity.OrderEntity;
 import com.sportsvenue.order.order.entity.OrderIdempotencyEntity;
@@ -26,6 +30,7 @@ import com.sportsvenue.order.order.mapper.OrderMapper;
 import com.sportsvenue.order.order.mapper.OrderPriceSnapshotMapper;
 import com.sportsvenue.order.order.support.OrderRequestHashSupport;
 import com.sportsvenue.order.order.support.OrderRequestHashSupport.CanonicalSlot;
+import com.sportsvenue.order.order.support.UserMembershipClient;
 import com.sportsvenue.order.outbox.service.OrderOutboxService;
 import com.sportsvenue.order.payment.constant.PaymentFailureCode;
 import com.sportsvenue.order.payment.constant.PaymentStatus;
@@ -45,10 +50,12 @@ import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.DateTimeException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -72,6 +79,9 @@ public class OrderService {
     private static final Set<String> ALLOWED_SPORT_TYPES = Set.of(
             "BADMINTON", "BASKETBALL", "FOOTBALL", "TENNIS", "TABLE_TENNIS", "SWIMMING", "FITNESS", "OTHER"
     );
+    private static final Set<String> ALLOWED_ORDER_STATUSES = Set.of(
+            OrderStatus.PENDING_PAYMENT, OrderStatus.PAID, OrderStatus.CLOSED
+    );
 
     private final OrderMapper orderMapper;
     private final OrderPriceSnapshotMapper orderPriceSnapshotMapper;
@@ -79,6 +89,7 @@ public class OrderService {
     private final PaymentRecordMapper paymentRecordMapper;
     private final PaymentRecordService paymentRecordService;
     private final OrderOutboxService orderOutboxService;
+    private final UserMembershipClient userMembershipClient;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
@@ -89,6 +100,7 @@ public class OrderService {
             PaymentRecordMapper paymentRecordMapper,
             PaymentRecordService paymentRecordService,
             OrderOutboxService orderOutboxService,
+            UserMembershipClient userMembershipClient,
             PlatformTransactionManager transactionManager,
             Clock applicationClock
     ) {
@@ -98,6 +110,7 @@ public class OrderService {
         this.paymentRecordMapper = paymentRecordMapper;
         this.paymentRecordService = paymentRecordService;
         this.orderOutboxService = orderOutboxService;
+        this.userMembershipClient = userMembershipClient;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.clock = applicationClock;
     }
@@ -151,6 +164,25 @@ public class OrderService {
     }
 
     /**
+     * 分页查询当前登录用户的本人订单列表。
+     */
+    public PageResult<OrderSummary> listMyOrders(
+            AuthenticatedUser currentUser,
+            int page,
+            int pageSize,
+            String rawStatus
+    ) {
+        validatePagination(page, pageSize);
+        String status = normalizeOptionalOrderStatus(rawStatus);
+        LambdaQueryWrapper<OrderEntity> query = new LambdaQueryWrapper<OrderEntity>()
+                .eq(OrderEntity::getUserId, currentUser.userId())
+                .eq(status != null, OrderEntity::getOrderStatus, status)
+                .orderByDesc(OrderEntity::getCreatedAt)
+                .orderByDesc(OrderEntity::getOrderId);
+        return executeOrderPageQuery(page, pageSize, query);
+    }
+
+    /**
      * 查询本人单笔订单详情（含逐片价格快照与支付尝试记录）。
      */
     public OrderDetail getMyOrderDetail(AuthenticatedUser currentUser, String rawOrderId) {
@@ -166,6 +198,104 @@ public class OrderService {
             return assembleOrderDetail(order);
         } catch (DataAccessException ex) {
             log.error("Database failure while querying orderId={}", orderId, ex);
+            throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
+        }
+    }
+
+    /**
+     * 商家分页查询名下订单列表（仅按建单时 merchant_id_snapshot 过滤）。
+     */
+    public PageResult<OrderSummary> listMerchantOrders(
+            AuthenticatedUser currentUser,
+            int page,
+            int pageSize,
+            String rawStatus,
+            String rawVenueId,
+            String rawBusinessDate
+    ) {
+        validatePagination(page, pageSize);
+        String status = normalizeOptionalOrderStatus(rawStatus);
+        Long venueId = parseOptionalPositiveId(rawVenueId, "venueId");
+        LocalDate businessDate = parseOptionalBusinessDate(rawBusinessDate);
+        Long merchantId = requireActiveMerchantId(currentUser.userId());
+
+        LambdaQueryWrapper<OrderEntity> query = new LambdaQueryWrapper<OrderEntity>()
+                .eq(OrderEntity::getMerchantIdSnapshot, merchantId)
+                .eq(status != null, OrderEntity::getOrderStatus, status)
+                .eq(venueId != null, OrderEntity::getVenueId, venueId)
+                .eq(businessDate != null, OrderEntity::getBusinessDate, businessDate)
+                .orderByDesc(OrderEntity::getCreatedAt)
+                .orderByDesc(OrderEntity::getOrderId);
+        return executeOrderPageQuery(page, pageSize, query);
+    }
+
+    /**
+     * 商家查询名下单笔订单详情（仅校验建单时商家归属快照）。
+     */
+    public OrderDetail getMerchantOrderDetail(AuthenticatedUser currentUser, String rawOrderId) {
+        Long orderId = parsePositiveId(rawOrderId, "orderId");
+        Long merchantId = requireActiveMerchantId(currentUser.userId());
+        try {
+            OrderEntity order = orderMapper.selectById(orderId);
+            if (order == null) {
+                throw new OrderNotFoundException("订单不存在");
+            }
+            if (!merchantId.equals(order.getMerchantIdSnapshot())) {
+                throw new OrderAccessDeniedException("无权访问非本商家归属订单");
+            }
+            return assembleOrderDetail(order);
+        } catch (DataAccessException ex) {
+            log.error("Database failure while querying merchant orderId={}", orderId, ex);
+            throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
+        }
+    }
+
+    /**
+     * 平台管理员只读分页检索全平台订单。
+     */
+    public PageResult<OrderSummary> listAdminOrders(
+            int page,
+            int pageSize,
+            String rawStatus,
+            String rawOrderNo,
+            String rawUserId,
+            String rawMerchantId,
+            String rawVenueId,
+            String rawBusinessDate
+    ) {
+        validatePagination(page, pageSize);
+        String status = normalizeOptionalOrderStatus(rawStatus);
+        String orderNo = normalizeOptionalOrderNo(rawOrderNo);
+        Long userId = parseOptionalPositiveId(rawUserId, "userId");
+        Long merchantId = parseOptionalPositiveId(rawMerchantId, "merchantId");
+        Long venueId = parseOptionalPositiveId(rawVenueId, "venueId");
+        LocalDate businessDate = parseOptionalBusinessDate(rawBusinessDate);
+
+        LambdaQueryWrapper<OrderEntity> query = new LambdaQueryWrapper<OrderEntity>()
+                .eq(status != null, OrderEntity::getOrderStatus, status)
+                .like(orderNo != null, OrderEntity::getOrderNo, orderNo)
+                .eq(userId != null, OrderEntity::getUserId, userId)
+                .eq(merchantId != null, OrderEntity::getMerchantIdSnapshot, merchantId)
+                .eq(venueId != null, OrderEntity::getVenueId, venueId)
+                .eq(businessDate != null, OrderEntity::getBusinessDate, businessDate)
+                .orderByDesc(OrderEntity::getCreatedAt)
+                .orderByDesc(OrderEntity::getOrderId);
+        return executeOrderPageQuery(page, pageSize, query);
+    }
+
+    /**
+     * 平台管理员只读查询单笔订单详情。
+     */
+    public OrderDetail getAdminOrderDetail(String rawOrderId) {
+        Long orderId = parsePositiveId(rawOrderId, "orderId");
+        try {
+            OrderEntity order = orderMapper.selectById(orderId);
+            if (order == null) {
+                throw new OrderNotFoundException("订单不存在");
+            }
+            return assembleOrderDetail(order);
+        } catch (DataAccessException ex) {
+            log.error("Database failure while querying admin orderId={}", orderId, ex);
             throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
         }
     }
@@ -859,6 +989,77 @@ public class OrderService {
             return value;
         } catch (NumberFormatException ex) {
             throw new InvalidOrderRequestException(field + " 格式无效");
+        }
+    }
+
+    private PageResult<OrderSummary> executeOrderPageQuery(
+            int page,
+            int pageSize,
+            LambdaQueryWrapper<OrderEntity> query
+    ) {
+        try {
+            Page<OrderEntity> mpPage = orderMapper.selectPage(new Page<>(page, pageSize), query);
+            List<OrderSummary> items = mpPage.getRecords().stream()
+                    .map(OrderSummary::from)
+                    .toList();
+            return new PageResult<>(items, mpPage.getCurrent(), mpPage.getSize(), mpPage.getTotal());
+        } catch (DataAccessException ex) {
+            log.error("Database failure while listing orders", ex);
+            throw new OrderServiceUnavailableException("订单查询服务暂时不可用，请稍后重试");
+        }
+    }
+
+    private Long requireActiveMerchantId(Long userId) {
+        return userMembershipClient.getActiveMerchantId(userId)
+                .orElseThrow(() -> new OrderAccessDeniedException("当前账号未绑定有效的商家成员授权"));
+    }
+
+    private void validatePagination(int page, int pageSize) {
+        if (page < 1) {
+            throw new InvalidOrderRequestException("page 必须大于或等于 1");
+        }
+        if (pageSize < 1 || pageSize > 100) {
+            throw new InvalidOrderRequestException("pageSize 必须在 1 到 100 之间");
+        }
+    }
+
+    private String normalizeOptionalOrderStatus(String rawStatus) {
+        if (rawStatus == null || rawStatus.isBlank()) {
+            return null;
+        }
+        String normalized = rawStatus.trim().toUpperCase(Locale.ROOT);
+        if (!ALLOWED_ORDER_STATUSES.contains(normalized)) {
+            throw new InvalidOrderRequestException("无效的订单状态: " + rawStatus);
+        }
+        return normalized;
+    }
+
+    private String normalizeOptionalOrderNo(String rawOrderNo) {
+        if (rawOrderNo == null || rawOrderNo.isBlank()) {
+            return null;
+        }
+        String trimmed = rawOrderNo.trim();
+        if (trimmed.length() > 40) {
+            throw new InvalidOrderRequestException("orderNo 长度不能超过 40 个字符");
+        }
+        return trimmed;
+    }
+
+    private Long parseOptionalPositiveId(String raw, String field) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return parsePositiveId(raw, field);
+    }
+
+    private LocalDate parseOptionalBusinessDate(String rawDate) {
+        if (rawDate == null || rawDate.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(rawDate.trim());
+        } catch (DateTimeParseException ex) {
+            throw new InvalidOrderRequestException("businessDate 格式无效，应为 YYYY-MM-DD");
         }
     }
 

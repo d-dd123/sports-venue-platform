@@ -76,6 +76,15 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'orders',
+        name: 'orders',
+        component: () => import('@/views/order/MyOrdersView.vue'),
+        meta: {
+          title: '我的订单',
+          requiresAuth: true,
+        },
+      },
+      {
         path: 'orders/:orderId',
         name: 'order-detail',
         component: () => import('@/views/order/OrderDetailView.vue'),
@@ -90,6 +99,16 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/merchant/MerchantVenueView.vue'),
         meta: {
           title: '商家中心',
+          requiresAuth: true,
+          roles: ['MERCHANT'],
+        },
+      },
+      {
+        path: 'merchant/orders',
+        name: 'merchant-orders',
+        component: () => import('@/views/merchant/MerchantOrderView.vue'),
+        meta: {
+          title: '商家订单',
           requiresAuth: true,
           roles: ['MERCHANT'],
         },
@@ -110,6 +129,16 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/admin/AdminMerchantView.vue'),
         meta: {
           title: '商家与场馆管理',
+          requiresAuth: true,
+          roles: ['PLATFORM_ADMIN'],
+        },
+      },
+      {
+        path: 'admin/orders',
+        name: 'admin-orders',
+        component: () => import('@/views/admin/AdminOrderView.vue'),
+        meta: {
+          title: '平台订单',
           requiresAuth: true,
           roles: ['PLATFORM_ADMIN'],
         },

@@ -3,8 +3,10 @@ package com.sportsvenue.order.order.controller;
 import com.sportsvenue.common.auth.context.AuthenticatedUser;
 import com.sportsvenue.common.auth.context.CurrentUser;
 import com.sportsvenue.common.response.ApiResult;
+import com.sportsvenue.common.response.PageResult;
 import com.sportsvenue.order.order.dto.OrderDetail;
 import com.sportsvenue.order.order.dto.OrderPayResult;
+import com.sportsvenue.order.order.dto.OrderSummary;
 import com.sportsvenue.order.order.dto.PayOrderRequest;
 import com.sportsvenue.order.order.service.OrderService;
 import jakarta.validation.Valid;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -21,12 +24,22 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/orders")
-public class  OrderController {
+public class OrderController {
 
     private final OrderService orderService;
 
     public OrderController(OrderService orderService) {
         this.orderService = orderService;
+    }
+
+    @GetMapping("/me")
+    public ApiResult<PageResult<OrderSummary>> listMyOrders(
+            @CurrentUser AuthenticatedUser currentUser,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize,
+            @RequestParam(required = false) String status
+    ) {
+        return ApiResult.success(orderService.listMyOrders(currentUser, page, pageSize, status));
     }
 
     @GetMapping("/{orderId}")

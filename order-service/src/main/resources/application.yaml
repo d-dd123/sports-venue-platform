@@ -29,6 +29,9 @@ mybatis-plus:
       id-type: assign_id
 
 order:
+  user-service:
+    base-url: http://localhost:8081
+    timeout: 5s
   timeout:
     enabled: true
     scan-interval-ms: 5000
