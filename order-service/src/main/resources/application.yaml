@@ -27,3 +27,9 @@ mybatis-plus:
   global-config:
     db-config:
       id-type: assign_id
+
+order:
+  timeout:
+    enabled: true
+    scan-interval-ms: 5000
+    batch-size: 50

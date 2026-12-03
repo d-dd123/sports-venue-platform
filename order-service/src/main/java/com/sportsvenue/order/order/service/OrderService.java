@@ -58,7 +58,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 订单核心服务：负责内部幂等建单、按预约反查权威状态、订单详情查询与模拟支付裁决。
+ * 订单核心服务：负责内部幂等建单、按预约反查权威状态、订单详情查询、模拟支付与未支付取消裁决。
  */
 @Service
 public class OrderService {
@@ -380,17 +380,200 @@ public class OrderService {
             Long paymentId,
             LocalDateTime nowUtc
     ) {
+        insertOrderIdempotency(
+                OrderIdempotencyScope.PAY,
+                orderId,
+                idempotencyKey,
+                requestHash,
+                operationStatus,
+                paymentId,
+                nowUtc
+        );
+    }
+
+    private void insertOrderIdempotency(
+            String scopeType,
+            Long scopeId,
+            String idempotencyKey,
+            byte[] requestHash,
+            String operationStatus,
+            Long resultRefId,
+            LocalDateTime nowUtc
+    ) {
         OrderIdempotencyEntity idempotency = new OrderIdempotencyEntity();
-        idempotency.setScopeType(OrderIdempotencyScope.PAY);
-        idempotency.setScopeId(orderId);
+        idempotency.setScopeType(scopeType);
+        idempotency.setScopeId(scopeId);
         idempotency.setIdempotencyKey(idempotencyKey);
         idempotency.setRequestHash(requestHash);
         idempotency.setOperationStatus(operationStatus);
-        idempotency.setResultRefId(paymentId);
+        idempotency.setResultRefId(resultRefId);
         idempotency.setCreatedAt(nowUtc);
         idempotency.setUpdatedAt(nowUtc);
         idempotency.setExpiresAt(nowUtc.plusHours(IDEMPOTENCY_TTL_HOURS));
         orderIdempotencyMapper.insert(idempotency);
+    }
+
+    /**
+     * 取消本人未支付订单：
+     * 1) 在订单行锁事务内校验归属、幂等键与状态；
+     * 2) 仅 PENDING_PAYMENT 且未过支付截止时间可取消：原子置 CLOSED(USER_CANCEL)、写幂等并同事务落库 OrderClosed Outbox；
+     * 3) 若请求到达时已到或超过支付截止时间，执行惰性超时关单（CLOSED(TIMEOUT) + Outbox）并提交事务后返回 409；
+     * 4) 若订单已 PAID 或已 CLOSED，拒绝取消并返回 409（同幂等键同参重试除外）。
+     */
+    public OrderDetail cancelOrder(
+            AuthenticatedUser currentUser,
+            String rawOrderId,
+            String rawIdempotencyKey
+    ) {
+        String idempotencyKey = normalizeIdempotencyKey(rawIdempotencyKey);
+        Long orderId = parsePositiveId(rawOrderId, "orderId");
+        byte[] requestHash = OrderRequestHashSupport.hashCancelOrderRequest(orderId, currentUser.userId());
+
+        CancelTransactionOutcome outcome;
+        try {
+            outcome = transactionTemplate.execute(status ->
+                    executeCancelInTransaction(currentUser.userId(), orderId, idempotencyKey, requestHash));
+        } catch (DuplicateKeyException ex) {
+            outcome = resolveCancelDuplicateConflict(orderId, idempotencyKey, requestHash, ex);
+        } catch (DataAccessException ex) {
+            log.error("Database failure while cancelling orderId={}", orderId, ex);
+            throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
+        }
+
+        if (outcome instanceof CancelTransactionOutcome.Succeeded succeeded) {
+            return succeeded.detail();
+        }
+        if (outcome instanceof CancelTransactionOutcome.Conflict conflict) {
+            throw new OrderConflictException(conflict.errorCode(), conflict.message());
+        }
+        throw new OrderServiceUnavailableException("订单取消处理异常，请稍后查询订单状态");
+    }
+
+    private CancelTransactionOutcome executeCancelInTransaction(
+            Long userId,
+            Long orderId,
+            String idempotencyKey,
+            byte[] requestHash
+    ) {
+        OrderEntity order = orderMapper.findByIdForUpdate(orderId);
+        if (order == null) {
+            throw new OrderNotFoundException("订单不存在");
+        }
+        if (!order.getUserId().equals(userId)) {
+            throw new OrderAccessDeniedException("无权取消他人订单");
+        }
+
+        OrderIdempotencyEntity existingIdem = orderIdempotencyMapper.findByKey(
+                OrderIdempotencyScope.CANCEL, orderId, idempotencyKey
+        );
+        if (existingIdem != null) {
+            return resolveExistingCancelIdempotency(order, existingIdem, requestHash);
+        }
+
+        if (OrderStatus.PAID.equals(order.getOrderStatus())) {
+            throw new OrderConflictException("ORDER_ALREADY_PAID", "订单已支付，不支持取消");
+        }
+        if (OrderStatus.CLOSED.equals(order.getOrderStatus())) {
+            if (OrderCloseReason.TIMEOUT.equals(order.getCloseReason())) {
+                throw new OrderConflictException("ORDER_TIMEOUT_CLOSED", "订单已超时关闭，无法取消");
+            }
+            throw new OrderConflictException("ORDER_ALREADY_CANCELLED", "订单已取消，请勿重复操作");
+        }
+        if (!OrderStatus.PENDING_PAYMENT.equals(order.getOrderStatus())) {
+            throw new OrderConflictException("ORDER_STATE_INVALID", "订单当前状态不支持取消");
+        }
+
+        Instant nowInstant = Instant.now(clock).truncatedTo(ChronoUnit.MILLIS);
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC);
+
+        // 超过支付截止时间：执行惰性超时关单并提交事务，随后向调用方返回 409
+        if (!nowUtc.isBefore(order.getPaymentDeadline())) {
+            int closedRows = orderMapper.markClosedByTimeout(orderId, order.getVersion(), nowUtc);
+            if (closedRows != 1) {
+                throw new OrderConflictException("ORDER_STATE_CONFLICT", "订单状态已变更，请刷新后重试");
+            }
+            orderOutboxService.saveOrderClosedEvent(
+                    orderId,
+                    order.getOrderNo(),
+                    order.getBookingId(),
+                    order.getUserId(),
+                    OrderCloseReason.TIMEOUT,
+                    order.getVersion() + 1L,
+                    nowUtc
+            );
+            return new CancelTransactionOutcome.Conflict("ORDER_TIMEOUT_CLOSED", "订单已超时关闭，无法取消");
+        }
+
+        int cancelledRows = orderMapper.markClosedByUserCancel(orderId, userId, order.getVersion(), nowUtc);
+        if (cancelledRows != 1) {
+            throw new OrderConflictException("ORDER_STATE_CONFLICT", "订单状态已变更，请刷新后重试");
+        }
+        insertOrderIdempotency(
+                OrderIdempotencyScope.CANCEL,
+                orderId,
+                idempotencyKey,
+                requestHash,
+                OrderIdempotencyStatus.SUCCEEDED,
+                orderId,
+                nowUtc
+        );
+        long nextVersion = order.getVersion() + 1L;
+        orderOutboxService.saveOrderClosedEvent(
+                orderId,
+                order.getOrderNo(),
+                order.getBookingId(),
+                order.getUserId(),
+                OrderCloseReason.USER_CANCEL,
+                nextVersion,
+                nowUtc
+        );
+
+        order.setOrderStatus(OrderStatus.CLOSED);
+        order.setCloseReason(OrderCloseReason.USER_CANCEL);
+        order.setClosedAt(nowUtc);
+        order.setUpdatedByType(OrderActorType.USER);
+        order.setUpdatedById(userId);
+        order.setUpdatedAt(nowUtc);
+        order.setVersion(nextVersion);
+        return new CancelTransactionOutcome.Succeeded(assembleOrderDetail(order));
+    }
+
+    private CancelTransactionOutcome resolveCancelDuplicateConflict(
+            Long orderId,
+            String idempotencyKey,
+            byte[] requestHash,
+            DuplicateKeyException originalException
+    ) {
+        try {
+            OrderEntity order = orderMapper.selectById(orderId);
+            OrderIdempotencyEntity existingIdem = orderIdempotencyMapper.findByKey(
+                    OrderIdempotencyScope.CANCEL, orderId, idempotencyKey
+            );
+            if (order != null && existingIdem != null) {
+                return resolveExistingCancelIdempotency(order, existingIdem, requestHash);
+            }
+        } catch (DataAccessException ex) {
+            log.error("Failed to resolve cancel duplicate conflict for orderId={}", orderId, ex);
+            throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
+        }
+        throw new OrderConflictException("ORDER_CANCEL_CONFLICT", "订单取消发生并发冲突: " + originalException.getMostSpecificCause().getMessage());
+    }
+
+    private CancelTransactionOutcome resolveExistingCancelIdempotency(
+            OrderEntity order,
+            OrderIdempotencyEntity existingIdem,
+            byte[] requestHash
+    ) {
+        if (!Arrays.equals(existingIdem.getRequestHash(), requestHash)) {
+            throw new OrderConflictException("IDEMPOTENCY_KEY_CONFLICT", "幂等键已用于不同的取消请求");
+        }
+        if (OrderIdempotencyStatus.SUCCEEDED.equals(existingIdem.getOperationStatus())) {
+            return new CancelTransactionOutcome.Succeeded(assembleOrderDetail(order));
+        }
+        if (OrderIdempotencyStatus.FAILED.equals(existingIdem.getOperationStatus())) {
+            return new CancelTransactionOutcome.Conflict("ORDER_CANCEL_REJECTED", "该取消请求已被拒绝，请刷新订单状态");
+        }
+        return new CancelTransactionOutcome.Conflict("ORDER_CANCEL_IN_PROGRESS", "相同取消请求正在处理中，请稍后查询");
     }
 
     private String failureMessageFor(String failureCode) {
@@ -706,6 +889,16 @@ public class OrderService {
         }
 
         record Conflict(String errorCode, String message) implements PayTransactionOutcome {
+        }
+    }
+
+    private sealed interface CancelTransactionOutcome
+            permits CancelTransactionOutcome.Succeeded, CancelTransactionOutcome.Conflict {
+
+        record Succeeded(OrderDetail detail) implements CancelTransactionOutcome {
+        }
+
+        record Conflict(String errorCode, String message) implements CancelTransactionOutcome {
         }
     }
 }

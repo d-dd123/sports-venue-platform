@@ -62,6 +62,13 @@ public final class OrderRequestHashSupport {
         return sha256(raw);
     }
 
+    public static byte[] hashCancelOrderRequest(Long orderId, Long userId) {
+        String raw = "CANCEL|"
+                + orderId + '|'
+                + userId;
+        return sha256(raw);
+    }
+
     public static byte[] sha256(String raw) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");

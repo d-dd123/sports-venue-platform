@@ -46,4 +46,13 @@ public class  OrderController {
     ) {
         return ApiResult.success(orderService.payOrder(currentUser, orderId, idempotencyKey, request));
     }
+
+    @PostMapping("/{orderId}/cancel")
+    public ApiResult<OrderDetail> cancelOrder(
+            @CurrentUser AuthenticatedUser currentUser,
+            @PathVariable String orderId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
+    ) {
+        return ApiResult.success(orderService.cancelOrder(currentUser, orderId, idempotencyKey));
+    }
 }

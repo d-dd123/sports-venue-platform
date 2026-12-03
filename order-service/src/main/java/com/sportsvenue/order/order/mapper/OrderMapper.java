@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Mapper
 public interface OrderMapper extends BaseMapper<OrderEntity> {
@@ -74,5 +75,38 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             @Param("orderId") Long orderId,
             @Param("expectedVersion") Long expectedVersion,
             @Param("closedAtUtc") LocalDateTime closedAtUtc
+    );
+
+    @Update("""
+            UPDATE orders
+            SET order_status = 'CLOSED',
+                close_reason = 'USER_CANCEL',
+                closed_at = #{closedAtUtc},
+                updated_by_type = 'USER',
+                updated_by_id = #{userId},
+                updated_at = #{closedAtUtc},
+                version = version + 1
+            WHERE order_id = #{orderId}
+              AND order_status = 'PENDING_PAYMENT'
+              AND version = #{expectedVersion}
+            """)
+    int markClosedByUserCancel(
+            @Param("orderId") Long orderId,
+            @Param("userId") Long userId,
+            @Param("expectedVersion") Long expectedVersion,
+            @Param("closedAtUtc") LocalDateTime closedAtUtc
+    );
+
+    @Select("""
+            SELECT order_id
+            FROM orders
+            WHERE order_status = 'PENDING_PAYMENT'
+              AND payment_deadline <= #{nowUtc}
+            ORDER BY payment_deadline ASC, order_id ASC
+            LIMIT #{limit}
+            """)
+    List<Long> findExpiredPendingOrderIds(
+            @Param("nowUtc") LocalDateTime nowUtc,
+            @Param("limit") int limit
     );
 }
