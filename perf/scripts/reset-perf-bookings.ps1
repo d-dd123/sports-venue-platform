@@ -1,8 +1,25 @@
 ﻿param(
-    [string]$MysqlExe = 'E:\develop\MySQL\MySQL Server 8.0\bin\mysql.exe'
+    [string]$MysqlExe = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Resolve-CliTool {
+    param([string]$Explicit, [string]$EnvVarName, [string[]]$CommandNames, [string]$Label)
+    if ($Explicit) {
+        if (Test-Path $Explicit) { return $Explicit }
+        throw "指定的 $Label 路径不存在：$Explicit"
+    }
+    $fromEnv = [Environment]::GetEnvironmentVariable($EnvVarName)
+    if ($fromEnv -and (Test-Path $fromEnv)) { return $fromEnv }
+    foreach ($name in $CommandNames) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd -and $cmd.Source) { return $cmd.Source }
+    }
+    throw "未找到 $Label，请将其加入 PATH 或通过环境变量 $EnvVarName / 参数显式指定"
+}
+
+$MysqlExe = Resolve-CliTool -Explicit $MysqlExe -EnvVarName 'MYSQL_EXE' -CommandNames @('mysql.exe', 'mysql') -Label 'MySQL 客户端 (mysql)'
 
 $perfRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent $perfRoot
@@ -11,9 +28,6 @@ $resetSqlPath = Join-Path $perfRoot 'sql\reset_perf_bookings.sql'
 
 if (-not (Test-Path $localConfigPath)) {
     throw "未找到本机数据库配置文件：$localConfigPath"
-}
-if (-not (Test-Path $MysqlExe)) {
-    throw "未找到 mysql.exe：$MysqlExe"
 }
 
 $cfg = Get-Content $localConfigPath -Encoding UTF8 -Raw

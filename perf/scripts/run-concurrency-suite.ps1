@@ -1,11 +1,29 @@
 ﻿param(
-    [string]$JmeterBat = 'E:\develop\apache-jmeter-5.6.3\apache-jmeter-5.6.3\bin\jmeter.bat',
-    [string]$MysqlExe = 'E:\develop\MySQL\MySQL Server 8.0\bin\mysql.exe',
+    [string]$JmeterBat = '',
+    [string]$MysqlExe = '',
     [string]$GatewayUrl = 'http://127.0.0.1:8080',
     [string]$TargetDate = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Resolve-CliTool {
+    param([string]$Explicit, [string]$EnvVarName, [string[]]$CommandNames, [string]$Label)
+    if ($Explicit) {
+        if (Test-Path $Explicit) { return $Explicit }
+        throw "指定的 $Label 路径不存在：$Explicit"
+    }
+    $fromEnv = [Environment]::GetEnvironmentVariable($EnvVarName)
+    if ($fromEnv -and (Test-Path $fromEnv)) { return $fromEnv }
+    foreach ($name in $CommandNames) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd -and $cmd.Source) { return $cmd.Source }
+    }
+    throw "未找到 $Label，请将其加入 PATH 或通过环境变量 $EnvVarName / 参数显式指定"
+}
+
+$JmeterBat = Resolve-CliTool -Explicit $JmeterBat -EnvVarName 'JMETER_BAT' -CommandNames @('jmeter.bat', 'jmeter') -Label 'Apache JMeter (jmeter)'
+$MysqlExe = Resolve-CliTool -Explicit $MysqlExe -EnvVarName 'MYSQL_EXE' -CommandNames @('mysql.exe', 'mysql') -Label 'MySQL 客户端 (mysql)'
 
 $perfRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent $perfRoot
@@ -14,8 +32,6 @@ $resultsDir = Join-Path $perfRoot 'results'
 $dataDir = Join-Path $perfRoot 'data'
 $localConfigPath = Join-Path $repoRoot 'user-service\src\main\resources\application-local.yaml'
 
-if (-not (Test-Path $JmeterBat)) { throw "未找到 jmeter.bat：$JmeterBat" }
-if (-not (Test-Path $MysqlExe)) { throw "未找到 mysql.exe：$MysqlExe" }
 if (-not (Test-Path $resultsDir)) { New-Item -ItemType Directory -Path $resultsDir | Out-Null }
 
 if (-not $TargetDate) {

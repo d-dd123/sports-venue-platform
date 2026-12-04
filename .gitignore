@@ -1,12 +1,24 @@
-# IntelliJ IDEA local project files
+# IntelliJ IDEA & editor files
 .idea/
 *.iml
+.vscode/
+.classpath
+.project
+.settings/
+*.swp
 
 # Maven build output
 target/
 
-# Log files
+# Frontend dependencies & build output
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+
+# Logs & temporary files
 *.log
+*.tmp
+*.bak
 
 # Operating system files
 .DS_Store
@@ -17,7 +29,7 @@ Thumbs.db
 .env.*
 !.env.example
 
-# Local application configuration
+# Local application configuration (never commit real DB / JWT / service keys)
 application-local.yml
 application-local.yaml
 application-local.properties

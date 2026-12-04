@@ -14,8 +14,9 @@ Maven 模块包括：
 
 ## 文档入口
 
-- 项目介绍：`运动场馆预约与运营管理系统_项目介绍(初版参考).md`
-- v1.0 需求：`docs/requirements/01-项目需求.md`
+- 项目总览：`README.md`
+- 项目介绍（历史初版参考）：`docs/archive/项目介绍-初版参考.md`
+- v1.0 需求：`docs/requirements/01-项目需求与功能.md`
 - 架构与交易协作：`docs/design/01-核心架构与交易协作.md`
 - 数据模型：`docs/design/02-核心数据模型与表设计.md`
 - 接口动态流程图：`docs/design/diagrams/`（注册、登录、鉴权、退出、刷新及核心预约订单全链路离线交互式 HTML）
