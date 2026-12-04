@@ -1,0 +1,44 @@
+[
+  {
+    "title": "查找场馆和空闲时段",
+    "keywords": "找球馆 哪里有场地 余位 空场 查询排期 还有场吗 营业 开放时间 能看多少天",
+    "reference": "venue-service · GET /api/venues；booking-service · GET /api/venues/{venueId}/availability",
+    "excerpt": "登录后进入「找场馆」，可按运动项目、城市、区域和关键词筛选。在场馆详情选择营业日，查看当时的余位和逐片价格。可查看场馆当地今天至今天加 29 天的排期。暂停营业的场馆可以展示，暂停期间不能新建预约。"
+  },
+  {
+    "title": "提前预约与连续时间片",
+    "keywords": "提前几天 订场 预订 最远能订多久 一次最多几小时 连订 场次 跨场地 连续几个时段 半小时 下周 预约窗口",
+    "reference": "booking-service · POST /api/bookings",
+    "excerpt": "可预约场馆当地今天至今天加 6 天的时段。每次限同一场馆、同一场地、同一营业日内连续 1 至 4 个时段，每段 60 分钟，开始时间必须晚于当前时间。多段一起提交，其中一段被占用，整笔预约都无法成立。"
+  },
+  {
+    "title": "待支付预约数量与处理中状态",
+    "keywords": "不能继续下单 未支付 上一单 处理中 确认中 预约成功了吗 重复下单",
+    "reference": "booking-service · POST /api/bookings；GET /api/bookings/{bookingId}",
+    "excerpt": "每个用户同时最多有一笔创建中、建单处理中或待支付的预约。已有待支付订单时，可先完成支付或取消订单。若页面显示建单处理中，请到「我的预约」查看最新结果，处理中仍未确认成功。"
+  },
+  {
+    "title": "下单价格变动",
+    "keywords": "费用 报价 涨价 多少钱 总金额 变价 PRICE_CHANGED",
+    "reference": "booking-service · POST /api/bookings",
+    "excerpt": "提交预约时，平台按最新规则重新计算总价。若与页面展示金额不同，此次创建会被拒绝。请刷新场馆详情，核对所选时段和新价格后再提交。实际价格请以场馆详情显示为准。"
+  },
+  {
+    "title": "付款期限和超时关单",
+    "keywords": "订单多久不付款会关闭 超时关闭 支付时限 多久付款 支付时间 几分钟 未付款 过期 超时付款 逾期付款 迟到支付 锁场多久",
+    "reference": "order-service · POST /internal/orders；POST /api/orders/{orderId}/pay",
+    "excerpt": "订单创建后有 15 分钟付款时间。可在「我的订单」打开待支付订单进行模拟支付。到达截止时间就不能再付款，超时订单关闭后会释放所占时段。如仍想预约，请重新查询余位并下单。"
+  },
+  {
+    "title": "取消未支付订单",
+    "keywords": "还没付款 不想付 待支付取消 撤销订单",
+    "reference": "order-service · POST /api/orders/{orderId}/cancel",
+    "excerpt": "在「我的订单」打开自己的待支付订单，可选择取消订单。订单关闭后，系统会释放对应的预约时段。已付款用户请查看「已支付预约的取消与退款」规则。"
+  },
+  {
+    "title": "已支付预约的取消与退款",
+    "keywords": "已经付款 支付后取消 已付款后取消 退订 退款条件 退钱 能退吗 退费 取消截止 免费取消 全额退款",
+    "reference": "booking-service · POST /api/bookings/{bookingId}/cancel",
+    "excerpt": "已支付且预约状态为已确认时，本人可以在订单详情申请整笔取消并获得全额退款。申请必须早于场馆当地首个预约时段开始前 2 小时，恰好提前 2 小时也已截止。取消处理中请在订单详情查看最终结果，退款确认后系统释放时段。"
+  }
+]

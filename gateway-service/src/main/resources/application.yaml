@@ -23,6 +23,11 @@ spring:
               uri: http://localhost:8082
               predicates:
                 - Path=/api/merchants/**,/api/venues/**,/api/admin/merchant-applications/**,/api/admin/merchants/**,/api/admin/venues/**
+            - id: assistant-service
+              uri: ${ASSISTANT_SERVICE_URI:http://127.0.0.1:8085}
+              predicates:
+                - Path=/api/assistant/ask
+                - Method=POST
             - id: order-service
               uri: http://localhost:8084
               predicates:

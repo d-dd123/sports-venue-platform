@@ -26,3 +26,8 @@
 - [数据库说明](../database/README.md)、`database/*.sql` 和 `database/migrations/`：本地建库说明、服务 SQL 和增量脚本。
 
 商家主体及申请状态归 venue-service；登录账号、USER/PLATFORM_ADMIN 全局角色和 OWNER 成员授权归 user-service。商家主体和授权关系不构成独立登录账号。
+
+## 预约助手
+
+- [接入、部署、知识库维护及验证](../assistant-service/README.md)
+- [预约助手 OpenAPI YAML](../assistant-service/openapi.yaml)

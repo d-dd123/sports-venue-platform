@@ -1,0 +1,68 @@
+openapi: 3.1.0
+info:
+  title: 预约助手（网关入口）
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+paths:
+  /api/assistant/ask:
+    post:
+      operationId: askAssistant
+      summary: 查询平台预约规则
+      security:
+        - userBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                question: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '200':
+          description: 回答、匹配规则或无命中提示
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code: { const: SUCCESS }
+                  message: { type: string }
+                  data:
+                    type: object
+                    required: [mode, answer, sources]
+                    properties:
+                      mode: { enum: [generated, references, no_match] }
+                      answer: { type: string }
+                      sources:
+                        type: array
+                        maxItems: 3
+                        items:
+                          type: object
+                          required: [title, reference, excerpt]
+                          properties:
+                            title: { type: string }
+                            reference: { type: string }
+                            excerpt: { type: string }
+        '400': { $ref: '#/components/responses/Failure' }
+        '401': { $ref: '#/components/responses/Failure' }
+        '403': { $ref: '#/components/responses/Failure' }
+        '503': { $ref: '#/components/responses/Failure' }
+components:
+  securitySchemes:
+    userBearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Failure:
+      description: 请求校验、认证、授权或依赖不可用，业务码见响应体
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, message, data]
+            properties:
+              code: { type: string }
+              message: { type: string }
+              data: { type: 'null' }

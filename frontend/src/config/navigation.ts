@@ -1,5 +1,6 @@
 export type NavIconName =
   | 'HomeFilled'
+  | 'ChatLineRound'
   | 'Compass'
   | 'Calendar'
   | 'Tickets'
@@ -45,6 +46,13 @@ export const consumerNavItems: NavItemConfig[] = [
     path: '/orders',
     icon: 'Tickets',
     description: '管理待支付订单、费用明细与消费记录',
+  },
+  {
+    id: 'assistant',
+    label: '预约助手',
+    path: '/assistant',
+    icon: 'ChatLineRound',
+    description: '查询预约、支付和退款规则',
   },
 ];
 

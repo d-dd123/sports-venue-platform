@@ -76,6 +76,12 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'assistant',
+        name: 'assistant',
+        component: () => import('@/views/assistant/AssistantView.vue'),
+        meta: { title: '预约助手', requiresAuth: true },
+      },
+      {
         path: 'bookings',
         name: 'bookings',
         component: () => import('@/views/booking/MyBookingsView.vue'),
