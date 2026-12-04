@@ -20,6 +20,7 @@ public class SlotRedisLockSupport {
 
     private static final Logger log = LoggerFactory.getLogger(SlotRedisLockSupport.class);
     private static final String LOCK_KEY_PREFIX = "booking:slot:lock:";
+    private static final String USER_LOCK_KEY_PREFIX = "booking:user:lock:";
 
     private static final DefaultRedisScript<Long> ACQUIRE_SCRIPT =
             loadLongScript("redis/acquire_booking_slot_locks.lua");
@@ -72,10 +73,50 @@ public class SlotRedisLockSupport {
         }
     }
 
+    /**
+     * 尝试锁定当前用户并发预约入口，防止同一用户瞬间并发绕过“最多 1 笔活跃未支付预约”限制；
+     * 若 Redis 短暂不可用则降级放行，由 MySQL active_unpaid_user_guard 唯一索引兜底。
+     */
+    public boolean tryLockUser(Long userId, String lockToken) {
+        if (userId == null) {
+            return true;
+        }
+        List<String> keys = List.of(buildUserLockKey(userId));
+        long ttlSeconds = Math.max(5L, lockProperties.getTtlSeconds());
+        try {
+            Long result = redis.execute(ACQUIRE_SCRIPT, keys, lockToken, String.valueOf(ttlSeconds));
+            return result != null && result == 1L;
+        } catch (DataAccessException ex) {
+            log.warn("Redis 用户预约互斥锁不可用，已降级由 MySQL 唯一守卫裁决，userId={}，error={}",
+                    userId, ex.getClass().getSimpleName());
+            return true;
+        }
+    }
+
+    /**
+     * 释放当前请求持有的用户预约互斥锁。
+     */
+    public void unlockUser(Long userId, String lockToken) {
+        if (userId == null) {
+            return;
+        }
+        List<String> keys = List.of(buildUserLockKey(userId));
+        try {
+            redis.execute(RELEASE_SCRIPT, keys, lockToken);
+        } catch (DataAccessException ex) {
+            log.warn("Redis 用户预约互斥锁释放失败（将依赖短 TTL 自动失效），userId={}，error={}",
+                    userId, ex.getClass().getSimpleName());
+        }
+    }
+
     private List<String> buildLockKeys(Long courtId, List<Instant> sortedSlotStarts) {
         return sortedSlotStarts.stream()
                 .map(slotStart -> LOCK_KEY_PREFIX + courtId + ":" + slotStart.getEpochSecond())
                 .toList();
+    }
+
+    private String buildUserLockKey(Long userId) {
+        return USER_LOCK_KEY_PREFIX + userId;
     }
 
     private static DefaultRedisScript<Long> loadLongScript(String classpathLocation) {

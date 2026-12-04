@@ -19,11 +19,13 @@ CREATE TABLE IF NOT EXISTS `booking` (
   `cancel_deadline_at` DATETIME(3) NULL COMMENT '支付后可免费取消的截止时间，按场馆当地时间提前2小时计算并转为UTC存储',
   `order_id` BIGINT UNSIGNED NULL COMMENT '逻辑引用 sports_venue_order_db.orders.order_id（order-service）；跨服务接口/消息校验',
   `booking_status` VARCHAR(24) NOT NULL DEFAULT 'CREATING' COMMENT '预约状态：CREATING/ORDER_PENDING/PENDING_PAYMENT/CONFIRMING/CONFIRMED/CANCEL_PENDING/RELEASING/CANCELLED/EXPIRED/CREATE_FAILED',
+  `active_unpaid_user_guard` BIGINT UNSIGNED GENERATED ALWAYS AS (CASE WHEN `booking_status` IN ('CREATING', 'ORDER_PENDING', 'PENDING_PAYMENT') THEN `user_id` ELSE NULL END) VIRTUAL COMMENT '单用户活跃未支付预约并发唯一守卫（仅CREATING/ORDER_PENDING/PENDING_PAYMENT非空）',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号；状态转换同时使用条件更新',
   PRIMARY KEY (`booking_id`),
   UNIQUE KEY `uk_booking_order_id` (`order_id`),
+  UNIQUE KEY `uk_booking_active_unpaid_user` (`active_unpaid_user_guard`),
   CONSTRAINT `chk_booking_slot_count` CHECK (`slot_count` > 0),
   CONSTRAINT `chk_booking_amount` CHECK (`quoted_total_amount` >= 0.00),
   CONSTRAINT `chk_booking_status` CHECK (`booking_status` IN ('CREATING', 'ORDER_PENDING', 'PENDING_PAYMENT', 'CONFIRMING', 'CONFIRMED', 'CANCEL_PENDING', 'RELEASING', 'CANCELLED', 'EXPIRED', 'CREATE_FAILED'))

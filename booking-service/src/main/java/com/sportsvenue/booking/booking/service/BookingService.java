@@ -170,25 +170,35 @@ public class BookingService {
         QuotedBookingPlan quotedPlan = validateVenueAndQuote(input, request.businessDate());
 
         String lockToken = UUID.randomUUID().toString();
-        if (!slotRedisLockSupport.tryLock(input.courtId(), input.sortedSlotStarts(), lockToken)) {
-            throw new BookingConflictException("SLOT_ALREADY_OCCUPIED", "所选时间片已被他人抢占，请重新选择");
+        if (!slotRedisLockSupport.tryLockUser(userId, lockToken)) {
+            throw new BookingConflictException(
+                    "PENDING_BOOKING_LIMIT_EXCEEDED",
+                    "您当前有正在处理中的预约请求，请稍后再试"
+            );
         }
 
         HoldStepResult holdStep;
         try {
+            if (!slotRedisLockSupport.tryLock(input.courtId(), input.sortedSlotStarts(), lockToken)) {
+                throw new BookingConflictException("SLOT_ALREADY_OCCUPIED", "所选时间片已被他人抢占，请重新选择");
+            }
             try {
-                holdStep = transactionTemplate.execute(status ->
-                        executeHoldInTransaction(userId, idempotencyKey, requestHash, input, request.businessDate(), quotedPlan)
-                );
-            } catch (DuplicateKeyException ex) {
-                return resolveHoldDuplicateConflict(userId, idempotencyKey, requestHash);
-            } catch (DataAccessException ex) {
-                log.error("预约锁占本地事务失败，userId={}，venueId={}，courtId={}",
-                        userId, input.venueId(), input.courtId(), ex);
-                throw new BookingServiceUnavailableException("预约服务暂不可用，请稍后重试");
+                try {
+                    holdStep = transactionTemplate.execute(status ->
+                            executeHoldInTransaction(userId, idempotencyKey, requestHash, input, request.businessDate(), quotedPlan)
+                    );
+                } catch (DuplicateKeyException ex) {
+                    return resolveHoldDuplicateConflict(userId, idempotencyKey, requestHash, ex);
+                } catch (DataAccessException ex) {
+                    log.error("预约锁占本地事务失败，userId={}，venueId={}，courtId={}",
+                            userId, input.venueId(), input.courtId(), ex);
+                    throw new BookingServiceUnavailableException("预约服务暂不可用，请稍后重试");
+                }
+            } finally {
+                slotRedisLockSupport.unlock(input.courtId(), input.sortedSlotStarts(), lockToken);
             }
         } finally {
-            slotRedisLockSupport.unlock(input.courtId(), input.sortedSlotStarts(), lockToken);
+            slotRedisLockSupport.unlockUser(userId, lockToken);
         }
 
         if (holdStep == null) {
@@ -981,13 +991,34 @@ public class BookingService {
     private BookingCreationOutcome resolveHoldDuplicateConflict(
             Long userId,
             String idempotencyKey,
-            byte[] requestHash
+            byte[] requestHash,
+            DuplicateKeyException exception
     ) {
         BookingIdempotencyEntity existingIdem = findIdempotencySafely(userId, idempotencyKey);
         if (existingIdem != null) {
             return handleExistingIdempotency(existingIdem, requestHash);
         }
+        if (isActiveUnpaidUserConflict(exception)) {
+            throw new BookingConflictException(
+                    "PENDING_BOOKING_LIMIT_EXCEEDED",
+                    "您当前有一笔待支付或处理中的预约，请先完成支付或取消后再继续预约"
+            );
+        }
         throw new BookingConflictException("SLOT_ALREADY_OCCUPIED", "所选时间片已被他人抢占，请重新选择");
+    }
+
+    private boolean isActiveUnpaidUserConflict(Throwable throwable) {
+        Throwable cursor = throwable;
+        while (cursor != null) {
+            String message = cursor.getMessage();
+            if (message != null
+                    && (message.contains("uk_booking_active_unpaid_user")
+                    || message.contains("active_unpaid_user_guard"))) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 
     private BookingIdempotencyEntity findIdempotencySafely(Long userId, String idempotencyKey) {
