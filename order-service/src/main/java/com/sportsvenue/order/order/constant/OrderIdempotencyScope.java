@@ -8,6 +8,7 @@ public final class OrderIdempotencyScope {
     public static final String CREATE = "CREATE";
     public static final String PAY = "PAY";
     public static final String CANCEL = "CANCEL";
+    public static final String REFUND = "REFUND";
 
     private OrderIdempotencyScope() {
     }

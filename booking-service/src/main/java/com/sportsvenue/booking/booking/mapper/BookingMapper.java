@@ -25,7 +25,7 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
             SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
                    venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
                    business_date, venue_zone_id, slot_count, quoted_total_amount,
-                   hold_expires_at, order_id, booking_status, created_at, updated_at, version
+                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
             FROM booking
             WHERE booking_id = #{bookingId}
             FOR UPDATE
@@ -171,11 +171,62 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
             @Param("updatedAt") LocalDateTime updatedAt
     );
 
+    @Update("""
+            UPDATE booking
+            SET cancel_deadline_at = COALESCE(cancel_deadline_at, #{cancelDeadlineAt}),
+                booking_status = 'CANCEL_PENDING',
+                updated_at = #{updatedAt},
+                version = version + 1
+            WHERE booking_id = #{bookingId}
+              AND booking_status = 'CONFIRMED'
+              AND version = #{expectedVersion}
+            """)
+    int markCancelPendingByVersion(
+            @Param("bookingId") Long bookingId,
+            @Param("cancelDeadlineAt") LocalDateTime cancelDeadlineAt,
+            @Param("expectedVersion") Long expectedVersion,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
+
+    @Update("""
+            UPDATE booking
+            SET booking_status = 'CONFIRMED',
+                updated_at = #{updatedAt},
+                version = version + 1
+            WHERE booking_id = #{bookingId}
+              AND booking_status = 'CANCEL_PENDING'
+              AND version = #{expectedVersion}
+            """)
+    int revertCancelPendingToConfirmedByVersion(
+            @Param("bookingId") Long bookingId,
+            @Param("expectedVersion") Long expectedVersion,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
+
+    @Update("""
+            UPDATE booking
+            SET order_id = COALESCE(order_id, #{orderId}),
+                booking_status = 'CANCELLED',
+                updated_at = #{updatedAt},
+                version = version + 1
+            WHERE booking_id = #{bookingId}
+              AND booking_status = #{expectedStatus}
+              AND booking_status IN ('CANCEL_PENDING', 'CONFIRMED')
+              AND version = #{expectedVersion}
+            """)
+    int markCancelledByRefundVersion(
+            @Param("bookingId") Long bookingId,
+            @Param("orderId") Long orderId,
+            @Param("expectedStatus") String expectedStatus,
+            @Param("expectedVersion") Long expectedVersion,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
+
     @Select("""
             SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
                    venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
                    business_date, venue_zone_id, slot_count, quoted_total_amount,
-                   hold_expires_at, order_id, booking_status, created_at, updated_at, version
+                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
             FROM booking
             WHERE booking_status = 'ORDER_PENDING'
               AND created_at <= #{cutoffUtc}
@@ -191,7 +242,7 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
             SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
                    venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
                    business_date, venue_zone_id, slot_count, quoted_total_amount,
-                   hold_expires_at, order_id, booking_status, created_at, updated_at, version
+                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
             FROM booking
             WHERE booking_status = 'PENDING_PAYMENT'
               AND hold_expires_at <= #{cutoffUtc}
@@ -207,7 +258,7 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
             SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
                    venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
                    business_date, venue_zone_id, slot_count, quoted_total_amount,
-                   hold_expires_at, order_id, booking_status, created_at, updated_at, version
+                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
             FROM booking
             WHERE booking_status = 'CONFIRMING'
               AND updated_at <= #{cutoffUtc}
@@ -223,7 +274,7 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
             SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
                    venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
                    business_date, venue_zone_id, slot_count, quoted_total_amount,
-                   hold_expires_at, order_id, booking_status, created_at, updated_at, version
+                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
             FROM booking
             WHERE booking_status = 'RELEASING'
               AND updated_at <= #{cutoffUtc}
@@ -231,6 +282,22 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
             LIMIT #{limit}
             """)
     List<BookingEntity> findStaleReleasing(
+            @Param("cutoffUtc") LocalDateTime cutoffUtc,
+            @Param("limit") int limit
+    );
+
+    @Select("""
+            SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
+                   venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
+                   business_date, venue_zone_id, slot_count, quoted_total_amount,
+                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
+            FROM booking
+            WHERE booking_status = 'CANCEL_PENDING'
+              AND updated_at <= #{cutoffUtc}
+            ORDER BY updated_at ASC
+            LIMIT #{limit}
+            """)
+    List<BookingEntity> findStaleCancelPending(
             @Param("cutoffUtc") LocalDateTime cutoffUtc,
             @Param("limit") int limit
     );

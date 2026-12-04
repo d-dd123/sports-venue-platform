@@ -3,7 +3,9 @@ package com.sportsvenue.order.order.controller;
 import com.sportsvenue.common.response.ApiResult;
 import com.sportsvenue.order.order.dto.InternalCreateOrderRequest;
 import com.sportsvenue.order.order.dto.InternalOrderStatusSnapshot;
+import com.sportsvenue.order.order.dto.InternalRefundOrderRequest;
 import com.sportsvenue.order.order.dto.OrderDetail;
+import com.sportsvenue.order.order.dto.OrderRefundResult;
 import com.sportsvenue.order.order.service.OrderService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -40,5 +42,14 @@ public class InternalOrderController {
             @PathVariable String bookingId
     ) {
         return ApiResult.success(orderService.getOrderByBookingIdInternal(bookingId));
+    }
+
+    @PostMapping("/{orderId}/refund")
+    public ApiResult<OrderRefundResult> refundOrderInternal(
+            @PathVariable String orderId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody InternalRefundOrderRequest request
+    ) {
+        return ApiResult.success(orderService.refundOrderInternal(orderId, idempotencyKey, request));
     }
 }

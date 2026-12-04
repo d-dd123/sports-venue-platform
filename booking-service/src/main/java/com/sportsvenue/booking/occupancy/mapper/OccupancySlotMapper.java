@@ -49,6 +49,16 @@ public interface OccupancySlotMapper extends BaseMapper<OccupancySlotEntity> {
     int deleteHeldOrReleasingByBookingId(@Param("bookingId") Long bookingId);
 
     /**
+     * 仅在退款成功后释放整笔预约的所有时间片占用（含 CONFIRMED 正式占用），使场地重新开放预约。
+     */
+    @Delete("""
+            DELETE FROM occupancy_slot
+            WHERE booking_id = #{bookingId}
+              AND occupancy_status IN ('CONFIRMED', 'HELD', 'RELEASING')
+            """)
+    int deleteAllByBookingIdAfterRefund(@Param("bookingId") Long bookingId);
+
+    /**
      * 建单成功后同步对齐占用期望截止时间。
      */
     @Update("""

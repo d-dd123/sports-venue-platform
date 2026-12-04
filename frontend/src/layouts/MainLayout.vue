@@ -4,12 +4,13 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   ArrowDown,
+  Back,
   Calendar,
+  Compass,
   Expand,
   Fold,
   HomeFilled,
-  OfficeBuilding,
-  Refresh,
+  Menu,
   Setting,
   Shop,
   SwitchButton,
@@ -17,7 +18,13 @@ import {
   User,
 } from '@element-plus/icons-vue';
 import BrandLogo from '@/components/BrandLogo.vue';
-import { navigationGroups, type NavItemConfig } from '@/config/navigation';
+import {
+  adminNavItems,
+  consumerNavItems,
+  merchantNavItems,
+  type NavIconName,
+  type NavItemConfig,
+} from '@/config/navigation';
 import { useAuthStore } from '@/stores/auth';
 import { isApiRequestError } from '@/types/api';
 
@@ -26,86 +33,66 @@ const route = useRoute();
 const authStore = useAuthStore();
 
 const sidebarCollapsed = ref(false);
-const refreshingProfile = ref(false);
+const mobileMenuVisible = ref(false);
 
-const iconMap = {
+const iconMap: Record<NavIconName, unknown> = {
   HomeFilled,
-  OfficeBuilding,
+  Compass,
   Calendar,
   Tickets,
   Shop,
   Setting,
   User,
-} as const;
+};
 
-const visibleNavGroups = computed(() =>
-  navigationGroups
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) => {
-        if (!item.roles || item.roles.length === 0) {
-          return true;
-        }
-        return authStore.hasRole(item.roles);
-      }),
-    }))
-    .filter((group) => group.items.length > 0),
+const isMerchantWorkspace = computed(() => route.path.startsWith('/merchant'));
+const isAdminWorkspace = computed(() => route.path.startsWith('/admin'));
+const isWorkspaceMode = computed(() => isMerchantWorkspace.value || isAdminWorkspace.value);
+
+const workspaceTitle = computed(() =>
+  isAdminWorkspace.value ? '平台管理后台' : '商家工作台',
 );
 
-const currentPageTitle = computed(() => route.meta.title || '系统首页');
+const workspaceNavItems = computed<NavItemConfig[]>(() => {
+  const source = isAdminWorkspace.value ? adminNavItems : merchantNavItems;
+  return source.filter((item) => !item.roles || authStore.hasRole(item.roles));
+});
 
-const displayName = computed(() => authStore.user?.nickname || '已登录用户');
+const hasMerchantRole = computed(() => authStore.hasRole(['MERCHANT']));
+const hasAdminRole = computed(() => authStore.hasRole(['PLATFORM_ADMIN']));
 
-const displayInitial = computed(() => Array.from(displayName.value)[0] || 'U');
+const currentPageTitle = computed(() => route.meta.title || '星动场');
+const displayName = computed(() => authStore.user?.nickname || '运动会员');
+const displayInitial = computed(() => Array.from(displayName.value)[0] || '星');
 
 function matchesNavPath(itemPath: string, currentPath: string): boolean {
   return currentPath === itemPath || currentPath.startsWith(`${itemPath}/`);
 }
 
-function isItemActive(item: NavItemConfig): boolean {
+function isItemActive(item: NavItemConfig, list: NavItemConfig[]): boolean {
   if (!matchesNavPath(item.path, route.path)) {
     return false;
   }
-  const hasMoreSpecificSibling = visibleNavGroups.value
-    .flatMap((group) => group.items)
-    .some(
-      (other) =>
-        other.path !== item.path &&
-        other.path.length > item.path.length &&
-        matchesNavPath(other.path, route.path),
-    );
+  const hasMoreSpecificSibling = list.some(
+    (other) =>
+      other.path !== item.path &&
+      other.path.length > item.path.length &&
+      matchesNavPath(other.path, route.path),
+  );
   return !hasMoreSpecificSibling;
 }
 
-function handleNavClick(item: NavItemConfig): void {
-  if (item.status === 'planned') {
-    ElMessage.info(`「${item.label}」模块将在后续阶段上线`);
-    return;
-  }
-  if (route.path !== item.path) {
-    router.push(item.path);
-  }
-}
-
-async function handleRefreshProfile(): Promise<void> {
-  if (refreshingProfile.value) {
-    return;
-  }
-  refreshingProfile.value = true;
-  try {
-    await authStore.fetchCurrentUser();
-    ElMessage.success('已同步最新用户资料');
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '同步用户资料失败');
-  } finally {
-    refreshingProfile.value = false;
+function navigateTo(path: string): void {
+  mobileMenuVisible.value = false;
+  if (route.path !== path) {
+    void router.push(path);
   }
 }
 
 async function handleLogout(): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      '退出后将结束当前设备的登录状态，不影响其他已登录设备。是否确认退出？',
+      '退出后将结束当前设备的登录状态，是否确认退出？',
       '退出登录',
       {
         confirmButtonText: '确认退出',
@@ -122,7 +109,6 @@ async function handleLogout(): Promise<void> {
     ElMessage.success('已安全退出登录');
     await router.replace({ name: 'login' });
   } catch (error) {
-    // 遵循后端 Fail-Closed 原则：若 503 或网络失败导致服务端未能撤销会话，不伪造退出成功
     ElMessage.error(
       isApiRequestError(error) ? error.message : '退出失败，请检查服务状态后重试',
     );
@@ -130,8 +116,14 @@ async function handleLogout(): Promise<void> {
 }
 
 function handleUserCommand(command: string): void {
-  if (command === 'refresh') {
-    void handleRefreshProfile();
+  if (command === 'profile') {
+    navigateTo('/profile');
+  } else if (command === 'merchant') {
+    navigateTo('/merchant');
+  } else if (command === 'admin') {
+    navigateTo('/admin');
+  } else if (command === 'consumer') {
+    navigateTo('/dashboard');
   } else if (command === 'logout') {
     void handleLogout();
   }
@@ -139,45 +131,198 @@ function handleUserCommand(command: string): void {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'is-collapsed': sidebarCollapsed }">
-    <aside class="app-sidebar">
+  <!-- 消费端布局：纯白吸顶导航栏 + 现代宽屏画布 -->
+  <div v-if="!isWorkspaceMode" class="consumer-shell">
+    <header class="consumer-header">
+      <div class="consumer-header-inner">
+        <div class="header-left">
+          <button
+            type="button"
+            class="mobile-menu-trigger"
+            aria-label="打开导航菜单"
+            @click="mobileMenuVisible = true"
+          >
+            <el-icon><Menu /></el-icon>
+          </button>
+
+          <button type="button" class="brand-link" @click="navigateTo('/dashboard')">
+            <BrandLogo theme="light" />
+          </button>
+
+          <nav class="consumer-nav" aria-label="主导航">
+            <button
+              v-for="item in consumerNavItems"
+              :key="item.id"
+              type="button"
+              class="consumer-nav-item"
+              :class="{ 'is-active': isItemActive(item, consumerNavItems) }"
+              @click="navigateTo(item.path)"
+            >
+              <span>{{ item.label }}</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="header-right">
+          <div v-if="hasMerchantRole || hasAdminRole" class="workspace-switchers">
+            <button
+              v-if="hasMerchantRole"
+              type="button"
+              class="workspace-pill"
+              @click="navigateTo('/merchant')"
+            >
+              <el-icon><Shop /></el-icon>
+              <span>商家工作台</span>
+            </button>
+            <button
+              v-if="hasAdminRole"
+              type="button"
+              class="workspace-pill is-admin"
+              @click="navigateTo('/admin')"
+            >
+              <el-icon><Setting /></el-icon>
+              <span>平台管理</span>
+            </button>
+          </div>
+
+          <el-dropdown trigger="click" @command="handleUserCommand">
+            <button type="button" class="user-trigger">
+              <span class="user-avatar">{{ displayInitial }}</span>
+              <span class="user-name">{{ displayName }}</span>
+              <el-icon class="trigger-arrow"><ArrowDown /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="profile">
+                  <el-icon><User /></el-icon>
+                  <span>个人中心</span>
+                </el-dropdown-item>
+                <el-dropdown-item v-if="hasMerchantRole" command="merchant">
+                  <el-icon><Shop /></el-icon>
+                  <span>进入商家工作台</span>
+                </el-dropdown-item>
+                <el-dropdown-item v-if="hasAdminRole" command="admin">
+                  <el-icon><Setting /></el-icon>
+                  <span>进入平台管理</span>
+                </el-dropdown-item>
+                <el-dropdown-item divided command="logout" :disabled="authStore.loggingOut">
+                  <el-icon><SwitchButton /></el-icon>
+                  <span>退出登录</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+      </div>
+    </header>
+
+    <main class="consumer-main">
+      <div class="consumer-container">
+        <router-view />
+      </div>
+    </main>
+
+    <el-drawer
+      v-model="mobileMenuVisible"
+      direction="ltr"
+      size="260px"
+      :with-header="false"
+    >
+      <div class="mobile-drawer">
+        <div class="mobile-drawer-head">
+          <BrandLogo theme="light" />
+        </div>
+        <div class="mobile-drawer-nav">
+          <button
+            v-for="item in consumerNavItems"
+            :key="item.id"
+            type="button"
+            class="mobile-nav-btn"
+            :class="{ 'is-active': isItemActive(item, consumerNavItems) }"
+            @click="navigateTo(item.path)"
+          >
+            <el-icon><component :is="iconMap[item.icon]" /></el-icon>
+            <span>{{ item.label }}</span>
+          </button>
+          <button
+            type="button"
+            class="mobile-nav-btn"
+            :class="{ 'is-active': route.path === '/profile' }"
+            @click="navigateTo('/profile')"
+          >
+            <el-icon><User /></el-icon>
+            <span>个人中心</span>
+          </button>
+        </div>
+        <div v-if="hasMerchantRole || hasAdminRole" class="mobile-drawer-workspaces">
+          <div class="mobile-section-label">角色工作台</div>
+          <button
+            v-if="hasMerchantRole"
+            type="button"
+            class="mobile-nav-btn"
+            @click="navigateTo('/merchant')"
+          >
+            <el-icon><Shop /></el-icon>
+            <span>商家工作台</span>
+          </button>
+          <button
+            v-if="hasAdminRole"
+            type="button"
+            class="mobile-nav-btn"
+            @click="navigateTo('/admin')"
+          >
+            <el-icon><Setting /></el-icon>
+            <span>平台管理后台</span>
+          </button>
+        </div>
+      </div>
+    </el-drawer>
+  </div>
+
+  <!-- 商家 / 平台运营工作台布局：炭曜深黑专业侧边栏 -->
+  <div v-else class="workspace-shell" :class="{ 'is-collapsed': sidebarCollapsed }">
+    <aside class="workspace-sidebar">
       <div class="sidebar-brand">
         <BrandLogo theme="dark" :collapsed="sidebarCollapsed" />
       </div>
 
-      <nav class="sidebar-nav" aria-label="主导航">
-        <div v-for="group in visibleNavGroups" :key="group.groupLabel" class="nav-group">
-          <div v-if="!sidebarCollapsed" class="nav-group-title">{{ group.groupLabel }}</div>
-          <button
-            v-for="item in group.items"
-            :key="item.id"
-            type="button"
-            class="nav-item"
-            :class="{
-              'is-active': isItemActive(item),
-              'is-planned': item.status === 'planned',
-            }"
-            :title="sidebarCollapsed ? item.label : undefined"
-            @click="handleNavClick(item)"
-          >
-            <el-icon class="nav-icon">
-              <component :is="iconMap[item.icon]" />
-            </el-icon>
-            <span v-if="!sidebarCollapsed" class="nav-label">{{ item.label }}</span>
-            <span v-if="!sidebarCollapsed && item.status === 'planned'" class="nav-badge">
-              规划中
-            </span>
-          </button>
-        </div>
+      <div v-if="!sidebarCollapsed" class="workspace-role-chip">
+        <span class="role-dot" :class="{ 'is-admin': isAdminWorkspace }" />
+        <span>{{ workspaceTitle }}</span>
+      </div>
+
+      <nav class="sidebar-nav" :aria-label="workspaceTitle">
+        <button
+          v-for="item in workspaceNavItems"
+          :key="item.id"
+          type="button"
+          class="nav-item"
+          :class="{ 'is-active': isItemActive(item, workspaceNavItems) }"
+          :title="sidebarCollapsed ? item.label : undefined"
+          @click="navigateTo(item.path)"
+        >
+          <el-icon class="nav-icon">
+            <component :is="iconMap[item.icon]" />
+          </el-icon>
+          <span v-if="!sidebarCollapsed" class="nav-label">{{ item.label }}</span>
+        </button>
       </nav>
 
-      <div v-if="!sidebarCollapsed" class="sidebar-footer">
-        <span class="mono-text">Sports Venue Platform v1.0</span>
+      <div class="sidebar-bottom">
+        <button
+          type="button"
+          class="back-consumer-btn"
+          :title="sidebarCollapsed ? '返回星动场首页' : undefined"
+          @click="navigateTo('/dashboard')"
+        >
+          <el-icon><Back /></el-icon>
+          <span v-if="!sidebarCollapsed">返回星动场</span>
+        </button>
       </div>
     </aside>
 
-    <div class="app-workspace">
-      <header class="app-topbar">
+    <div class="workspace-body">
+      <header class="workspace-topbar">
         <div class="topbar-left">
           <button
             type="button"
@@ -190,32 +335,42 @@ function handleUserCommand(command: string): void {
               <Fold v-else />
             </el-icon>
           </button>
-          <div class="breadcrumb-title">
+          <div class="topbar-title-group">
+            <span class="workspace-tag">{{ workspaceTitle }}</span>
+            <span class="topbar-sep">/</span>
             <span class="page-title">{{ currentPageTitle }}</span>
           </div>
         </div>
 
         <div class="topbar-right">
+          <button
+            type="button"
+            class="workspace-pill"
+            @click="navigateTo('/venues')"
+          >
+            <el-icon><Compass /></el-icon>
+            <span>去逛场馆</span>
+          </button>
+
           <el-dropdown trigger="click" @command="handleUserCommand">
             <button type="button" class="user-trigger">
               <span class="user-avatar">{{ displayInitial }}</span>
-              <span class="user-meta">
-                <span class="user-name">{{ displayName }}</span>
-                <span v-if="authStore.user?.phone" class="user-phone mono-text">
-                  {{ authStore.user.phone }}
-                </span>
-              </span>
+              <span class="user-name">{{ displayName }}</span>
               <el-icon class="trigger-arrow"><ArrowDown /></el-icon>
             </button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="refresh" :disabled="refreshingProfile">
-                  <el-icon><Refresh /></el-icon>
-                  <span>同步用户资料</span>
+                <el-dropdown-item command="consumer">
+                  <el-icon><HomeFilled /></el-icon>
+                  <span>返回星动场首页</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="profile">
+                  <el-icon><User /></el-icon>
+                  <span>个人中心</span>
                 </el-dropdown-item>
                 <el-dropdown-item divided command="logout" :disabled="authStore.loggingOut">
                   <el-icon><SwitchButton /></el-icon>
-                  <span>退出当前会话</span>
+                  <span>退出登录</span>
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -223,8 +378,8 @@ function handleUserCommand(command: string): void {
         </div>
       </header>
 
-      <main class="app-content">
-        <div class="content-inner">
+      <main class="workspace-content">
+        <div class="workspace-inner">
           <router-view />
         </div>
       </main>
@@ -233,18 +388,252 @@ function handleUserCommand(command: string): void {
 </template>
 
 <style scoped>
-.app-shell {
+/* ===== 消费端布局 ===== */
+.consumer-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--svp-bg-page);
+}
+
+.consumer-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: 64px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--svp-border);
+}
+
+.consumer-header-inner {
+  max-width: 1240px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.brand-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.mobile-menu-trigger {
+  display: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--svp-radius-md);
+  border: 1px solid var(--svp-border);
+  background: var(--svp-bg-card);
+  color: var(--svp-text-primary);
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 18px;
+}
+
+.consumer-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.consumer-nav-item {
+  border: 0;
+  background: transparent;
+  color: var(--svp-text-secondary);
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 500;
+  padding: 8px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.consumer-nav-item:hover {
+  color: var(--svp-ink);
+  background-color: var(--svp-bg-subtle);
+}
+
+.consumer-nav-item.is-active {
+  color: var(--svp-ink);
+  font-weight: 600;
+  background-color: var(--svp-primary-soft);
+  color: var(--svp-primary-hover);
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.workspace-switchers {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--svp-border);
+  background-color: var(--svp-bg-card);
+  color: var(--svp-text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.workspace-pill:hover {
+  border-color: var(--svp-primary);
+  color: var(--svp-primary-hover);
+  background-color: var(--svp-primary-soft);
+}
+
+.workspace-pill.is-admin:hover {
+  border-color: var(--svp-ink);
+  color: var(--svp-ink);
+  background-color: var(--svp-bg-subtle);
+}
+
+.consumer-main {
+  flex: 1;
+  padding: 28px 24px 48px;
+}
+
+.consumer-container {
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+/* ===== 公共用户下拉触发器 ===== */
+.user-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--svp-border);
+  background: var(--svp-bg-card);
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.user-trigger:hover {
+  border-color: var(--svp-border-strong);
+  background-color: var(--svp-bg-subtle);
+}
+
+.user-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background-color: var(--svp-ink);
+  color: var(--svp-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.user-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--svp-text-primary);
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trigger-arrow {
+  font-size: 12px;
+  color: var(--svp-text-muted);
+}
+
+/* ===== 移动端抽屉 ===== */
+.mobile-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 8px 4px;
+}
+
+.mobile-drawer-head {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--svp-border);
+}
+
+.mobile-drawer-nav,
+.mobile-drawer-workspaces {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobile-section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--svp-text-muted);
+  padding: 4px 10px;
+}
+
+.mobile-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--svp-radius-md);
+  background: transparent;
+  color: var(--svp-text-secondary);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mobile-nav-btn.is-active {
+  background: var(--svp-primary-soft);
+  color: var(--svp-primary-hover);
+  font-weight: 600;
+}
+
+/* ===== 运营工作台布局 ===== */
+.workspace-shell {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 236px 1fr;
+  grid-template-columns: 232px 1fr;
   transition: grid-template-columns 0.18s ease;
 }
 
-.app-shell.is-collapsed {
+.workspace-shell.is-collapsed {
   grid-template-columns: 68px 1fr;
 }
 
-.app-sidebar {
+.workspace-sidebar {
   background-color: var(--svp-bg-sidebar);
   color: var(--svp-text-sidebar);
   border-right: 1px solid var(--svp-sidebar-border);
@@ -256,8 +645,8 @@ function handleUserCommand(command: string): void {
 }
 
 .sidebar-brand {
-  height: 56px;
-  padding: 0 16px;
+  height: 64px;
+  padding: 0 18px;
   display: flex;
   align-items: center;
   border-bottom: 1px solid var(--svp-sidebar-border);
@@ -268,33 +657,44 @@ function handleUserCommand(command: string): void {
   padding: 0;
 }
 
+.workspace-role-chip {
+  margin: 16px 14px 4px;
+  padding: 8px 12px;
+  border-radius: var(--svp-radius-md);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.role-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: var(--svp-primary);
+}
+
+.role-dot.is-admin {
+  background-color: var(--svp-energy);
+}
+
 .sidebar-nav {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.nav-group {
+  padding: 14px 10px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.nav-group-title {
-  padding: 0 10px 6px;
-  font-size: 11px;
-  font-weight: 600;
-  color: #64748b;
-  letter-spacing: 0.04em;
-}
-
 .nav-item {
   width: 100%;
-  height: 38px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--svp-radius-md);
   background: transparent;
@@ -319,13 +719,9 @@ function handleUserCommand(command: string): void {
 }
 
 .nav-item.is-active {
-  background-color: var(--svp-bg-sidebar-active);
+  background-color: var(--svp-primary);
   color: #ffffff;
-  font-weight: 500;
-}
-
-.nav-item.is-planned {
-  color: #94a3b8;
+  font-weight: 600;
 }
 
 .nav-icon {
@@ -341,30 +737,44 @@ function handleUserCommand(command: string): void {
   text-overflow: ellipsis;
 }
 
-.nav-badge {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: var(--svp-radius-sm);
-  background-color: rgba(148, 163, 184, 0.12);
-  color: #94a3b8;
-}
-
-.sidebar-footer {
-  padding: 12px 16px;
+.sidebar-bottom {
+  padding: 14px 10px;
   border-top: 1px solid var(--svp-sidebar-border);
-  font-size: 11.5px;
-  color: #64748b;
 }
 
-.app-workspace {
+.back-consumer-btn {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--svp-radius-md);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.back-consumer-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.workspace-body {
   display: flex;
   flex-direction: column;
   min-width: 0;
   background-color: var(--svp-bg-page);
 }
 
-.app-topbar {
-  height: 56px;
+.workspace-topbar {
+  height: 64px;
   padding: 0 24px;
   background-color: var(--svp-bg-card);
   border-bottom: 1px solid var(--svp-border);
@@ -383,8 +793,8 @@ function handleUserCommand(command: string): void {
 }
 
 .collapse-btn {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--svp-radius-md);
   border: 1px solid var(--svp-border);
   background-color: var(--svp-bg-card);
@@ -401,91 +811,78 @@ function handleUserCommand(command: string): void {
   color: var(--svp-text-primary);
 }
 
+.topbar-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-tag {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--svp-text-muted);
+}
+
+.topbar-sep {
+  color: var(--svp-border-strong);
+}
+
 .page-title {
   font-size: 15px;
   font-weight: 600;
   color: var(--svp-text-primary);
 }
 
-.user-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 4px 10px 4px 6px;
-  border-radius: var(--svp-radius-md);
-  border: 1px solid transparent;
-  background: transparent;
-  cursor: pointer;
-  font-family: inherit;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.user-trigger:hover {
-  background-color: var(--svp-bg-subtle);
-  border-color: var(--svp-border);
-}
-
-.user-avatar {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--svp-radius-md);
-  background-color: var(--svp-primary);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.user-meta {
+.topbar-right {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  line-height: 1.2;
+  align-items: center;
+  gap: 12px;
 }
 
-.user-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--svp-text-primary);
-}
-
-.user-phone {
-  font-size: 11px;
-  color: var(--svp-text-muted);
-}
-
-.trigger-arrow {
-  font-size: 12px;
-  color: var(--svp-text-muted);
-}
-
-.app-content {
+.workspace-content {
   flex: 1;
   padding: 24px;
 }
 
-.content-inner {
-  max-width: 1160px;
+.workspace-inner {
+  max-width: 1200px;
   margin: 0 auto;
 }
 
-@media (max-width: 768px) {
-  .app-shell,
-  .app-shell.is-collapsed {
-    grid-template-columns: 64px 1fr;
+@media (max-width: 860px) {
+  .consumer-nav,
+  .workspace-switchers {
+    display: none;
   }
 
-  .app-topbar {
+  .mobile-menu-trigger {
+    display: inline-flex;
+  }
+
+  .consumer-header-inner {
     padding: 0 16px;
   }
 
-  .app-content {
+  .consumer-main {
+    padding: 18px 16px 36px;
+  }
+
+  .workspace-shell,
+  .workspace-shell.is-collapsed {
+    grid-template-columns: 64px 1fr;
+  }
+
+  .workspace-topbar {
+    padding: 0 16px;
+  }
+
+  .workspace-content {
     padding: 16px;
   }
 
-  .user-meta {
+  .user-name,
+  .workspace-tag,
+  .topbar-sep {
     display: none;
   }
 }

@@ -69,6 +69,14 @@ public final class OrderRequestHashSupport {
         return sha256(raw);
     }
 
+    public static byte[] hashRefundOrderRequest(Long orderId, Long bookingId, Long userId) {
+        String raw = "REFUND|"
+                + orderId + '|'
+                + bookingId + '|'
+                + userId;
+        return sha256(raw);
+    }
+
     public static byte[] sha256(String raw) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");

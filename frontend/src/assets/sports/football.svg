@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0C1420"/>
+      <stop offset="100%" stop-color="#112233"/>
+    </linearGradient>
+    <linearGradient id="turf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0E6B47"/>
+      <stop offset="50%" stop-color="#0A8556"/>
+      <stop offset="100%" stop-color="#065337"/>
+    </linearGradient>
+    <radialGradient id="glowL" cx="0.22" cy="0.18" r="0.55">
+      <stop offset="0%" stop-color="#7CFFCB" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#7CFFCB" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowR" cx="0.78" cy="0.18" r="0.55">
+      <stop offset="0%" stop-color="#7CFFCB" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#7CFFCB" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#sky)"/>
+  <rect width="800" height="500" fill="url(#glowL)"/>
+  <rect width="800" height="500" fill="url(#glowR)"/>
+  <path d="M-40 500 L140 165 L660 165 L840 500 Z" fill="url(#turf)"/>
+  <path d="M140 165 L660 165 L840 500 L-40 500 Z" stroke="#E8FFF5" stroke-opacity="0.7" stroke-width="3"/>
+  <path d="M68 308 L732 308" stroke="#E8FFF5" stroke-opacity="0.65" stroke-width="3"/>
+  <ellipse cx="400" cy="308" rx="92" ry="44" stroke="#E8FFF5" stroke-opacity="0.65" stroke-width="3"/>
+  <circle cx="400" cy="308" r="5" fill="#E8FFF5" fill-opacity="0.8"/>
+  <path d="M270 165 L245 232 L555 232 L530 165" stroke="#E8FFF5" stroke-opacity="0.65" stroke-width="3"/>
+  <path d="M210 500 L255 398 L545 398 L590 500" stroke="#E8FFF5" stroke-opacity="0.65" stroke-width="3"/>
+  <path d="M335 165 V122 H465 V165" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="3"/>
+  <circle cx="176" cy="76" r="14" fill="#B5FFE2" fill-opacity="0.7"/>
+  <circle cx="624" cy="76" r="14" fill="#B5FFE2" fill-opacity="0.7"/>
+  <rect x="160" y="64" width="32" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.9"/>
+  <rect x="608" y="64" width="32" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.9"/>
+</svg>

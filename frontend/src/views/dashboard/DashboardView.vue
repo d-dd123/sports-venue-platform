@@ -1,83 +1,115 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import {
+  ArrowRight,
   Calendar,
-  CircleCheckFilled,
-  CopyDocument,
-  EditPen,
-  OfficeBuilding,
-  Refresh,
+  Location,
+  Search,
   Setting,
   Shop,
-  SwitchButton,
   Tickets,
-  User,
-  WarningFilled,
 } from '@element-plus/icons-vue';
+import { bookingApi } from '@/api/booking';
 import { merchantApi } from '@/api/merchant';
-import ChangePasswordDialog from '@/components/account/ChangePasswordDialog.vue';
-import ChangePhoneDialog from '@/components/account/ChangePhoneDialog.vue';
-import EditNicknameDialog from '@/components/account/EditNicknameDialog.vue';
+import { venueApi } from '@/api/venue';
 import MerchantApplicationDialog from '@/components/merchant/MerchantApplicationDialog.vue';
-import { navigationGroups } from '@/config/navigation';
 import { useAuthStore } from '@/stores/auth';
 import { isApiRequestError } from '@/types/api';
-import type { RoleCode, UserProfile } from '@/types/auth';
+import {
+  BOOKING_STATUS_META,
+  type BookingSummary,
+} from '@/types/booking';
+import { formatCourtDisplayName } from '@/types/court';
 import type { MerchantApplication } from '@/types/merchant';
+import {
+  SPORT_TYPE_LABEL_MAP,
+  SPORT_TYPE_OPTIONS,
+  type SportType,
+  type VenueSummary,
+} from '@/types/venue';
+import { HERO_ARENA_IMAGE, getVenueCoverImage } from '@/utils/sportMedia';
+import { formatConsumerPrice } from '@/utils/venueBookingView';
 
 const router = useRouter();
 const authStore = useAuthStore();
 
-const reloading = ref(false);
-const nicknameDialogVisible = ref(false);
-const phoneDialogVisible = ref(false);
-const passwordDialogVisible = ref(false);
+const searchKeyword = ref('');
+const loadingVenues = ref(false);
+const featuredVenues = ref<VenueSummary[]>([]);
+const upcomingBookings = ref<BookingSummary[]>([]);
+
 const merchantDialogVisible = ref(false);
 const myMerchantApplication = ref<MerchantApplication | null>(null);
+
+const isMerchant = computed(() => authStore.hasRole(['MERCHANT']));
+const isAdmin = computed(() => authStore.hasRole(['PLATFORM_ADMIN']));
 const canShowMerchantEntry = computed(
-  () => Boolean(authStore.user) && !authStore.hasRole(['MERCHANT', 'PLATFORM_ADMIN']),
+  () => Boolean(authStore.user) && !isMerchant.value && !isAdmin.value,
 );
 
-const roleLabels: Record<RoleCode, string> = {
-  USER: '普通用户',
-  MERCHANT: '商家',
-  PLATFORM_ADMIN: '平台管理员',
-};
-
-const iconMap = {
-  HomeFilled: OfficeBuilding,
-  OfficeBuilding,
-  Calendar,
-  Tickets,
-  Shop,
-  Setting,
-  User,
-} as const;
-
-const plannedModules = computed(() =>
-  navigationGroups
-    .flatMap((group) => group.items)
-    .filter((item) => item.status === 'planned' && authStore.hasRole(item.roles)),
+const activeBookings = computed(() =>
+  upcomingBookings.value
+    .filter((item) =>
+      ['PENDING_PAYMENT', 'ORDER_PENDING', 'CONFIRMING', 'CONFIRMED'].includes(item.bookingStatus),
+    )
+    .slice(0, 2),
 );
 
-async function copyUserId(): Promise<void> {
-  const userId = authStore.user?.userId;
-  if (!userId) {
+function formatLocation(venue: VenueSummary): string {
+  return [venue.city, venue.district].filter(Boolean).join(' · ') || venue.province;
+}
+
+function goSearchVenues(sportType?: SportType): void {
+  const query: Record<string, string> = {};
+  if (searchKeyword.value.trim()) {
+    query.keyword = searchKeyword.value.trim();
+  }
+  if (sportType) {
+    query.sportType = sportType;
+  }
+  void router.push({ name: 'venues', query });
+}
+
+function goToVenueDetail(venueId: string): void {
+  void router.push({ name: 'venue-detail', params: { venueId } });
+}
+
+function goToBookingAction(booking: BookingSummary): void {
+  if (booking.bookingStatus === 'PENDING_PAYMENT' && booking.orderId) {
+    void router.push({ name: 'order-detail', params: { orderId: booking.orderId } });
     return;
   }
+  void router.push({ name: 'bookings' });
+}
+
+async function loadHomeData(): Promise<void> {
+  loadingVenues.value = true;
   try {
-    await navigator.clipboard.writeText(userId);
-    ElMessage.success('已复制用户 ID');
-  } catch {
-    ElMessage.warning('浏览器未授权剪贴板写入');
+    const [venueRes, bookingRes] = await Promise.allSettled([
+      venueApi.listPublicVenues({ page: 1, pageSize: 6 }),
+      bookingApi.listMyBookings({ page: 1, pageSize: 5 }),
+    ]);
+
+    if (venueRes.status === 'fulfilled') {
+      featuredVenues.value = venueRes.value.items;
+    } else {
+      ElMessage.error(
+        isApiRequestError(venueRes.reason) ? venueRes.reason.message : '加载推荐场馆失败',
+      );
+    }
+
+    if (bookingRes.status === 'fulfilled') {
+      upcomingBookings.value = bookingRes.value.items;
+    }
+  } finally {
+    loadingVenues.value = false;
   }
 }
 
 async function loadMyMerchantApplication(): Promise<void> {
   if (!canShowMerchantEntry.value) {
-    myMerchantApplication.value = null;
     return;
   }
   try {
@@ -89,354 +121,272 @@ async function loadMyMerchantApplication(): Promise<void> {
   }
 }
 
-async function handleReloadUser(): Promise<void> {
-  if (reloading.value) {
-    return;
-  }
-  reloading.value = true;
-  try {
-    await authStore.fetchCurrentUser();
-    await loadMyMerchantApplication();
-    ElMessage.success('个人资料已更新');
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '加载个人资料失败');
-  } finally {
-    reloading.value = false;
-  }
-}
-
 function handleMerchantApplicationSuccess(application: MerchantApplication): void {
   myMerchantApplication.value = application;
-  ElMessage.success('商家入驻申请已提交，请等待平台审核');
+  ElMessage.success('入驻申请已提交，请等待平台审核');
 }
 
 onMounted(() => {
+  void loadHomeData();
   void loadMyMerchantApplication();
 });
-
-function handleNicknameUpdated(): void {
-  ElMessage.success('昵称已更新');
-}
-
-async function handlePhoneChanged(result: {
-  profile: UserProfile;
-  phoneChanged: boolean;
-  reloggedIn: boolean;
-}): Promise<void> {
-  if (result.phoneChanged && result.reloggedIn) {
-    ElMessage.success(`手机号已更换为 ${result.profile.phone}，并已自动重新登录`);
-    return;
-  }
-  if (result.phoneChanged) {
-    ElMessage.warning(`手机号已更换为 ${result.profile.phone}，自动重新登录失败，请使用新手机号手动登录`);
-    await router.replace({ name: 'login' });
-    return;
-  }
-  ElMessage.info('当前已绑定该手机号，无需重复更换');
-}
-
-async function handlePasswordChanged(): Promise<void> {
-  ElMessage.success('密码修改成功，请使用新密码重新登录');
-  await router.replace({ name: 'login' });
-}
-
-async function handleLogout(): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      '退出后将结束当前设备的登录状态，不影响其他已登录设备。是否确认退出？',
-      '退出登录',
-      {
-        confirmButtonText: '确认退出',
-        cancelButtonText: '取消',
-        type: 'warning',
-      },
-    );
-  } catch {
-    return;
-  }
-
-  try {
-    await authStore.logout();
-    ElMessage.success('已安全退出登录');
-    await router.replace({ name: 'login' });
-  } catch (error) {
-    ElMessage.error(
-      isApiRequestError(error) ? error.message : '退出登录失败，请稍后重试',
-    );
-  }
-}
 </script>
 
 <template>
-  <div class="dashboard-page">
-    <!-- 若启动恢复资料时遇到 503 或网络错误，保留会话并给出重试入口 -->
-    <div v-if="authStore.bootstrapError && !authStore.user" class="svp-card error-card">
-      <div class="error-card-main">
-        <el-icon class="error-icon"><WarningFilled /></el-icon>
-        <div>
-          <div class="error-title">暂时无法加载个人资料</div>
-          <div class="error-desc">{{ authStore.bootstrapError }}</div>
-        </div>
-      </div>
-      <div class="error-actions">
-        <el-button type="primary" :loading="reloading" :icon="Refresh" @click="handleReloadUser">
-          重新加载
-        </el-button>
-        <el-button :loading="authStore.loggingOut" @click="handleLogout">返回登录</el-button>
-      </div>
-    </div>
+  <div class="home-page">
+    <!-- 1. 运动视觉 Hero 与快捷检索 -->
+    <section class="hero-banner">
+      <img :src="HERO_ARENA_IMAGE" alt="" class="hero-bg-img" aria-hidden="true" />
+      <div class="hero-overlay" aria-hidden="true" />
 
-    <template v-if="authStore.user">
-      <!-- 顶部身份概览条 -->
-      <section class="svp-card overview-banner">
-        <div class="overview-main">
-          <div class="overview-avatar">
-            {{ Array.from(authStore.user.nickname)[0] || 'U' }}
-          </div>
-          <div class="overview-info">
-            <div class="overview-title-row">
-              <h1 class="overview-name">{{ authStore.user.nickname }}</h1>
-              <el-tag
-                size="small"
-                :type="authStore.user.accountStatus === 'ACTIVE' ? 'success' : 'danger'"
-                effect="light"
-              >
-                {{ authStore.user.accountStatus === 'ACTIVE' ? '账号正常' : '账号已停用' }}
-              </el-tag>
-            </div>
-            <div class="overview-sub-row">
-              <span class="mono-text">账号 ID: {{ authStore.user.userId }}</span>
-              <span class="dot-sep">·</span>
-              <span class="mono-text">绑定手机: {{ authStore.user.phone }}</span>
-            </div>
-          </div>
+      <div class="hero-content">
+        <div class="hero-kicker">
+          <span class="kicker-dot" />
+          <span>欢迎回来，{{ authStore.user?.nickname || '运动伙伴' }}</span>
         </div>
+        <h1 class="hero-title">选一座好场，即刻开练</h1>
+        <p class="hero-subtitle">
+          实时查看附近运动场馆空位与价格，按小时在线锁场，让每一次上场都更专注。
+        </p>
 
-        <div class="overview-actions">
-          <el-button :loading="reloading" :icon="Refresh" @click="handleReloadUser">
-            刷新资料
-          </el-button>
+        <div class="hero-search-row">
+          <el-input
+            v-model="searchKeyword"
+            size="large"
+            clearable
+            placeholder="搜索你想去的场馆名称，例如：奥体、羽毛球馆..."
+            :prefix-icon="Search"
+            class="hero-search-input"
+            @keyup.enter="goSearchVenues()"
+          />
           <el-button
-            type="danger"
-            plain
-            :loading="authStore.loggingOut"
-            :icon="SwitchButton"
-            @click="handleLogout"
+            type="primary"
+            size="large"
+            class="hero-search-btn"
+            @click="goSearchVenues()"
           >
-            退出登录
+            寻找场馆
           </el-button>
         </div>
-      </section>
 
-      <!-- 核心信息两栏网格 -->
-      <div class="info-grid">
-        <section class="svp-card panel-card">
-          <div class="panel-header">
-            <div>
-              <h2 class="panel-title">个人资料</h2>
-              <p class="panel-subtitle">当前登录账号的基础档案信息</p>
-            </div>
-          </div>
+        <div class="hero-sport-pills">
+          <button
+            v-for="opt in SPORT_TYPE_OPTIONS"
+            :key="opt.value"
+            type="button"
+            class="hero-sport-pill"
+            @click="goSearchVenues(opt.value)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
+    </section>
 
-          <el-descriptions :column="1" border class="profile-descriptions">
-            <el-descriptions-item label="用户 ID">
-              <div class="value-action-cell">
-                <span class="mono-text">{{ authStore.user.userId }}</span>
-                <el-button link type="primary" :icon="CopyDocument" @click="copyUserId">
-                  复制
-                </el-button>
-              </div>
-            </el-descriptions-item>
-
-            <el-descriptions-item label="当前昵称">
-              <div class="value-action-cell">
-                <span>{{ authStore.user.nickname }}</span>
-                <el-button
-                  link
-                  type="primary"
-                  :icon="EditPen"
-                  @click="nicknameDialogVisible = true"
-                >
-                  修改
-                </el-button>
-              </div>
-            </el-descriptions-item>
-
-            <el-descriptions-item label="登录手机号">
-              <span class="mono-text">{{ authStore.user.phone }}</span>
-            </el-descriptions-item>
-
-            <el-descriptions-item label="账号状态">
-              <span class="status-inline">
-                <el-icon class="status-ok-icon"><CircleCheckFilled /></el-icon>
-                <span>{{ authStore.user.accountStatus === 'ACTIVE' ? '正常' : '已停用' }}</span>
-              </span>
-            </el-descriptions-item>
-
-            <el-descriptions-item label="账号角色">
-              <div class="value-action-cell">
-                <div class="role-tags">
-                  <el-tag
-                    v-for="role in authStore.user.roles"
-                    :key="role"
-                    size="small"
-                    :type="role === 'PLATFORM_ADMIN' ? 'warning' : role === 'MERCHANT' ? 'success' : 'info'"
-                    effect="plain"
-                  >
-                    {{ roleLabels[role] ?? role }}
-                  </el-tag>
-                </div>
-
-                <div v-if="canShowMerchantEntry" class="merchant-entry">
-                  <el-tag
-                    v-if="myMerchantApplication?.merchantStatus === 'PENDING'"
-                    size="small"
-                    type="warning"
-                    effect="light"
-                  >
-                    入驻审核中
-                  </el-tag>
-                  <el-tag
-                    v-else-if="myMerchantApplication?.merchantStatus === 'REJECTED'"
-                    size="small"
-                    type="danger"
-                    effect="light"
-                  >
-                    申请已驳回
-                  </el-tag>
-                  <el-tag
-                    v-else-if="myMerchantApplication?.merchantStatus === 'ACTIVE'"
-                    size="small"
-                    type="success"
-                    effect="light"
-                  >
-                    已通过，请重登
-                  </el-tag>
-                  <el-tag
-                    v-else-if="myMerchantApplication?.merchantStatus === 'DISABLED'"
-                    size="small"
-                    type="danger"
-                    effect="light"
-                  >
-                    商家已停用
-                  </el-tag>
-
-                  <el-button
-                    link
-                    type="primary"
-                    :icon="Shop"
-                    @click="merchantDialogVisible = true"
-                  >
-                    {{
-                      !myMerchantApplication
-                        ? '申请成为商家'
-                        : myMerchantApplication.merchantStatus === 'REJECTED'
-                          ? '修改重提'
-                          : '查看进度'
-                    }}
-                  </el-button>
-                </div>
-              </div>
-            </el-descriptions-item>
-          </el-descriptions>
-        </section>
-
-        <section class="svp-card panel-card">
-          <div class="panel-header">
-            <div>
-              <h2 class="panel-title">账户安全</h2>
-              <p class="panel-subtitle">账号绑定信息与登录安全设置</p>
-            </div>
-          </div>
-
-          <div class="security-items">
-            <div class="security-row">
-              <div class="security-main">
-                <div class="security-label">绑定手机号</div>
-                <div class="security-desc">
-                  用于账号登录与身份验证（<span class="mono-text">{{ authStore.user.phone }}</span>）
-                </div>
-              </div>
-              <div class="security-actions">
-                <el-tag size="small" type="success" effect="plain">已绑定</el-tag>
-                <el-button size="small" @click="phoneDialogVisible = true">
-                  更换手机号
-                </el-button>
-              </div>
-            </div>
-
-            <div class="security-row">
-              <div class="security-main">
-                <div class="security-label">登录密码</div>
-                <div class="security-desc">支持使用手机号与登录密码验证访问系统</div>
-              </div>
-              <div class="security-actions">
-                <el-tag size="small" type="info" effect="plain">已设置</el-tag>
-                <el-button size="small" @click="passwordDialogVisible = true">
-                  修改密码
-                </el-button>
-              </div>
-            </div>
-
-            <div class="security-row">
-              <div class="security-main">
-                <div class="security-label">账号可用状态</div>
-                <div class="security-desc">当前账号处于正常启用状态，可使用预约与订单服务</div>
-              </div>
-              <el-tag
-                size="small"
-                :type="authStore.user.accountStatus === 'ACTIVE' ? 'success' : 'danger'"
-                effect="plain"
-              >
-                {{ authStore.user.accountStatus === 'ACTIVE' ? '正常可用' : '已停用' }}
-              </el-tag>
-            </div>
-          </div>
-        </section>
+    <!-- 2. 近期行程提醒（仅在有真实待支付/已确认预约时展示） -->
+    <section v-if="activeBookings.length > 0" class="trip-section">
+      <div class="section-head">
+        <div class="section-title-group">
+          <h2 class="section-title">近期运动行程</h2>
+          <span class="section-sub">及时确认待支付预约，到场即可开练</span>
+        </div>
+        <el-button link type="primary" @click="router.push({ name: 'bookings' })">
+          全部预约
+          <el-icon><ArrowRight /></el-icon>
+        </el-button>
       </div>
 
-      <!-- 后续业务工作区预留 -->
-      <section class="svp-card panel-card">
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">业务功能导航</h2>
-            <p class="panel-subtitle">
-              场馆发现、场地预约、订单管理与运营能力将按版本规划逐步开放
-            </p>
-          </div>
-        </div>
-
-        <div class="modules-grid">
-          <div v-for="mod in plannedModules" :key="mod.id" class="module-tile">
-            <div class="module-tile-top">
-              <div class="module-icon-wrap">
-                <el-icon><component :is="iconMap[mod.icon]" /></el-icon>
-              </div>
-              <el-tag size="small" type="info" effect="plain">后续接入</el-tag>
+      <div class="trip-grid">
+        <div
+          v-for="item in activeBookings"
+          :key="item.bookingId"
+          class="svp-surface-card trip-card"
+        >
+          <img
+            :src="getVenueCoverImage([item.sportTypeSnapshot])"
+            alt=""
+            class="trip-thumb"
+          />
+          <div class="trip-info">
+            <div class="trip-top">
+              <el-tag
+                size="small"
+                :type="BOOKING_STATUS_META[item.bookingStatus]?.type ?? 'info'"
+              >
+                {{ BOOKING_STATUS_META[item.bookingStatus]?.label ?? item.bookingStatus }}
+              </el-tag>
+              <span class="trip-date mono-text">
+                {{ item.businessDate }} · {{ item.slotCount }} 小时
+              </span>
             </div>
-            <div class="module-name">{{ mod.label }}</div>
-            <p class="module-desc">{{ mod.description }}</p>
+            <div class="trip-venue">{{ item.venueNameSnapshot }}</div>
+            <div class="trip-court">
+              {{ formatCourtDisplayName(item.sportTypeSnapshot, item.courtCodeSnapshot) }} ·
+              <span class="mono-text">{{ formatConsumerPrice(item.quotedTotalAmount) }}</span>
+            </div>
           </div>
+          <el-button
+            :type="item.bookingStatus === 'PENDING_PAYMENT' ? 'primary' : 'default'"
+            size="small"
+            class="trip-action-btn"
+            @click="goToBookingAction(item)"
+          >
+            {{ item.bookingStatus === 'PENDING_PAYMENT' ? '立即支付' : '查看行程' }}
+          </el-button>
         </div>
-      </section>
-    </template>
+      </div>
+    </section>
 
-    <EditNicknameDialog
-      v-model="nicknameDialogVisible"
-      :current-nickname="authStore.user?.nickname ?? ''"
-      @success="handleNicknameUpdated"
-    />
+    <!-- 3. 精选运动场馆（真实接口数据） -->
+    <section class="venues-section">
+      <div class="section-head">
+        <div class="section-title-group">
+          <h2 class="section-title">精选运动场馆</h2>
+          <span class="section-sub">挑选心仪运动空间，查看实时空闲时段</span>
+        </div>
+        <el-button link type="primary" @click="goSearchVenues()">
+          浏览全部场馆
+          <el-icon><ArrowRight /></el-icon>
+        </el-button>
+      </div>
 
-    <ChangePhoneDialog
-      v-model="phoneDialogVisible"
-      :current-phone="authStore.user?.phone ?? ''"
-      @success="handlePhoneChanged"
-    />
+      <div v-loading="loadingVenues" class="venues-grid-wrap">
+        <el-empty
+          v-if="!loadingVenues && featuredVenues.length === 0"
+          description="暂无已开放的场馆，请稍后再来看看"
+        />
 
-    <ChangePasswordDialog
-      v-model="passwordDialogVisible"
-      @success="handlePasswordChanged"
-    />
+        <div v-else class="venues-grid">
+          <article
+            v-for="venue in featuredVenues"
+            :key="venue.venueId"
+            class="svp-surface-card venue-card"
+            role="button"
+            tabindex="0"
+            @click="goToVenueDetail(venue.venueId)"
+            @keydown.enter.prevent="goToVenueDetail(venue.venueId)"
+          >
+            <div class="venue-cover-wrap">
+              <img
+                :src="getVenueCoverImage(venue.sportTypes)"
+                :alt="venue.venueName"
+                class="venue-cover-img"
+              />
+              <span
+                class="cover-status-badge"
+                :class="venue.venueStatus === 'OPEN' ? 'is-open' : 'is-paused'"
+              >
+                {{ venue.venueStatus === 'OPEN' ? '营业中' : '暂停营业' }}
+              </span>
+              <span class="cover-city-pill">
+                <el-icon><Location /></el-icon>
+                <span>{{ formatLocation(venue) }}</span>
+              </span>
+            </div>
+
+            <div class="venue-card-body">
+              <h3 class="venue-name">{{ venue.venueName }}</h3>
+              <div class="venue-sports-row">
+                <span
+                  v-for="sport in venue.sportTypes.slice(0, 3)"
+                  :key="sport"
+                  class="sport-chip"
+                >
+                  {{ SPORT_TYPE_LABEL_MAP[sport] ?? sport }}
+                </span>
+              </div>
+              <p class="venue-address">{{ venue.address }}</p>
+              <div class="venue-card-foot">
+                <span class="foot-hint">
+                  {{ venue.venueStatus === 'OPEN' ? '支持线上选场预约' : '暂不开放线上预约' }}
+                </span>
+                <span class="foot-cta">
+                  <span>{{ venue.venueStatus === 'OPEN' ? '立即预约' : '查看场馆' }}</span>
+                  <el-icon><ArrowRight /></el-icon>
+                </span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 快捷服务与合作入驻条 -->
+    <section class="quick-bar-section">
+      <div class="quick-links-grid">
+        <button type="button" class="svp-surface-card quick-entry" @click="router.push({ name: 'bookings' })">
+          <span class="entry-icon is-green"><el-icon><Calendar /></el-icon></span>
+          <span class="entry-text">
+            <strong>我的预约</strong>
+            <span>查看待支付及已确认场次安排</span>
+          </span>
+          <el-icon class="entry-arrow"><ArrowRight /></el-icon>
+        </button>
+
+        <button type="button" class="svp-surface-card quick-entry" @click="router.push({ name: 'orders' })">
+          <span class="entry-icon is-dark"><el-icon><Tickets /></el-icon></span>
+          <span class="entry-text">
+            <strong>我的订单</strong>
+            <span>管理待支付订单与历史消费账单</span>
+          </span>
+          <el-icon class="entry-arrow"><ArrowRight /></el-icon>
+        </button>
+
+        <button
+          v-if="canShowMerchantEntry"
+          type="button"
+          class="svp-surface-card quick-entry"
+          @click="merchantDialogVisible = true"
+        >
+          <span class="entry-icon is-energy"><el-icon><Shop /></el-icon></span>
+          <span class="entry-text">
+            <strong>
+              {{
+                !myMerchantApplication
+                  ? '场馆合作入驻'
+                  : myMerchantApplication.merchantStatus === 'PENDING'
+                    ? '入驻审核中'
+                    : myMerchantApplication.merchantStatus === 'REJECTED'
+                      ? '入驻申请已驳回'
+                      : myMerchantApplication.merchantStatus === 'ACTIVE'
+                        ? '已开通商家资格（请重登）'
+                        : '商家合作状态'
+              }}
+            </strong>
+            <span>拥有运动场馆？申请入驻星动场开启线上经营</span>
+          </span>
+          <el-icon class="entry-arrow"><ArrowRight /></el-icon>
+        </button>
+
+        <button
+          v-else-if="isMerchant"
+          type="button"
+          class="svp-surface-card quick-entry"
+          @click="router.push({ name: 'merchant' })"
+        >
+          <span class="entry-icon is-energy"><el-icon><Shop /></el-icon></span>
+          <span class="entry-text">
+            <strong>进入商家工作台</strong>
+            <span>管理场馆、场地排期、分时价格与商家订单</span>
+          </span>
+          <el-icon class="entry-arrow"><ArrowRight /></el-icon>
+        </button>
+
+        <button
+          v-else-if="isAdmin"
+          type="button"
+          class="svp-surface-card quick-entry"
+          @click="router.push({ name: 'admin' })"
+        >
+          <span class="entry-icon is-energy"><el-icon><Setting /></el-icon></span>
+          <span class="entry-text">
+            <strong>进入平台管理后台</strong>
+            <span>商家与场馆审核、账号管控与订单查看</span>
+          </span>
+          <el-icon class="entry-arrow"><ArrowRight /></el-icon>
+        </button>
+      </div>
+    </section>
 
     <MerchantApplicationDialog
       v-model="merchantDialogVisible"
@@ -447,283 +397,459 @@ async function handleLogout(): Promise<void> {
 </template>
 
 <style scoped>
-.dashboard-page {
+.home-page {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 28px;
 }
 
-.error-card {
-  padding: 20px 24px;
+/* ===== Hero ===== */
+.hero-banner {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--svp-radius-xl);
+  background-color: var(--svp-ink);
+  min-height: 310px;
+  padding: 36px 38px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  box-shadow: var(--svp-shadow-md);
+}
+
+.hero-bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.48;
+}
+
+.hero-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    95deg,
+    rgba(17, 19, 24, 0.94) 0%,
+    rgba(17, 19, 24, 0.78) 55%,
+    rgba(17, 19, 24, 0.45) 100%
+  );
+}
+
+.hero-content {
+  position: relative;
+  z-index: 2;
+  max-width: 660px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(248, 250, 252, 0.86);
+}
+
+.kicker-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: var(--svp-primary);
+}
+
+.hero-title {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+}
+
+.hero-subtitle {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: rgba(248, 250, 252, 0.78);
+}
+
+.hero-search-row {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
-.error-card-main {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.hero-search-input {
+  flex: 1 1 320px;
 }
 
-.error-icon {
-  font-size: 22px;
-  color: var(--svp-warning);
-}
-
-.error-title {
+.hero-search-btn {
+  height: 40px;
+  padding: 0 22px;
   font-weight: 600;
-  color: var(--svp-text-primary);
 }
 
-.error-desc {
-  margin-top: 2px;
-  font-size: 13px;
-  color: var(--svp-text-secondary);
-}
-
-.error-actions {
+.hero-sport-pills {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.hero-sport-pill {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(6px);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 5px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.hero-sport-pill:hover {
+  background: var(--svp-primary);
+  border-color: var(--svp-primary);
+  color: #ffffff;
+}
+
+/* ===== Section Header ===== */
+.section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.section-title-group {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
-.overview-banner {
-  padding: 22px 24px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.overview-main {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.overview-avatar {
-  width: 50px;
-  height: 50px;
-  border-radius: var(--svp-radius-lg);
-  background-color: var(--svp-primary);
-  color: #ffffff;
+.section-title {
+  margin: 0;
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
+  color: var(--svp-ink);
+}
+
+.section-sub {
+  font-size: 13px;
+  color: var(--svp-text-muted);
+}
+
+/* ===== 近期行程 ===== */
+.trip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px;
+}
+
+.trip-card {
+  padding: 14px 16px;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 14px;
+}
+
+.trip-thumb {
+  width: 68px;
+  height: 52px;
+  border-radius: var(--svp-radius-md);
+  object-fit: cover;
   flex-shrink: 0;
 }
 
-.overview-info {
+.trip-info {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.overview-title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.overview-name {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
-}
-
-.overview-sub-row {
+.trip-top {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
-  font-size: 12.5px;
-  color: var(--svp-text-muted);
 }
 
-.dot-sep {
-  color: var(--svp-border-strong);
-}
-
-.overview-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.info-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
-}
-
-.panel-card {
-  padding: 20px 24px;
-}
-
-.panel-header {
-  margin-bottom: 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--svp-border);
-}
-
-.panel-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
-}
-
-.panel-subtitle {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: var(--svp-text-muted);
-}
-
-.profile-descriptions :deep(.el-descriptions__label) {
-  width: 112px;
-  font-weight: 500;
-  color: var(--svp-text-secondary);
-  background-color: var(--svp-bg-subtle);
-}
-
-.value-action-cell {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.status-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--svp-success);
-}
-
-.status-ok-icon {
-  font-size: 15px;
-}
-
-.role-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.merchant-entry {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.security-items {
-  display: flex;
-  flex-direction: column;
-}
-
-.security-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--svp-border);
-}
-
-.security-row:first-child {
-  padding-top: 2px;
-}
-
-.security-row:last-child {
-  border-bottom: 0;
-  padding-bottom: 2px;
-}
-
-.security-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.security-label {
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--svp-text-primary);
-}
-
-.security-desc {
+.trip-date {
   font-size: 12px;
   color: var(--svp-text-muted);
-  line-height: 1.45;
 }
 
-.security-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.trip-venue {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--svp-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trip-court {
+  font-size: 12.5px;
+  color: var(--svp-text-secondary);
+}
+
+.trip-action-btn {
   flex-shrink: 0;
 }
 
-.modules-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 14px;
+/* ===== 精选场馆卡片 ===== */
+.venues-grid-wrap {
+  min-height: 200px;
 }
 
-.module-tile {
-  padding: 16px;
-  border: 1px solid var(--svp-border);
-  border-radius: var(--svp-radius-md);
-  background-color: var(--svp-bg-subtle);
+.venues-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.venue-card {
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 
-.module-tile-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.venue-card:hover,
+.venue-card:focus-visible {
+  outline: none;
+  transform: translateY(-3px);
+  box-shadow: var(--svp-shadow-md);
+  border-color: var(--svp-primary-border);
 }
 
-.module-icon-wrap {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--svp-radius-md);
-  background-color: var(--svp-bg-card);
-  border: 1px solid var(--svp-border);
-  color: var(--svp-primary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 16px;
+.venue-cover-wrap {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background-color: var(--svp-ink);
 }
 
-.module-name {
-  font-size: 14px;
+.venue-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.3s ease;
+}
+
+.venue-card:hover .venue-cover-img {
+  transform: scale(1.03);
+}
+
+.cover-status-badge {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
   font-weight: 600;
-  color: var(--svp-text-primary);
+  backdrop-filter: blur(8px);
 }
 
-.module-desc {
+.cover-status-badge.is-open {
+  background: rgba(0, 181, 120, 0.9);
+  color: #ffffff;
+}
+
+.cover-status-badge.is-paused {
+  background: rgba(17, 19, 24, 0.72);
+  color: #f1f5f9;
+}
+
+.cover-city-pill {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(17, 19, 24, 0.68);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 11.5px;
+}
+
+.venue-card-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.venue-name {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--svp-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.venue-sports-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sport-chip {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--svp-radius-sm);
+  background: var(--svp-bg-subtle);
+  color: var(--svp-text-secondary);
+}
+
+.venue-address {
   margin: 0;
   font-size: 12.5px;
   color: var(--svp-text-muted);
-  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-@media (max-width: 960px) {
-  .info-grid {
+.venue-card-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--svp-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+}
+
+.foot-hint {
+  color: var(--svp-text-muted);
+}
+
+.foot-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 600;
+  color: var(--svp-primary-hover);
+}
+
+/* ===== 快捷功能入口 ===== */
+.quick-links-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.quick-entry {
+  border: 1px solid var(--svp-border);
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.quick-entry:hover {
+  border-color: var(--svp-primary);
+  transform: translateY(-2px);
+  box-shadow: var(--svp-shadow-sm);
+}
+
+.entry-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--svp-radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  flex-shrink: 0;
+}
+
+.entry-icon.is-green {
+  background: var(--svp-primary-soft);
+  color: var(--svp-primary-hover);
+}
+
+.entry-icon.is-dark {
+  background: var(--svp-bg-subtle);
+  color: var(--svp-ink);
+}
+
+.entry-icon.is-energy {
+  background: var(--svp-energy-soft);
+  color: var(--svp-energy);
+}
+
+.entry-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.entry-text strong {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--svp-ink);
+}
+
+.entry-text span {
+  font-size: 12px;
+  color: var(--svp-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.entry-arrow {
+  color: var(--svp-text-muted);
+}
+
+@media (max-width: 1024px) {
+  .venues-grid,
+  .quick-links-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .hero-banner {
+    padding: 26px 22px;
+  }
+
+  .hero-title {
+    font-size: 26px;
+  }
+
+  .venues-grid,
+  .quick-links-grid {
     grid-template-columns: 1fr;
   }
 }

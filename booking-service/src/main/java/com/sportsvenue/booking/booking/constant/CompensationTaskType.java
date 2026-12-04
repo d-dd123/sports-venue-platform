@@ -9,6 +9,7 @@ public final class CompensationTaskType {
     public static final String RECONCILE_PENDING_PAYMENT = "RECONCILE_PENDING_PAYMENT";
     public static final String RECONCILE_CONFIRMING = "RECONCILE_CONFIRMING";
     public static final String RECONCILE_RELEASING = "RECONCILE_RELEASING";
+    public static final String RECONCILE_CANCEL_PENDING = "RECONCILE_CANCEL_PENDING";
 
     private CompensationTaskType() {
     }

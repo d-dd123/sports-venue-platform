@@ -1,5 +1,6 @@
 package com.sportsvenue.order.order.dto;
 
+import com.sportsvenue.order.order.constant.OrderRefundStatus;
 import com.sportsvenue.order.order.entity.OrderEntity;
 
 import java.math.BigDecimal;
@@ -27,8 +28,11 @@ public record OrderSummary(
         Instant paymentDeadline,
         BigDecimal totalAmount,
         String orderStatus,
+        String refundStatus,
+        BigDecimal refundedAmount,
         String closeReason,
         Instant paidAt,
+        Instant refundedAt,
         Instant closedAt,
         Instant createdAt,
         Instant updatedAt
@@ -52,8 +56,11 @@ public record OrderSummary(
                 entity.getPaymentDeadline().toInstant(ZoneOffset.UTC),
                 entity.getTotalAmount(),
                 entity.getOrderStatus(),
+                entity.getRefundStatus() == null ? OrderRefundStatus.NONE : entity.getRefundStatus(),
+                entity.getRefundedAmount() == null ? BigDecimal.ZERO.setScale(2) : entity.getRefundedAmount(),
                 entity.getCloseReason(),
                 entity.getPaidAt() == null ? null : entity.getPaidAt().toInstant(ZoneOffset.UTC),
+                entity.getRefundedAt() == null ? null : entity.getRefundedAt().toInstant(ZoneOffset.UTC),
                 entity.getClosedAt() == null ? null : entity.getClosedAt().toInstant(ZoneOffset.UTC),
                 entity.getCreatedAt().toInstant(ZoneOffset.UTC),
                 entity.getUpdatedAt().toInstant(ZoneOffset.UTC)

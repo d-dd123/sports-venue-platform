@@ -7,6 +7,7 @@ import com.sportsvenue.booking.booking.constant.BookingIdempotencyStatus;
 import com.sportsvenue.booking.booking.constant.BookingStatus;
 import com.sportsvenue.booking.booking.constant.CompensationTaskStatus;
 import com.sportsvenue.booking.booking.constant.CompensationTaskType;
+import com.sportsvenue.booking.booking.dto.BookingCancelResult;
 import com.sportsvenue.booking.booking.dto.BookingCreateResult;
 import com.sportsvenue.booking.booking.dto.BookingDetail;
 import com.sportsvenue.booking.booking.dto.BookingSummary;
@@ -30,6 +31,8 @@ import com.sportsvenue.booking.booking.support.OrderServiceClient.CreateOrderOut
 import com.sportsvenue.booking.booking.support.OrderServiceClient.CreateOrderSlotCommand;
 import com.sportsvenue.booking.booking.support.OrderServiceClient.OrderLookupOutcome;
 import com.sportsvenue.booking.booking.support.OrderServiceClient.OrderStatusPayload;
+import com.sportsvenue.booking.booking.support.OrderServiceClient.RefundOrderCommand;
+import com.sportsvenue.booking.booking.support.OrderServiceClient.RefundOrderOutcome;
 import com.sportsvenue.booking.occupancy.constant.OccupancyStatus;
 import com.sportsvenue.booking.occupancy.entity.OccupancySlotEntity;
 import com.sportsvenue.booking.occupancy.mapper.OccupancySlotMapper;
@@ -86,12 +89,15 @@ public class BookingService {
     private static final long IDEMPOTENCY_TTL_HOURS = 24L;
     private static final long INITIAL_COMPENSATION_DELAY_SECONDS = 5L;
     private static final String CODE_BOOKING_ORDER_PENDING = "BOOKING_ORDER_PENDING";
+    private static final String CODE_BOOKING_CANCEL_PENDING = "BOOKING_CANCEL_PENDING";
+    private static final long CANCEL_BEFORE_START_HOURS = 2L;
     private static final Set<String> VALID_BOOKING_STATUSES = Set.of(
             BookingStatus.CREATING,
             BookingStatus.ORDER_PENDING,
             BookingStatus.PENDING_PAYMENT,
             BookingStatus.CONFIRMING,
             BookingStatus.CONFIRMED,
+            BookingStatus.CANCEL_PENDING,
             BookingStatus.RELEASING,
             BookingStatus.CANCELLED,
             BookingStatus.EXPIRED,
@@ -257,6 +263,398 @@ public class BookingService {
         }
     }
 
+    /**
+     * 用户支付成功后主动取消整笔已确认预约：
+     * 1) 校验归属、状态（仅 CONFIRMED）与场馆当地时间开始前至少 2 小时的截止时间；
+     * 2) 本地事务置 CANCEL_PENDING（不立即删占片），同步调用 order-service 发起幂等全额退款；
+     * 3) 退款成功或结果未知时保持 CANCEL_PENDING 并登记 RECONCILE_CANCEL_PENDING 兜底，等待 ORDER_REFUNDED 事件释放占片；
+     * 4) 仅在订单明确拒绝且核实订单仍为未退款已支付状态时，将预约恢复为 CONFIRMED。
+     */
+    public BookingCancelOutcome cancelPaidBooking(
+            AuthenticatedUser currentUser,
+            String rawBookingId,
+            String rawIdempotencyKey
+    ) {
+        String idempotencyKey = normalizeIdempotencyKey(rawIdempotencyKey);
+        Long bookingId = parsePositiveId(rawBookingId, "bookingId");
+        Long userId = currentUser.userId();
+        byte[] requestHash = BookingRequestHashSupport.hashCancelBookingRequest(userId, bookingId);
+
+        BookingIdempotencyEntity preExisting = findIdempotencySafely(userId, idempotencyKey);
+        if (preExisting != null) {
+            return handleExistingCancelIdempotency(preExisting, bookingId, requestHash);
+        }
+
+        CancelEnterStepResult enterStep;
+        try {
+            enterStep = transactionTemplate.execute(status ->
+                    executeEnterCancelPendingInTransaction(userId, bookingId, idempotencyKey, requestHash)
+            );
+        } catch (DuplicateKeyException ex) {
+            BookingIdempotencyEntity existing = findIdempotencySafely(userId, idempotencyKey);
+            if (existing != null) {
+                return handleExistingCancelIdempotency(existing, bookingId, requestHash);
+            }
+            throw new BookingConflictException("BOOKING_CANCEL_CONFLICT", "预约取消发生并发冲突，请稍后刷新查看");
+        } catch (DataAccessException ex) {
+            log.error("进入支付后取消处理中状态失败，bookingId={}，userId={}", bookingId, userId, ex);
+            throw new BookingServiceUnavailableException("预约服务暂不可用，请稍后重试");
+        }
+
+        if (enterStep == null) {
+            throw new BookingServiceUnavailableException("取消预约处理异常，请稍后重试");
+        }
+        if (enterStep.replayOutcome() != null) {
+            return enterStep.replayOutcome();
+        }
+
+        return requestOrderRefundAndTrack(idempotencyKey, enterStep.booking(), enterStep.cancelDeadlineUtc());
+    }
+
+    private CancelEnterStepResult executeEnterCancelPendingInTransaction(
+            Long userId,
+            Long bookingId,
+            String idempotencyKey,
+            byte[] requestHash
+    ) {
+        BookingIdempotencyEntity existingIdem = bookingIdempotencyMapper.findByKey(userId, idempotencyKey);
+        if (existingIdem != null) {
+            return new CancelEnterStepResult(
+                    handleExistingCancelIdempotency(existingIdem, bookingId, requestHash),
+                    null,
+                    null
+            );
+        }
+
+        BookingEntity booking = bookingMapper.findByIdForUpdate(bookingId);
+        if (booking == null) {
+            throw new BookingNotFoundException("预约记录不存在");
+        }
+        if (!booking.getUserId().equals(userId)) {
+            throw new BookingAccessDeniedException("无权取消他人预约");
+        }
+
+        if (BookingStatus.CANCEL_PENDING.equals(booking.getBookingStatus())) {
+            throw new BookingConflictException("BOOKING_CANCEL_IN_PROGRESS", "取消预约正在处理中，请稍后刷新查看");
+        }
+        if (BookingStatus.CANCELLED.equals(booking.getBookingStatus())) {
+            throw new BookingConflictException("BOOKING_ALREADY_CANCELLED", "该预约已取消，请勿重复操作");
+        }
+        if (!BookingStatus.CONFIRMED.equals(booking.getBookingStatus())) {
+            throw new BookingConflictException("BOOKING_NOT_CONFIRMED", "仅已支付确认的预约支持申请取消退款");
+        }
+        if (booking.getOrderId() == null) {
+            throw new BookingConflictException("BOOKING_MISSING_ORDER", "预约关联订单尚未同步完成，请稍后重试");
+        }
+
+        List<BookingSlotEntity> slots = bookingSlotMapper.findByBookingIdOrderBySlotStart(bookingId);
+        if (slots == null || slots.isEmpty()) {
+            throw new BookingConflictException("BOOKING_SLOTS_MISSING", "预约时段明细缺失，暂无法取消");
+        }
+
+        Instant firstSlotStartUtc = slots.get(0).getSlotStartAtUtc().toInstant(ZoneOffset.UTC);
+        ZoneId venueZone = slotPricingSupport.resolveZoneId(booking.getVenueId(), booking.getVenueZoneId());
+        Instant cancelDeadlineUtc = booking.getCancelDeadlineAt() != null
+                ? booking.getCancelDeadlineAt().toInstant(ZoneOffset.UTC)
+                : firstSlotStartUtc.atZone(venueZone).minusHours(CANCEL_BEFORE_START_HOURS).toInstant();
+
+        Instant nowInstant = Instant.now(clock).truncatedTo(ChronoUnit.MILLIS);
+        if (!nowInstant.isBefore(firstSlotStartUtc)) {
+            throw new BookingConflictException("BOOKING_ALREADY_STARTED", "预约时间已开始，不支持主动取消");
+        }
+        if (nowInstant.isAfter(cancelDeadlineUtc)) {
+            throw new BookingConflictException("CANCEL_DEADLINE_PASSED", "距离预约开始不足 2 小时，已超过可取消截止时间");
+        }
+
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC);
+        LocalDateTime cancelDeadlineLocalUtc = LocalDateTime.ofInstant(cancelDeadlineUtc, ZoneOffset.UTC);
+
+        BookingIdempotencyEntity idempotency = new BookingIdempotencyEntity();
+        idempotency.setUserId(userId);
+        idempotency.setIdempotencyKey(idempotencyKey);
+        idempotency.setRequestHash(requestHash);
+        idempotency.setBookingId(bookingId);
+        idempotency.setOperationStatus(BookingIdempotencyStatus.PROCESSING);
+        idempotency.setResultCode(null);
+        idempotency.setCreatedAt(nowUtc);
+        idempotency.setUpdatedAt(nowUtc);
+        idempotency.setVersion(0L);
+        idempotency.setExpiresAt(nowUtc.plusHours(IDEMPOTENCY_TTL_HOURS));
+        bookingIdempotencyMapper.insert(idempotency);
+
+        int updated = bookingMapper.markCancelPendingByVersion(
+                bookingId,
+                cancelDeadlineLocalUtc,
+                booking.getVersion(),
+                nowUtc
+        );
+        if (updated != 1) {
+            throw new BookingConflictException("BOOKING_STATE_CONFLICT", "预约状态已变更，请刷新后重试");
+        }
+        booking.setCancelDeadlineAt(cancelDeadlineLocalUtc);
+        booking.setBookingStatus(BookingStatus.CANCEL_PENDING);
+        booking.setUpdatedAt(nowUtc);
+        booking.setVersion(booking.getVersion() + 1L);
+
+        return new CancelEnterStepResult(null, booking, cancelDeadlineUtc);
+    }
+
+    private BookingCancelOutcome requestOrderRefundAndTrack(
+            String idempotencyKey,
+            BookingEntity booking,
+            Instant cancelDeadlineUtc
+    ) {
+        String internalRefundKey = BookingRequestHashSupport.deriveInternalRefundKey(
+                booking.getBookingId(),
+                idempotencyKey
+        );
+        RefundOrderOutcome refundOutcome = orderServiceClient.refundOrder(
+                booking.getOrderId(),
+                internalRefundKey,
+                new RefundOrderCommand(
+                        booking.getBookingId().toString(),
+                        booking.getUserId().toString(),
+                        "USER_CANCEL_AFTER_PAID"
+                )
+        );
+
+        switch (refundOutcome) {
+            case RefundOrderOutcome.Succeeded succeeded -> {
+                markCancelCompensatingAndEnqueue(
+                        booking,
+                        idempotencyKey,
+                        CODE_BOOKING_CANCEL_PENDING,
+                        "WAIT_ORDER_REFUNDED_EVENT"
+                );
+                return new BookingCancelOutcome(
+                        true,
+                        new BookingCancelResult(
+                                booking.getBookingId().toString(),
+                                booking.getOrderId().toString(),
+                                BookingStatus.CANCEL_PENDING,
+                                succeeded.refundStatus(),
+                                succeeded.refundId().toString(),
+                                succeeded.refundNo(),
+                                succeeded.refundAmount(),
+                                succeeded.refundedAt(),
+                                cancelDeadlineUtc
+                        )
+                );
+            }
+            case RefundOrderOutcome.AlreadyRefunded alreadyRefunded -> {
+                markCancelCompensatingAndEnqueue(
+                        booking,
+                        idempotencyKey,
+                        CODE_BOOKING_CANCEL_PENDING,
+                        alreadyRefunded.code()
+                );
+                return new BookingCancelOutcome(
+                        true,
+                        new BookingCancelResult(
+                                booking.getBookingId().toString(),
+                                booking.getOrderId().toString(),
+                                BookingStatus.CANCEL_PENDING,
+                                "REFUNDED",
+                                null,
+                                null,
+                                booking.getQuotedTotalAmount(),
+                                null,
+                                cancelDeadlineUtc
+                        )
+                );
+            }
+            case RefundOrderOutcome.Unknown unknown -> {
+                markCancelCompensatingAndEnqueue(
+                        booking,
+                        idempotencyKey,
+                        CODE_BOOKING_CANCEL_PENDING,
+                        unknown.errorCode()
+                );
+                return new BookingCancelOutcome(
+                        true,
+                        new BookingCancelResult(
+                                booking.getBookingId().toString(),
+                                booking.getOrderId().toString(),
+                                BookingStatus.CANCEL_PENDING,
+                                "REFUNDING",
+                                null,
+                                null,
+                                null,
+                                null,
+                                cancelDeadlineUtc
+                        )
+                );
+            }
+            case RefundOrderOutcome.Rejected rejected -> {
+                OrderLookupOutcome lookup = orderServiceClient.getOrderByBookingId(booking.getBookingId());
+                if (lookup instanceof OrderLookupOutcome.Found found && isOrderStillPaidAndUnrefunded(found.order())) {
+                    LocalDateTime nowUtc = currentUtcMillis();
+                    try {
+                        transactionTemplate.executeWithoutResult(status -> {
+                            bookingMapper.revertCancelPendingToConfirmedByVersion(
+                                    booking.getBookingId(),
+                                    booking.getVersion(),
+                                    nowUtc
+                            );
+                            bookingIdempotencyMapper.updateStatus(
+                                    booking.getUserId(),
+                                    idempotencyKey,
+                                    BookingIdempotencyStatus.FAILED,
+                                    truncateErrorCode(rejected.code()),
+                                    nowUtc
+                            );
+                        });
+                    } catch (DataAccessException ex) {
+                        log.error("退款被明确拒绝后回退 CANCEL_PENDING 失败，转入补偿核查，bookingId={}",
+                                booking.getBookingId(), ex);
+                        markCancelCompensatingAndEnqueue(
+                                booking,
+                                idempotencyKey,
+                                CODE_BOOKING_CANCEL_PENDING,
+                                "REVERT_CONFIRM_DB_ERROR"
+                        );
+                        return new BookingCancelOutcome(
+                                true,
+                                new BookingCancelResult(
+                                        booking.getBookingId().toString(),
+                                        booking.getOrderId().toString(),
+                                        BookingStatus.CANCEL_PENDING,
+                                        "REFUNDING",
+                                        null,
+                                        null,
+                                        null,
+                                        null,
+                                        cancelDeadlineUtc
+                                )
+                        );
+                    }
+                    throw new BookingConflictException(rejected.code(), rejected.message());
+                }
+
+                markCancelCompensatingAndEnqueue(
+                        booking,
+                        idempotencyKey,
+                        CODE_BOOKING_CANCEL_PENDING,
+                        rejected.code()
+                );
+                return new BookingCancelOutcome(
+                        true,
+                        new BookingCancelResult(
+                                booking.getBookingId().toString(),
+                                booking.getOrderId().toString(),
+                                BookingStatus.CANCEL_PENDING,
+                                "REFUNDING",
+                                null,
+                                null,
+                                null,
+                                null,
+                                cancelDeadlineUtc
+                        )
+                );
+            }
+        }
+    }
+
+    private boolean isOrderStillPaidAndUnrefunded(OrderStatusPayload order) {
+        if (!"PAID".equals(order.orderStatus())) {
+            return false;
+        }
+        String refundStatus = order.refundStatus();
+        return refundStatus == null || "NONE".equals(refundStatus) || "FAILED".equals(refundStatus);
+    }
+
+    private void markCancelCompensatingAndEnqueue(
+            BookingEntity booking,
+            String idempotencyKey,
+            String resultCode,
+            String errorCode
+    ) {
+        LocalDateTime nowUtc = currentUtcMillis();
+        try {
+            transactionTemplate.executeWithoutResult(status -> {
+                bookingIdempotencyMapper.updateStatus(
+                        booking.getUserId(),
+                        idempotencyKey,
+                        BookingIdempotencyStatus.COMPENSATING,
+                        resultCode,
+                        nowUtc
+                );
+                BookingCompensationTaskEntity task = new BookingCompensationTaskEntity();
+                task.setTaskId(IdWorker.getId());
+                task.setBookingId(booking.getBookingId());
+                task.setOrderId(booking.getOrderId());
+                task.setTaskType(CompensationTaskType.RECONCILE_CANCEL_PENDING);
+                task.setSourceEventId(CompensationTaskType.sourceEventId(
+                        CompensationTaskType.RECONCILE_CANCEL_PENDING,
+                        booking.getBookingId()
+                ));
+                task.setTaskStatus(CompensationTaskStatus.PENDING);
+                task.setAttemptCount(0);
+                task.setNextAttemptAt(nowUtc.plusSeconds(INITIAL_COMPENSATION_DELAY_SECONDS));
+                task.setLastErrorCode(truncateErrorCode(errorCode));
+                task.setCreatedAt(nowUtc);
+                task.setUpdatedAt(nowUtc);
+                compensationTaskMapper.insertIgnore(task);
+            });
+        } catch (DataAccessException ex) {
+            log.error("登记支付后取消补偿任务失败，bookingId={}", booking.getBookingId(), ex);
+        }
+    }
+
+    private BookingCancelOutcome handleExistingCancelIdempotency(
+            BookingIdempotencyEntity existingIdem,
+            Long bookingId,
+            byte[] requestHash
+    ) {
+        if (!Arrays.equals(existingIdem.getRequestHash(), requestHash)
+                || !bookingId.equals(existingIdem.getBookingId())) {
+            throw new BookingConflictException("IDEMPOTENCY_KEY_CONFLICT", "幂等键已用于不同的取消预约请求");
+        }
+        String opStatus = existingIdem.getOperationStatus();
+        if (BookingIdempotencyStatus.FAILED.equals(opStatus)) {
+            throw new BookingConflictException("BOOKING_CANCEL_FAILED", "该取消预约请求未成功，请刷新页面查看最新状态");
+        }
+
+        BookingEntity booking = bookingMapper.selectById(bookingId);
+        if (booking == null) {
+            throw new BookingServiceUnavailableException("预约状态同步中，请稍后重试");
+        }
+        if (BookingStatus.CONFIRMED.equals(booking.getBookingStatus())) {
+            throw new BookingConflictException("BOOKING_CANCEL_FAILED", "该取消预约请求未完成，请刷新页面查看最新状态");
+        }
+        Instant cancelDeadline = booking.getCancelDeadlineAt() == null
+                ? null
+                : booking.getCancelDeadlineAt().toInstant(ZoneOffset.UTC);
+
+        String refundStatus = BookingStatus.CANCELLED.equals(booking.getBookingStatus()) ? "REFUNDED" : "REFUNDING";
+        BigDecimal refundAmount = null;
+        Instant refundedAt = null;
+        OrderLookupOutcome lookup = orderServiceClient.getOrderByBookingId(bookingId);
+        if (lookup instanceof OrderLookupOutcome.Found found) {
+            if (found.order().refundStatus() != null) {
+                refundStatus = found.order().refundStatus();
+            }
+            refundAmount = found.order().refundedAmount();
+            refundedAt = found.order().refundedAt();
+        }
+
+        boolean pending = !BookingStatus.CANCELLED.equals(booking.getBookingStatus());
+        return new BookingCancelOutcome(
+                pending,
+                new BookingCancelResult(
+                        booking.getBookingId().toString(),
+                        booking.getOrderId() == null ? null : booking.getOrderId().toString(),
+                        booking.getBookingStatus(),
+                        refundStatus,
+                        null,
+                        null,
+                        refundAmount,
+                        refundedAt,
+                        cancelDeadline
+                )
+        );
+    }
+
     private QuotedBookingPlan validateVenueAndQuote(ValidatedBookingInput input, LocalDate businessDate) {
         VenueBookingRulesPayload rules = venueRulesClient.getVenueBookingRules(input.venueId(), businessDate);
 
@@ -335,6 +733,10 @@ public class BookingService {
         }
 
         long merchantIdSnapshot = parsePositiveId(rules.merchantId(), "merchantId");
+        Instant cancelDeadlineUtc = pricedSlots.get(0).slotStartAtUtc()
+                .atZone(venueZone)
+                .minusHours(CANCEL_BEFORE_START_HOURS)
+                .toInstant();
         return new QuotedBookingPlan(
                 merchantIdSnapshot,
                 rules.venueName(),
@@ -342,6 +744,7 @@ public class BookingService {
                 targetCourt.sportType(),
                 rules.zoneId(),
                 quotedTotal,
+                cancelDeadlineUtc,
                 pricedSlots
         );
     }
@@ -398,6 +801,7 @@ public class BookingService {
         booking.setSlotCount(quotedPlan.pricedSlots().size());
         booking.setQuotedTotalAmount(quotedPlan.quotedTotalAmount());
         booking.setHoldExpiresAt(holdExpiresAtUtc);
+        booking.setCancelDeadlineAt(LocalDateTime.ofInstant(quotedPlan.cancelDeadlineUtc(), ZoneOffset.UTC));
         booking.setOrderId(null);
         booking.setBookingStatus(BookingStatus.ORDER_PENDING);
         booking.setCreatedAt(nowUtc);
@@ -726,6 +1130,12 @@ public class BookingService {
     ) {
     }
 
+    public record BookingCancelOutcome(
+            boolean pendingConvergence,
+            BookingCancelResult result
+    ) {
+    }
+
     private record ValidatedBookingInput(
             Long venueId,
             Long courtId,
@@ -747,6 +1157,7 @@ public class BookingService {
             String sportTypeSnapshot,
             String venueZoneId,
             BigDecimal quotedTotalAmount,
+            Instant cancelDeadlineUtc,
             List<PricedSlot> pricedSlots
     ) {
     }
@@ -755,6 +1166,13 @@ public class BookingService {
             BookingCreationOutcome replayOutcome,
             BookingEntity booking,
             List<BookingSlotEntity> slots
+    ) {
+    }
+
+    private record CancelEnterStepResult(
+            BookingCancelOutcome replayOutcome,
+            BookingEntity booking,
+            Instant cancelDeadlineUtc
     ) {
     }
 }

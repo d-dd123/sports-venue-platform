@@ -1,53 +1,62 @@
 :root {
-  /* 品牌主色：沉稳深青蓝，适合体育场馆运营管理后台 */
-  --svp-primary: #0f4c81;
-  --svp-primary-hover: #0c3d68;
-  --svp-primary-soft: #eef4fa;
-  --svp-primary-border: #c5d9ec;
+  /* 星动场品牌色：运动活力绿 + 炭曜深黑 + 能量橙 */
+  --svp-primary: #00b578;
+  --svp-primary-hover: #009a66;
+  --svp-primary-soft: #e8faf3;
+  --svp-primary-border: #a8ebd3;
 
-  /* 中性表面与层次 */
-  --svp-bg-page: #f4f6f9;
+  --svp-ink: #111318;
+  --svp-ink-soft: #1d212b;
+
+  --svp-energy: #ff6b2c;
+  --svp-energy-soft: #fff3ec;
+  --svp-energy-border: #ffd2be;
+
+  /* 极净表面与层次 */
+  --svp-bg-page: #f5f6f8;
   --svp-bg-card: #ffffff;
-  --svp-bg-subtle: #f8fafc;
-  --svp-bg-sidebar: #111827;
-  --svp-bg-sidebar-hover: #1f2937;
-  --svp-bg-sidebar-active: #1d3557;
+  --svp-bg-subtle: #f1f3f6;
+  --svp-bg-sidebar: #111318;
+  --svp-bg-sidebar-hover: #1d212b;
+  --svp-bg-sidebar-active: #00b578;
 
   /* 边框与分割线 */
-  --svp-border: #e2e8f0;
-  --svp-border-strong: #cbd5e1;
-  --svp-sidebar-border: #1f2937;
+  --svp-border: #e7eaf0;
+  --svp-border-strong: #cfd6e2;
+  --svp-sidebar-border: #1e2330;
 
   /* 文字色阶 */
-  --svp-text-primary: #0f172a;
-  --svp-text-secondary: #475569;
-  --svp-text-muted: #64748b;
+  --svp-text-primary: #111318;
+  --svp-text-secondary: #4a5264;
+  --svp-text-muted: #7b8498;
   --svp-text-inverse: #f8fafc;
   --svp-text-sidebar: #cbd5e1;
 
   /* 语义状态色 */
-  --svp-success: #15803d;
-  --svp-success-bg: #f0fdf4;
-  --svp-warning: #b45309;
-  --svp-warning-bg: #fffbeb;
-  --svp-danger: #b91c1c;
-  --svp-danger-bg: #fef2f2;
+  --svp-success: #00a86b;
+  --svp-success-bg: #e8faf3;
+  --svp-warning: #e67e22;
+  --svp-warning-bg: #fff5eb;
+  --svp-danger: #e03e3e;
+  --svp-danger-bg: #fef0f0;
 
-  /* 排版、圆角与克制阴影 */
+  /* 排版、现代圆角与轻盈层次 */
   --svp-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --svp-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --svp-radius-sm: 4px;
-  --svp-radius-md: 6px;
-  --svp-radius-lg: 8px;
-  --svp-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --svp-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --svp-radius-sm: 6px;
+  --svp-radius-md: 10px;
+  --svp-radius-lg: 14px;
+  --svp-radius-xl: 20px;
+  --svp-shadow-xs: 0 1px 2px rgba(17, 19, 24, 0.04);
+  --svp-shadow-sm: 0 6px 20px rgba(17, 19, 24, 0.06);
+  --svp-shadow-md: 0 12px 32px rgba(17, 19, 24, 0.08);
 
-  /* 统一覆盖 Element Plus 主题变量，保持原生组件与系统设计一致 */
+  /* 统一覆盖 Element Plus 主题变量 */
   --el-color-primary: var(--svp-primary);
-  --el-color-primary-light-3: #3b6f9c;
-  --el-color-primary-light-5: #6c94b8;
-  --el-color-primary-light-7: #9eb9d3;
-  --el-color-primary-light-8: #becfe0;
+  --el-color-primary-light-3: #33c493;
+  --el-color-primary-light-5: #66d3ae;
+  --el-color-primary-light-7: #99e1c9;
+  --el-color-primary-light-8: #b3ebd8;
   --el-color-primary-light-9: var(--svp-primary-soft);
   --el-color-primary-dark-2: var(--svp-primary-hover);
   --el-color-success: var(--svp-success);

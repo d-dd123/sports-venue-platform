@@ -47,6 +47,9 @@ public class BookingCompensationService {
     private static final String ORDER_STATUS_PENDING_PAYMENT = "PENDING_PAYMENT";
     private static final String ORDER_STATUS_PAID = "PAID";
     private static final String ORDER_STATUS_CLOSED = "CLOSED";
+    private static final String ORDER_REFUND_STATUS_REFUNDED = "REFUNDED";
+    private static final String ORDER_REFUND_STATUS_REFUNDING = "REFUNDING";
+    private static final String ORDER_REFUND_STATUS_FAILED = "FAILED";
     private static final String CLOSE_REASON_USER_CANCEL = "USER_CANCEL";
     private static final String CLOSE_REASON_TIMEOUT = "TIMEOUT";
     private static final Set<String> TERMINAL_BOOKING_STATUSES = Set.of(
@@ -141,6 +144,11 @@ public class BookingCompensationService {
                     CompensationTaskType.RECONCILE_RELEASING,
                     nowUtc
             );
+            enqueueStaleBookings(
+                    bookingMapper.findStaleCancelPending(cutoffUtc, BATCH_LIMIT),
+                    CompensationTaskType.RECONCILE_CANCEL_PENDING,
+                    nowUtc
+            );
         } catch (DataAccessException ex) {
             log.warn("僵尸预约定时对账扫描失败，error={}", ex.getClass().getSimpleName());
         }
@@ -163,6 +171,7 @@ public class BookingCompensationService {
             case CompensationTaskType.RECONCILE_PENDING_PAYMENT -> handlePendingPaymentTask(task, booking, nowUtc);
             case CompensationTaskType.RECONCILE_CONFIRMING -> handleConfirmingTask(task, booking, nowUtc);
             case CompensationTaskType.RECONCILE_RELEASING -> handleReleasingTask(task, booking, nowUtc);
+            case CompensationTaskType.RECONCILE_CANCEL_PENDING -> handleCancelPendingTask(task, booking, nowUtc);
             default -> scheduleRetryOrDead(task, "UNKNOWN_TASK_TYPE", nowUtc);
         }
     }
@@ -314,6 +323,108 @@ public class BookingCompensationService {
         }
     }
 
+    /**
+     * CANCEL_PENDING 需反查 order-service 退款权威状态：
+     * - 订单已 REFUNDED：推进 CANCELLED 并释放全部 occupancy_slot；
+     * - 订单仍 PAID 且未退款（且过宽限期或退款失败）：恢复为 CONFIRMED，保持占片有效；
+     * - 订单 REFUNDING 或通信失败：继续退避重试，绝不提前放片或回退。
+     */
+    private void handleCancelPendingTask(
+            BookingCompensationTaskEntity task,
+            BookingEntity booking,
+            LocalDateTime nowUtc
+    ) {
+        if (!BookingStatus.CANCEL_PENDING.equals(booking.getBookingStatus())) {
+            compensationTaskMapper.markDone(task.getTaskId(), booking.getOrderId(), nowUtc);
+            return;
+        }
+        OrderLookupOutcome lookup = orderServiceClient.getOrderByBookingId(booking.getBookingId());
+        switch (lookup) {
+            case OrderLookupOutcome.Unavailable unavailable -> scheduleRetryOrDead(task, unavailable.errorCode(), nowUtc);
+            case OrderLookupOutcome.NotFound ignored -> scheduleRetryOrDead(task, "ORDER_NOT_FOUND_FOR_CANCEL_PENDING", nowUtc);
+            case OrderLookupOutcome.Found found -> {
+                OrderStatusPayload order = found.order();
+                Long orderId = parseOrderId(order.orderId());
+                if (orderId == null) {
+                    scheduleRetryOrDead(task, "INVALID_ORDER_ID", nowUtc);
+                    return;
+                }
+                if (ORDER_REFUND_STATUS_REFUNDED.equals(order.refundStatus())) {
+                    Boolean cancelled = transactionTemplate.execute(status -> {
+                        int updated = bookingMapper.markCancelledByRefundVersion(
+                                booking.getBookingId(),
+                                orderId,
+                                BookingStatus.CANCEL_PENDING,
+                                booking.getVersion(),
+                                nowUtc
+                        );
+                        if (updated == 0) {
+                            status.setRollbackOnly();
+                            return false;
+                        }
+                        occupancySlotMapper.deleteAllByBookingIdAfterRefund(booking.getBookingId());
+                        bookingIdempotencyMapper.updateCompensatingByBookingId(
+                                booking.getBookingId(),
+                                BookingIdempotencyStatus.SUCCEEDED,
+                                BookingStatus.CANCELLED,
+                                nowUtc
+                        );
+                        compensationTaskMapper.markDone(task.getTaskId(), orderId, nowUtc);
+                        return true;
+                    });
+                    if (!Boolean.TRUE.equals(cancelled)) {
+                        handleConcurrentStateChange(task, nowUtc);
+                    }
+                    return;
+                }
+                if (ORDER_REFUND_STATUS_REFUNDING.equals(order.refundStatus())) {
+                    scheduleRetryOrDead(task, "ORDER_REFUND_IN_PROGRESS", nowUtc);
+                    return;
+                }
+                if (ORDER_STATUS_PAID.equals(order.orderStatus())
+                        && (order.refundStatus() == null || "NONE".equals(order.refundStatus())
+                        || ORDER_REFUND_STATUS_FAILED.equals(order.refundStatus()))) {
+                    LocalDateTime graceEndUtc = booking.getUpdatedAt()
+                            .plusSeconds(Math.max(5L, properties.getOrderCreateGraceSeconds()));
+                    if (!ORDER_REFUND_STATUS_FAILED.equals(order.refundStatus()) && nowUtc.isBefore(graceEndUtc)) {
+                        compensationTaskMapper.markRetry(
+                                task.getTaskId(),
+                                safeAttemptCount(task),
+                                nowUtc.plusSeconds(GRACE_RETRY_DELAY_SECONDS),
+                                "WAITING_ORDER_REFUND_GRACE",
+                                nowUtc
+                        );
+                        return;
+                    }
+                    Boolean reverted = transactionTemplate.execute(status -> {
+                        int updated = bookingMapper.revertCancelPendingToConfirmedByVersion(
+                                booking.getBookingId(),
+                                booking.getVersion(),
+                                nowUtc
+                        );
+                        if (updated == 0) {
+                            status.setRollbackOnly();
+                            return false;
+                        }
+                        bookingIdempotencyMapper.updateCompensatingByBookingId(
+                                booking.getBookingId(),
+                                BookingIdempotencyStatus.FAILED,
+                                "REFUND_NOT_COMPLETED",
+                                nowUtc
+                        );
+                        compensationTaskMapper.markDone(task.getTaskId(), orderId, nowUtc);
+                        return true;
+                    });
+                    if (!Boolean.TRUE.equals(reverted)) {
+                        handleConcurrentStateChange(task, nowUtc);
+                    }
+                    return;
+                }
+                scheduleRetryOrDead(task, "UNEXPECTED_ORDER_STATUS_FOR_CANCEL_PENDING", nowUtc);
+            }
+        }
+    }
+
     private void convergeWithOrder(
             BookingCompensationTaskEntity task,
             BookingEntity booking,
@@ -328,7 +439,13 @@ public class BookingCompensationService {
 
         switch (order.orderStatus()) {
             case ORDER_STATUS_PENDING_PAYMENT -> convergePendingPaymentOrder(task, booking, orderId, order, nowUtc);
-            case ORDER_STATUS_PAID -> convergePaidOrder(task, booking, orderId, nowUtc);
+            case ORDER_STATUS_PAID -> {
+                if (ORDER_REFUND_STATUS_REFUNDED.equals(order.refundStatus())) {
+                    releaseClosedBooking(task, booking, orderId, BookingStatus.CANCELLED, nowUtc);
+                } else {
+                    convergePaidOrder(task, booking, orderId, nowUtc);
+                }
+            }
             case ORDER_STATUS_CLOSED -> {
                 String targetStatus = resolveClosedTargetStatus(order.closeReason());
                 if (targetStatus == null) {
@@ -600,11 +717,20 @@ public class BookingCompensationService {
         if (CompensationTaskType.RECONCILE_ORDER_PENDING.equals(taskType)) {
             return BookingStatus.PENDING_PAYMENT.equals(bookingStatus)
                     || BookingStatus.CONFIRMING.equals(bookingStatus)
+                    || BookingStatus.CANCEL_PENDING.equals(bookingStatus)
                     || BookingStatus.RELEASING.equals(bookingStatus);
         }
         if (CompensationTaskType.RECONCILE_PENDING_PAYMENT.equals(taskType)) {
             return BookingStatus.CONFIRMING.equals(bookingStatus)
+                    || BookingStatus.CANCEL_PENDING.equals(bookingStatus)
                     || BookingStatus.RELEASING.equals(bookingStatus);
+        }
+        if (CompensationTaskType.RECONCILE_CONFIRMING.equals(taskType)) {
+            return BookingStatus.CANCEL_PENDING.equals(bookingStatus)
+                    || BookingStatus.RELEASING.equals(bookingStatus);
+        }
+        if (CompensationTaskType.RECONCILE_CANCEL_PENDING.equals(taskType)) {
+            return !BookingStatus.CANCEL_PENDING.equals(bookingStatus);
         }
         return false;
     }

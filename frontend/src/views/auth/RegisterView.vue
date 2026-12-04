@@ -88,8 +88,8 @@ async function handleSubmit(): Promise<void> {
 
 <template>
   <AuthLayout
-    heading="注册普通用户"
-    subheading="使用手机号快速创建账号，立即开始预约场馆"
+    heading="加入星动场"
+    subheading="使用手机号快速注册，开启您的运动预约之旅"
   >
     <el-alert
       v-if="errorBanner"
@@ -112,7 +112,7 @@ async function handleSubmit(): Promise<void> {
       <el-form-item label="手机号" prop="phone">
         <el-input
           v-model.trim="form.phone"
-          placeholder="11 位中国大陆手机号"
+          placeholder="请输入 11 位手机号"
           maxlength="11"
           autocomplete="tel"
           clearable
@@ -120,10 +120,10 @@ async function handleSubmit(): Promise<void> {
         />
       </el-form-item>
 
-      <el-form-item label="用户昵称（选填）" prop="nickname">
+      <el-form-item label="昵称（选填）" prop="nickname">
         <el-input
           v-model.trim="form.nickname"
-          placeholder="留空则由系统自动生成默认昵称"
+          placeholder="取一个好听的运动昵称，留空将自动生成"
           maxlength="32"
           clearable
           :prefix-icon="User"
@@ -134,7 +134,7 @@ async function handleSubmit(): Promise<void> {
         <el-input
           v-model="form.password"
           type="password"
-          placeholder="请设置登录密码（至少 8 位字符）"
+          placeholder="请设置密码（至少 8 位字符）"
           show-password
           autocomplete="new-password"
           :prefix-icon="Lock"
@@ -160,14 +160,14 @@ async function handleSubmit(): Promise<void> {
           :loading="submitting"
           class="submit-btn"
         >
-          {{ submitting ? '正在创建账号...' : '完成注册并登录' }}
+          {{ submitting ? '正在创建账号...' : '注册并开始使用' }}
         </el-button>
       </el-form-item>
     </el-form>
 
     <div class="auth-switch">
-      <span>已有平台账号？</span>
-      <router-link :to="{ name: 'login' }" class="switch-link">返回登录</router-link>
+      <span>已有星动场账号？</span>
+      <router-link :to="{ name: 'login' }" class="switch-link">直接登录</router-link>
     </div>
   </AuthLayout>
 </template>

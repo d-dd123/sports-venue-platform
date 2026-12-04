@@ -31,6 +31,7 @@ public class BookingEntity {
     private Integer slotCount;
     private BigDecimal quotedTotalAmount;
     private LocalDateTime holdExpiresAt;
+    private LocalDateTime cancelDeadlineAt;
     private Long orderId;
     private String bookingStatus;
     private LocalDateTime createdAt;

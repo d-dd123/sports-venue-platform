@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -17,7 +18,8 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             SELECT order_id, order_no, booking_id, user_id, venue_id, court_id,
                    merchant_id_snapshot, venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
                    business_date, venue_zone_id, slot_count, payment_deadline, total_amount,
-                   order_status, close_reason, paid_at, closed_at, created_at,
+                   order_status, refund_status, refunded_amount, close_reason,
+                   paid_at, refunded_at, closed_at, created_at,
                    updated_by_type, updated_by_id, updated_at, version
             FROM orders
             WHERE booking_id = #{bookingId}
@@ -29,7 +31,8 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             SELECT order_id, order_no, booking_id, user_id, venue_id, court_id,
                    merchant_id_snapshot, venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
                    business_date, venue_zone_id, slot_count, payment_deadline, total_amount,
-                   order_status, close_reason, paid_at, closed_at, created_at,
+                   order_status, refund_status, refunded_amount, close_reason,
+                   paid_at, refunded_at, closed_at, created_at,
                    updated_by_type, updated_by_id, updated_at, version
             FROM orders
             WHERE order_id = #{orderId}
@@ -95,6 +98,28 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             @Param("userId") Long userId,
             @Param("expectedVersion") Long expectedVersion,
             @Param("closedAtUtc") LocalDateTime closedAtUtc
+    );
+
+    @Update("""
+            UPDATE orders
+            SET refund_status = 'REFUNDED',
+                refunded_amount = #{refundedAmount},
+                refunded_at = #{refundedAtUtc},
+                updated_by_type = 'USER',
+                updated_by_id = #{userId},
+                updated_at = #{refundedAtUtc},
+                version = version + 1
+            WHERE order_id = #{orderId}
+              AND order_status = 'PAID'
+              AND refund_status = 'NONE'
+              AND version = #{expectedVersion}
+            """)
+    int markRefunded(
+            @Param("orderId") Long orderId,
+            @Param("userId") Long userId,
+            @Param("refundedAmount") BigDecimal refundedAmount,
+            @Param("expectedVersion") Long expectedVersion,
+            @Param("refundedAtUtc") LocalDateTime refundedAtUtc
     );
 
     @Select("""

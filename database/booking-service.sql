@@ -16,8 +16,9 @@ CREATE TABLE IF NOT EXISTS `booking` (
   `slot_count` SMALLINT UNSIGNED NOT NULL COMMENT '本预约连续60分钟片数量',
   `quoted_total_amount` DECIMAL(12,2) NOT NULL COMMENT '预约报价合计（仅支持人民币 CNY）；交易权威金额以 sports_venue_order_db.orders.total_amount 为准',
   `hold_expires_at` DATETIME(3) NOT NULL COMMENT '占用期望截止时间，UTC；不得仅凭到期时间释放数据库占用',
+  `cancel_deadline_at` DATETIME(3) NULL COMMENT '支付后可免费取消的截止时间，按场馆当地时间提前2小时计算并转为UTC存储',
   `order_id` BIGINT UNSIGNED NULL COMMENT '逻辑引用 sports_venue_order_db.orders.order_id（order-service）；跨服务接口/消息校验',
-  `booking_status` VARCHAR(24) NOT NULL DEFAULT 'CREATING' COMMENT '预约状态：CREATING/ORDER_PENDING/PENDING_PAYMENT/CONFIRMING/CONFIRMED/RELEASING/CANCELLED/EXPIRED/CREATE_FAILED',
+  `booking_status` VARCHAR(24) NOT NULL DEFAULT 'CREATING' COMMENT '预约状态：CREATING/ORDER_PENDING/PENDING_PAYMENT/CONFIRMING/CONFIRMED/CANCEL_PENDING/RELEASING/CANCELLED/EXPIRED/CREATE_FAILED',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号；状态转换同时使用条件更新',
@@ -25,7 +26,7 @@ CREATE TABLE IF NOT EXISTS `booking` (
   UNIQUE KEY `uk_booking_order_id` (`order_id`),
   CONSTRAINT `chk_booking_slot_count` CHECK (`slot_count` > 0),
   CONSTRAINT `chk_booking_amount` CHECK (`quoted_total_amount` >= 0.00),
-  CONSTRAINT `chk_booking_status` CHECK (`booking_status` IN ('CREATING', 'ORDER_PENDING', 'PENDING_PAYMENT', 'CONFIRMING', 'CONFIRMED', 'RELEASING', 'CANCELLED', 'EXPIRED', 'CREATE_FAILED'))
+  CONSTRAINT `chk_booking_status` CHECK (`booking_status` IN ('CREATING', 'ORDER_PENDING', 'PENDING_PAYMENT', 'CONFIRMING', 'CONFIRMED', 'CANCEL_PENDING', 'RELEASING', 'CANCELLED', 'EXPIRED', 'CREATE_FAILED'))
 ) ENGINE=InnoDB COMMENT='预约状态与时间片占用的权威记录；订单状态由 order-service 管理';
 
 CREATE TABLE IF NOT EXISTS `booking_slot` (
@@ -75,7 +76,7 @@ CREATE TABLE IF NOT EXISTS `booking_compensation_task` (
   `task_id` BIGINT UNSIGNED NOT NULL COMMENT '应用生成的全局补偿任务ID，主键',
   `booking_id` BIGINT UNSIGNED NOT NULL COMMENT '逻辑引用 sports_venue_booking_db.booking.booking_id（booking-service）',
   `order_id` BIGINT UNSIGNED NULL COMMENT '逻辑引用 sports_venue_order_db.orders.order_id（order-service）',
-  `task_type` VARCHAR(32) NOT NULL COMMENT '任务类型：RECONCILE_ORDER_PENDING/RECONCILE_PENDING_PAYMENT/RECONCILE_CONFIRMING/RECONCILE_RELEASING',
+  `task_type` VARCHAR(32) NOT NULL COMMENT '任务类型：RECONCILE_ORDER_PENDING/RECONCILE_PENDING_PAYMENT/RECONCILE_CONFIRMING/RECONCILE_RELEASING/RECONCILE_CANCEL_PENDING',
   `source_event_id` VARCHAR(64) NOT NULL COMMENT '触发事件ID；内部任务使用确定性非空任务来源标识',
   `task_status` VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT '任务状态：PENDING/RETRYING/DONE/DEAD',
   `attempt_count` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '已尝试次数',
@@ -85,7 +86,7 @@ CREATE TABLE IF NOT EXISTS `booking_compensation_task` (
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   PRIMARY KEY (`task_id`),
   UNIQUE KEY `uk_booking_compensation_dedupe` (`task_type`, `booking_id`, `source_event_id`),
-  CONSTRAINT `chk_booking_compensation_type` CHECK (`task_type` IN ('RECONCILE_ORDER_PENDING', 'RECONCILE_PENDING_PAYMENT', 'RECONCILE_CONFIRMING', 'RECONCILE_RELEASING')),
+  CONSTRAINT `chk_booking_compensation_type` CHECK (`task_type` IN ('RECONCILE_ORDER_PENDING', 'RECONCILE_PENDING_PAYMENT', 'RECONCILE_CONFIRMING', 'RECONCILE_RELEASING', 'RECONCILE_CANCEL_PENDING')),
   CONSTRAINT `chk_booking_compensation_status` CHECK (`task_status` IN ('PENDING', 'RETRYING', 'DONE', 'DEAD'))
 ) ENGINE=InnoDB COMMENT='预约确认/释放恢复任务；不能替代预约或订单状态';
 

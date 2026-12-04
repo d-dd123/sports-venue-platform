@@ -33,6 +33,7 @@ import {
   type SpecialDateRuleItem,
 } from '@/types/schedule';
 import { SPORT_TYPE_LABEL_MAP, type SportType, type VenueStatus } from '@/types/venue';
+import { getSportCoverImage, getVenueCoverImage } from '@/utils/sportMedia';
 import {
   addDaysToDateStr,
   buildUpcomingDateOptions,
@@ -283,7 +284,7 @@ const bookingActionButtonText = computed(() => {
     return '请选择可用场地';
   }
   if (selectedSlotsList.value.length === 0) {
-    return '请选择预约时间片';
+    return '请选择预约时段';
   }
   return '确认预约';
 });
@@ -354,7 +355,7 @@ async function fetchAvailability(): Promise<void> {
     selectedSlotStarts.value = [];
     availabilityError.value = isApiRequestError(error)
       ? error.message
-      : '获取可预约时间片失败，请稍后重试';
+      : '获取可预约时段失败，请稍后重试';
   } finally {
     if (requestId === availabilityRequestSeq) {
       loadingAvailability.value = false;
@@ -473,7 +474,7 @@ function handleSlotClick(slot: AvailabilitySlotItem, index: number): void {
   // 紧邻左边界 -> 向左扩选
   if (index === firstIdx - 1) {
     if (current.length >= MAX_CONTIGUOUS_SLOTS) {
-      ElMessage.warning('单次预约最多连续选择 4 个时间片（4 小时）');
+      ElMessage.warning('单次预约最多连续选择 4 小时');
       return;
     }
     selectedSlotStarts.value = [slot.startTime, ...current];
@@ -483,7 +484,7 @@ function handleSlotClick(slot: AvailabilitySlotItem, index: number): void {
   // 紧邻右边界 -> 向右扩选
   if (index === lastIdx + 1) {
     if (current.length >= MAX_CONTIGUOUS_SLOTS) {
-      ElMessage.warning('单次预约最多连续选择 4 个时间片（4 小时）');
+      ElMessage.warning('单次预约最多连续选择 4 小时');
       return;
     }
     selectedSlotStarts.value = [...current, slot.startTime];
@@ -504,7 +505,7 @@ function handleSlotClick(slot: AvailabilitySlotItem, index: number): void {
 
   // 点击非相邻时段或连续区间中间时段 -> 重置为本次点击时段
   selectedSlotStarts.value = [slot.startTime];
-  ElMessage.info('单次预约仅支持同一场地连续时间片，已为您切换为所选时段');
+  ElMessage.info('单次预约仅支持同一场地连续时段，已为您切换为所选时段');
 }
 
 function generateIdempotencyKey(): string {
@@ -576,7 +577,7 @@ async function pollPendingOnce(manual = false): Promise<void> {
 
     if (latest.bookingStatus === 'CREATE_FAILED') {
       stopPendingPolling();
-      pendingStatusMessage.value = '订单未能生成，已释放锁定时间片，请重新发起预约。';
+      pendingStatusMessage.value = '未能完成下单，已释放所选时段，请重新发起预约。';
       resetIdempotencyCache();
       void fetchAvailability();
       return;
@@ -584,7 +585,7 @@ async function pollPendingOnce(manual = false): Promise<void> {
 
     if (latest.bookingStatus === 'CANCELLED' || latest.bookingStatus === 'EXPIRED') {
       stopPendingPolling();
-      pendingStatusMessage.value = '该预约已关闭，请重新选择时间片。';
+      pendingStatusMessage.value = '该预约已关闭，请重新选择时段。';
       resetIdempotencyCache();
       void fetchAvailability();
       return;
@@ -597,7 +598,7 @@ async function pollPendingOnce(manual = false): Promise<void> {
       }, 2000);
     } else {
       pendingPolling.value = false;
-      pendingStatusMessage.value = '订单仍在后台确认中，您可以点击“立即刷新状态”或前往「我的预约」查看最终结果。';
+      pendingStatusMessage.value = '订单仍在确认中，您可以点击“立即刷新”或前往「我的预约」查看结果。';
     }
   } catch (error) {
     pendingPolling.value = false;
@@ -637,14 +638,14 @@ async function handleCreateBooking(): Promise<void> {
 
     if (!outcome.pendingOrder && outcome.result.orderId) {
       resetIdempotencyCache();
-      ElMessage.success('预约已锁定，请在 15 分钟内完成模拟支付');
+      ElMessage.success('场地已锁定，请在 15 分钟内完成支付');
       await router.push({ name: 'order-detail', params: { orderId: outcome.result.orderId } });
       return;
     }
 
     pendingBookingResult.value = outcome.result;
     pendingPollCount.value = 0;
-    pendingStatusMessage.value = '时间片已为您暂时锁定，正在等待订单服务确认订单状态...';
+    pendingStatusMessage.value = '已为您暂时锁定场地，正在生成订单...';
     pendingDialogVisible.value = true;
     stopPendingPolling();
     pendingPollTimer = setTimeout(() => {
@@ -705,21 +706,29 @@ onBeforeUnmount(() => {
   <div class="venue-booking-detail-page">
     <div class="top-nav-bar">
       <el-button link :icon="ArrowLeft" class="back-btn" @click="goBack">
-        返回场馆发现
+        返回找场馆
       </el-button>
       <el-button
         :loading="loadingDetail || loadingAvailability"
         :icon="Refresh"
         @click="fetchPageData"
       >
-        刷新状态
+        刷新场次
       </el-button>
     </div>
 
-    <!-- 1. 场馆头部信息 + 运动项目选择 -->
-    <section v-loading="loadingDetail" class="svp-card venue-hero-card">
+    <!-- 1. 场馆画报头图卡 + 运动项目选择 -->
+    <section v-loading="loadingDetail" class="svp-surface-card venue-hero-card">
       <template v-if="venue">
         <div class="hero-top">
+          <div class="hero-cover-box">
+            <img
+              :src="selectedSportType ? getSportCoverImage(selectedSportType) : getVenueCoverImage(venue.sportTypes)"
+              :alt="venue.venueName"
+              class="hero-cover-img"
+            />
+          </div>
+
           <div class="hero-main">
             <div class="hero-title-row">
               <h1 class="venue-title">{{ venue.venueName }}</h1>
@@ -747,23 +756,23 @@ onBeforeUnmount(() => {
             </div>
 
             <p v-if="venue.description" class="venue-desc">{{ venue.description }}</p>
-          </div>
-        </div>
 
-        <div class="hero-sport-bar">
-          <span class="sport-bar-label">选择运动项目</span>
-          <div class="sport-pills">
-            <button
-              v-for="item in sportSelectorItems"
-              :key="item.sportType"
-              type="button"
-              class="sport-pill"
-              :class="{ 'is-active': selectedSportType === item.sportType }"
-              @click="selectSport(item.sportType)"
-            >
-              <span>{{ item.label }}</span>
-              <span class="pill-count">{{ item.courtCount }} 块场地</span>
-            </button>
+            <div class="hero-sport-bar">
+              <span class="sport-bar-label">运动项目</span>
+              <div class="sport-pills">
+                <button
+                  v-for="item in sportSelectorItems"
+                  :key="item.sportType"
+                  type="button"
+                  class="sport-pill"
+                  :class="{ 'is-active': selectedSportType === item.sportType }"
+                  @click="selectSport(item.sportType)"
+                >
+                  <span>{{ item.label }}</span>
+                  <span class="pill-count">{{ item.courtCount }} 块场地</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </template>
@@ -778,15 +787,18 @@ onBeforeUnmount(() => {
       title="该场馆当前处于「暂停营业」状态，仅支持查看场地与价格信息，禁止发起预约。"
     />
 
-    <!-- 2. 主预约工作区：选择日期 -> 选择场地 -> 点选当天连续时间片 -->
-    <section v-if="detail && selectedSportType" class="svp-card booking-workspace-card">
+    <!-- 2. 主预约工作区：选择日期 -> 选择场地 -> 点选当天连续时段 -->
+    <section v-if="detail && selectedSportType" class="svp-surface-card booking-workspace-card">
       <!-- Step 1: 日期栏（未来7天 + 30天日历入口） -->
       <div class="workspace-block">
         <div class="block-header">
           <div>
-            <h2 class="block-title">选择预约日期</h2>
+            <h2 class="block-title">
+              <span class="step-num mono-text">01</span>
+              <span>选择预约日期</span>
+            </h2>
             <p class="block-subtitle">
-              支持查询未来 30 天安排（默认展示近 7 天，右侧日历可切换未来第 8~30 天）
+              支持查看未来 30 天排期与价格，可在线预约未来 7 天内的场次
             </p>
           </div>
 
@@ -871,9 +883,12 @@ onBeforeUnmount(() => {
       <div class="workspace-block">
         <div class="block-header">
           <div>
-            <h2 class="block-title">选择{{ selectedSportLabel }}场地</h2>
+            <h2 class="block-title">
+              <span class="step-num mono-text">02</span>
+              <span>选择{{ selectedSportLabel }}场地</span>
+            </h2>
             <p class="block-subtitle">
-              共 {{ courtCardItems.length }} 块启用中场地，展示所选日期的最终有效价格与实时可约数量
+              共 {{ courtCardItems.length }} 块场地开放，点击切换不同场地查看当天实时报价与空位
             </p>
           </div>
         </div>
@@ -936,28 +951,31 @@ onBeforeUnmount(() => {
 
       <div class="workspace-divider" />
 
-      <!-- Step 3: 选中场地当天实时时间片、价格与连续多选 -->
+      <!-- Step 3: 选中场地当天实时时段、价格与连续多选 -->
       <div class="workspace-block">
         <div class="block-header">
           <div>
             <div class="slot-title-row">
               <h2 class="block-title">
-                {{
-                  selectedCourtDisplayName
-                    ? `${selectedCourtDisplayName} · 当天可预约时间片`
-                    : '当天可预约时间片'
-                }}
+                <span class="step-num mono-text">03</span>
+                <span>
+                  {{
+                    selectedCourtDisplayName
+                      ? `${selectedCourtDisplayName} · 选择时段`
+                      : '选择预约时段'
+                  }}
+                </span>
               </h2>
               <el-tag v-if="selectedDate" size="small" effect="plain" class="mono-text">
                 {{ selectedDate }} {{ selectedDateWeekdayLabel }}
               </el-tag>
             </div>
             <p class="block-subtitle">
-              点选「可预约」时间片支持同场地连续多选（单次最多 4 小时，再次点击已选首尾时段可取消）；已约满或不可预约时段不可点击
+              点选「可预约」时段支持同场地连续多选（单次最多 4 小时，再次点击首尾时段可取消）
             </p>
           </div>
 
-          <div class="slot-legend" aria-label="时间片状态图例">
+          <div class="slot-legend" aria-label="时段状态图例">
             <span class="legend-item">
               <span class="legend-dot is-available" />
               <span>可预约</span>
@@ -996,7 +1014,7 @@ onBeforeUnmount(() => {
           <el-empty
             v-else-if="!loadingAvailability && !selectedDateSchedule.isOpen"
             :image-size="64"
-            :description="`${selectedDate}（${selectedDateWeekdayLabel}）${selectedDateSchedule.closedReason}，暂无可预约时间片`"
+            :description="`${selectedDate}（${selectedDateWeekdayLabel}）${selectedDateSchedule.closedReason}，当日暂不开放预约`"
           />
 
           <div v-else-if="currentCourtSlots.length > 0" class="slots-grid">
@@ -1070,7 +1088,7 @@ onBeforeUnmount(() => {
                   仅开放未来一周内（{{ venueToday }} 至 {{ maxOrderableDate }}）预约，当前日期仅供查看排期与价格
                 </template>
                 <template v-else-if="!selectedDateSchedule.isOpen">当前所选日期不营业</template>
-                <template v-else>请在上方点选「可预约」的连续 60 分钟时间片</template>
+                <template v-else>请在上方点选「可预约」的连续时段</template>
               </span>
             </div>
           </div>
@@ -1089,7 +1107,7 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- 3. 常规营业时间与特殊日期安排（可展开信息区，默认折叠） -->
-    <section v-if="detail" class="svp-card info-collapse-card">
+    <section v-if="detail" class="svp-surface-card info-collapse-card">
       <el-collapse v-model="expandedInfoNames">
         <el-collapse-item name="hours">
           <template #title>
@@ -1111,7 +1129,7 @@ onBeforeUnmount(() => {
 
           <div class="collapse-body">
             <div class="hours-section">
-              <h3 class="sub-info-title">常规每周营业时间（时区：{{ venue?.zoneId }}）</h3>
+              <h3 class="sub-info-title">常规每周营业时间</h3>
               <el-empty
                 v-if="sortedSchedules.length === 0"
                 :image-size="56"
@@ -1214,9 +1232,6 @@ onBeforeUnmount(() => {
           :title="pendingStatusMessage"
         />
         <el-descriptions :column="1" border size="small" class="pending-desc-list">
-          <el-descriptions-item label="预约单号">
-            <span class="mono-text">{{ pendingBookingResult.bookingId }}</span>
-          </el-descriptions-item>
           <el-descriptions-item label="当前状态">
             <el-tag
               size="small"
@@ -1226,9 +1241,9 @@ onBeforeUnmount(() => {
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="场馆 / 场地">
-            {{ pendingBookingResult.venueNameSnapshot }} · {{ pendingBookingResult.courtCodeSnapshot }}
+            {{ pendingBookingResult.venueNameSnapshot }} · {{ formatCourtDisplayName(pendingBookingResult.sportTypeSnapshot, pendingBookingResult.courtCodeSnapshot) }}
           </el-descriptions-item>
-          <el-descriptions-item label="营业日与时段">
+          <el-descriptions-item label="预约日期与时段">
             <span>{{ pendingBookingResult.businessDate }}</span>
             <span v-if="pendingBookingResult.slots.length > 0" class="mono-text">
               （{{
@@ -1240,7 +1255,7 @@ onBeforeUnmount(() => {
               }}）
             </span>
           </el-descriptions-item>
-          <el-descriptions-item label="报价合计">
+          <el-descriptions-item label="费用合计">
             <span class="mono-text">{{ formatConsumerPrice(pendingBookingResult.quotedTotalAmount) }}</span>
           </el-descriptions-item>
         </el-descriptions>
@@ -1254,7 +1269,7 @@ onBeforeUnmount(() => {
             :loading="pendingPolling"
             @click="pollPendingOnce(true)"
           >
-            立即刷新状态
+            立即刷新
           </el-button>
         </div>
       </template>
@@ -1283,22 +1298,34 @@ onBeforeUnmount(() => {
 
 .venue-hero-card {
   padding: 22px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
 }
 
 .hero-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  gap: 24px;
+  align-items: center;
+}
+
+.hero-cover-box {
+  aspect-ratio: 16 / 10;
+  border-radius: var(--svp-radius-lg);
+  overflow: hidden;
+  background: var(--svp-ink);
+}
+
+.hero-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .hero-main {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
 .hero-title-row {
@@ -1310,9 +1337,9 @@ onBeforeUnmount(() => {
 
 .venue-title {
   margin: 0;
-  font-size: 21px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--svp-ink);
 }
 
 .hero-meta-row {
@@ -1417,9 +1444,24 @@ onBeforeUnmount(() => {
 
 .block-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--svp-ink);
+}
+
+.step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: var(--svp-radius-sm);
+  background: var(--svp-ink);
+  color: var(--svp-primary);
+  font-size: 11.5px;
+  font-weight: 700;
 }
 
 .block-subtitle {
@@ -1766,14 +1808,17 @@ onBeforeUnmount(() => {
 }
 
 .booking-footer-bar {
-  margin-top: 6px;
-  padding-top: 16px;
-  border-top: 1px solid var(--svp-border);
+  margin-top: 8px;
+  padding: 18px 22px;
+  border-radius: var(--svp-radius-lg);
+  background: var(--svp-ink);
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 14px;
+  box-shadow: var(--svp-shadow-md);
 }
 
 .booking-summary-left {
@@ -1794,7 +1839,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 6px;
   font-size: 13.5px;
-  color: var(--svp-text-primary);
+  color: #f8fafc;
 }
 
 .range-highlight {
@@ -1803,12 +1848,12 @@ onBeforeUnmount(() => {
 
 .summary-total-line {
   font-size: 13px;
-  color: var(--svp-text-secondary);
+  color: rgba(248, 250, 252, 0.78);
 }
 
 .total-amount {
-  font-size: 18px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 800;
   color: var(--svp-primary);
 }
 
@@ -1817,7 +1862,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   font-size: 13.5px;
-  color: var(--svp-text-muted);
+  color: rgba(248, 250, 252, 0.72);
 }
 
 .info-collapse-card {
@@ -1932,6 +1977,10 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 960px) {
+  .hero-top {
+    grid-template-columns: 1fr;
+  }
+
   .date-strip {
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import BrandLogo from '@/components/BrandLogo.vue';
-import { appEnv } from '@/config/env';
+import heroArenaImg from '@/assets/sports/hero-arena.jpg';
 
 defineProps<{
   heading: string;
@@ -11,35 +11,38 @@ defineProps<{
 <template>
   <div class="auth-page">
     <aside class="auth-aside">
+      <img :src="heroArenaImg" alt="" class="aside-bg-img" aria-hidden="true" />
+      <div class="aside-overlay" aria-hidden="true" />
+
       <div class="aside-inner">
         <BrandLogo theme="dark" />
 
         <div class="aside-hero">
-          <span class="aside-tag">运动场馆预约服务</span>
-          <h1 class="aside-title">{{ appEnv.appTitle }}</h1>
+          <span class="aside-tag">XINGDONG SPORTS</span>
+          <h1 class="aside-title">随时开场，<br />热爱不等待</h1>
           <p class="aside-desc">
-            面向运动用户、场馆商家与平台管理员的一站式服务平台，轻松完成找场馆、订时段与订单管理。
+            星动场汇聚城市优质体育馆与专业球场，一站式完成挑场馆、选时段、锁场地与线上结算。
           </p>
         </div>
 
-        <div class="aside-specs">
-          <div class="spec-item">
-            <span class="spec-label">场馆快速发现</span>
-            <span class="spec-value">按运动项目与城市区域浏览已营业场馆、场地及实时价格</span>
+        <div class="aside-highlights">
+          <div class="highlight-item">
+            <span class="highlight-dot" />
+            <span>覆盖羽毛球、篮球、足球、网球、游泳健身等热门运动</span>
           </div>
-          <div class="spec-item">
-            <span class="spec-label">在线时段预约</span>
-            <span class="spec-value">按小时选择连续空闲场地时段，下单后即可在线确认预约</span>
+          <div class="highlight-item">
+            <span class="highlight-dot" />
+            <span>实时查看未来 30 天场馆排期与分时段透明价格</span>
           </div>
-          <div class="spec-item">
-            <span class="spec-label">订单轻松管理</span>
-            <span class="spec-value">随时查看预约详情与历史订单状态，出行安排一目了然</span>
+          <div class="highlight-item">
+            <span class="highlight-dot" />
+            <span>线上选场锁位、快速支付与行程日程管理一步到位</span>
           </div>
         </div>
       </div>
 
       <div class="aside-footer">
-        <span class="mono-text">{{ appEnv.appTitle }}</span>
+        <span>星动场 · 专业运动场馆发现与预约平台</span>
       </div>
     </aside>
 
@@ -58,7 +61,7 @@ defineProps<{
       </div>
 
       <footer class="auth-footer">
-        <span>{{ appEnv.appTitle }}</span>
+        <span>星动场 · XINGDONG SPORTS</span>
       </footer>
     </main>
   </div>
@@ -68,95 +71,116 @@ defineProps<{
 .auth-page {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 420px 1fr;
-  background-color: var(--svp-bg-card);
+  grid-template-columns: 460px 1fr;
+  background-color: var(--svp-bg-page);
 }
 
 .auth-aside {
-  background-color: var(--svp-bg-sidebar);
+  position: relative;
+  overflow: hidden;
+  background-color: var(--svp-ink);
   color: var(--svp-text-inverse);
-  padding: 36px 36px 28px;
+  padding: 40px 40px 32px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  border-right: 1px solid var(--svp-sidebar-border);
-  /* 细腻的建筑网格底纹，克制无渐变 */
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
-  background-size: 28px 28px;
+}
+
+.aside-bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.42;
+}
+
+.aside-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(17, 19, 24, 0.68) 0%,
+    rgba(17, 19, 24, 0.82) 55%,
+    rgba(17, 19, 24, 0.96) 100%
+  );
+}
+
+.aside-inner,
+.aside-footer {
+  position: relative;
+  z-index: 2;
 }
 
 .aside-inner {
   display: flex;
   flex-direction: column;
-  gap: 40px;
+  gap: 44px;
 }
 
 .aside-hero {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .aside-tag {
   display: inline-block;
   align-self: flex-start;
-  padding: 3px 9px;
+  padding: 4px 10px;
   font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
   font-family: var(--svp-font-mono);
-  color: #93c5fd;
-  background-color: rgba(59, 130, 246, 0.14);
-  border: 1px solid rgba(59, 130, 246, 0.28);
-  border-radius: var(--svp-radius-sm);
+  color: var(--svp-primary);
+  background-color: rgba(0, 181, 120, 0.14);
+  border: 1px solid rgba(0, 181, 120, 0.34);
+  border-radius: 999px;
 }
 
 .aside-title {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.35;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
   color: #ffffff;
 }
 
 .aside-desc {
   margin: 0;
-  font-size: 13.5px;
-  line-height: 1.65;
-  color: #94a3b8;
+  font-size: 14px;
+  line-height: 1.7;
+  color: rgba(248, 250, 252, 0.78);
 }
 
-.aside-specs {
+.aside-highlights {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   padding-top: 24px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.spec-item {
+.highlight-item {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: rgba(248, 250, 252, 0.86);
 }
 
-.spec-label {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #e2e8f0;
-}
-
-.spec-value {
-  font-size: 12.5px;
-  color: #94a3b8;
-  line-height: 1.5;
+.highlight-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--svp-primary);
+  flex-shrink: 0;
 }
 
 .aside-footer {
   font-size: 12px;
-  color: #64748b;
-  padding-top: 20px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  color: rgba(248, 250, 252, 0.56);
 }
 
 .auth-main {
@@ -164,26 +188,26 @@ defineProps<{
   flex-direction: column;
   justify-content: space-between;
   align-items: center;
-  padding: 32px 24px 24px;
+  padding: 36px 24px 24px;
   background-color: var(--svp-bg-page);
 }
 
 .auth-mobile-brand {
   display: none;
   width: 100%;
-  max-width: 420px;
+  max-width: 430px;
   margin-bottom: 16px;
 }
 
 .auth-form-container {
   width: 100%;
-  max-width: 420px;
+  max-width: 430px;
   margin: auto 0;
   background-color: var(--svp-bg-card);
   border: 1px solid var(--svp-border);
-  border-radius: var(--svp-radius-lg);
-  box-shadow: var(--svp-shadow-sm);
-  padding: 32px;
+  border-radius: var(--svp-radius-xl);
+  box-shadow: var(--svp-shadow-md);
+  padding: 36px 34px;
 }
 
 .auth-header {
@@ -192,27 +216,24 @@ defineProps<{
 
 .auth-title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--svp-ink);
 }
 
 .auth-subtitle {
   margin: 6px 0 0;
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--svp-text-muted);
 }
 
 .auth-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin-top: 24px;
   font-size: 12px;
   color: var(--svp-text-muted);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   .auth-page {
     grid-template-columns: 1fr;
   }

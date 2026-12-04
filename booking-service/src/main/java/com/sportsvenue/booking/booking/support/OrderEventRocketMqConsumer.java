@@ -24,7 +24,7 @@ import java.util.List;
 public class OrderEventRocketMqConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(OrderEventRocketMqConsumer.class);
-    private static final String SUBSCRIPTION_EXPRESSION = "OrderPaid || OrderClosed";
+    private static final String SUBSCRIPTION_EXPRESSION = "OrderPaid || OrderClosed || ORDER_REFUNDED";
 
     private final BookingRocketMqProperties properties;
     private final BookingOrderEventService bookingOrderEventService;

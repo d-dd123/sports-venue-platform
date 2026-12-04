@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { ArrowRight, Location, Phone, Refresh, Search, Shop } from '@element-plus/icons-vue';
+import { ArrowRight, Location, Phone, Refresh, Search } from '@element-plus/icons-vue';
 import { venueApi } from '@/api/venue';
 import { isApiRequestError } from '@/types/api';
 import {
@@ -12,7 +12,9 @@ import {
   type VenueStatus,
   type VenueSummary,
 } from '@/types/venue';
+import { getVenueCoverImage } from '@/utils/sportMedia';
 
+const route = useRoute();
 const router = useRouter();
 
 const loading = ref(false);
@@ -33,15 +35,18 @@ const filters = reactive<{
   keyword: '',
 });
 
-const venueStatusMeta: Partial<
-  Record<VenueStatus, { label: string; type: 'success' | 'warning' | 'info' }>
-> = {
-  OPEN: { label: '营业中', type: 'success' },
-  PAUSED: { label: '暂停营业', type: 'warning' },
+const venueStatusMeta: Partial<Record<VenueStatus, { label: string; isOpen: boolean }>> = {
+  OPEN: { label: '营业中', isOpen: true },
+  PAUSED: { label: '暂停营业', isOpen: false },
 };
 
 const hasActiveFilters = computed(() =>
-  Boolean(filters.sportType || filters.city.trim() || filters.district.trim() || filters.keyword.trim()),
+  Boolean(
+    filters.sportType ||
+      filters.city.trim() ||
+      filters.district.trim() ||
+      filters.keyword.trim(),
+  ),
 );
 
 function formatSportLabel(sport: SportType): string {
@@ -49,7 +54,18 @@ function formatSportLabel(sport: SportType): string {
 }
 
 function formatLocation(venue: VenueSummary): string {
-  return [venue.province, venue.city, venue.district].filter(Boolean).join(' / ');
+  return [venue.city, venue.district].filter(Boolean).join(' · ') || venue.province;
+}
+
+function syncFiltersFromQuery(): void {
+  const rawSport = typeof route.query.sportType === 'string' ? route.query.sportType.trim() : '';
+  const validSport = SPORT_TYPE_OPTIONS.some((opt) => opt.value === rawSport)
+    ? (rawSport as SportType)
+    : '';
+  const rawKeyword = typeof route.query.keyword === 'string' ? route.query.keyword.trim() : '';
+
+  filters.sportType = validSport;
+  filters.keyword = rawKeyword;
 }
 
 async function fetchVenues(): Promise<void> {
@@ -92,6 +108,7 @@ function handleReset(): void {
   filters.district = '';
   filters.keyword = '';
   page.value = 1;
+  void router.replace({ name: 'venues' });
   void fetchVenues();
 }
 
@@ -110,19 +127,29 @@ function goToDetail(venueId: string): void {
   void router.push({ name: 'venue-detail', params: { venueId } });
 }
 
+watch(
+  () => [route.query.sportType, route.query.keyword],
+  () => {
+    syncFiltersFromQuery();
+    page.value = 1;
+    void fetchVenues();
+  },
+);
+
 onMounted(() => {
+  syncFiltersFromQuery();
   void fetchVenues();
 });
 </script>
 
 <template>
   <div class="venue-discovery-page">
-    <section class="svp-card filter-card">
+    <section class="svp-surface-card filter-card">
       <div class="filter-header">
         <div>
-          <h1 class="page-heading">场馆发现</h1>
+          <h1 class="page-heading">找场馆</h1>
           <p class="page-subheading">
-            浏览平台已审核上架的运动场馆，支持按运动项目、城市区域与场馆名称关键词快速检索
+            按运动项目、所在城区或场馆名称筛选，即刻查看空场时段并预约
           </p>
         </div>
 
@@ -153,7 +180,7 @@ onMounted(() => {
       <div class="search-bar">
         <el-input
           v-model="filters.keyword"
-          placeholder="搜索场馆名称关键词"
+          placeholder="搜索场馆名称"
           clearable
           :prefix-icon="Search"
           class="keyword-input"
@@ -177,7 +204,7 @@ onMounted(() => {
           @clear="handleSearch"
         />
         <div class="search-actions">
-          <el-button type="primary" :loading="loading" @click="handleSearch">查询</el-button>
+          <el-button type="primary" :loading="loading" @click="handleSearch">搜索</el-button>
           <el-button v-if="hasActiveFilters" @click="handleReset">重置</el-button>
         </div>
       </div>
@@ -186,24 +213,24 @@ onMounted(() => {
     <section class="results-section">
       <div class="results-summary-bar">
         <span>
-          共找到 <strong class="mono-text">{{ total }}</strong> 家已上架场馆
+          共找到 <strong class="mono-text">{{ total }}</strong> 家运动场馆
         </span>
-        <span class="order-hint">营业中场馆优先展示；暂停营业场馆暂不开放预约</span>
+        <span class="order-hint">营业中场馆优先展示</span>
       </div>
 
       <div v-loading="loading" class="venues-list-wrap">
         <el-empty
           v-if="!loading && venues.length === 0"
-          :description="hasActiveFilters ? '未找到符合筛选条件的场馆' : '平台暂无已上架的场馆'"
+          :description="hasActiveFilters ? '未找到符合条件的场馆，换个关键词试试' : '暂无可浏览的场馆'"
         >
-          <el-button v-if="hasActiveFilters" @click="handleReset">清空筛选条件</el-button>
+          <el-button v-if="hasActiveFilters" @click="handleReset">查看全部场馆</el-button>
         </el-empty>
 
         <div v-else class="venues-grid">
           <article
             v-for="venue in venues"
             :key="venue.venueId"
-            class="svp-card venue-card"
+            class="svp-surface-card venue-card"
             :class="{ 'is-paused': venue.venueStatus === 'PAUSED' }"
             role="button"
             tabindex="0"
@@ -211,55 +238,61 @@ onMounted(() => {
             @keydown.enter.prevent="goToDetail(venue.venueId)"
             @keydown.space.prevent="goToDetail(venue.venueId)"
           >
-            <div class="venue-card-head">
-              <h2 class="venue-name">{{ venue.venueName }}</h2>
-              <el-tag
-                size="small"
-                :type="venueStatusMeta[venue.venueStatus]?.type ?? 'info'"
-                effect="light"
+            <div class="venue-cover-wrap">
+              <img
+                :src="getVenueCoverImage(venue.sportTypes)"
+                :alt="venue.venueName"
+                class="venue-cover-img"
+              />
+              <span
+                class="cover-status-badge"
+                :class="venueStatusMeta[venue.venueStatus]?.isOpen ? 'is-open' : 'is-paused'"
               >
                 {{ venueStatusMeta[venue.venueStatus]?.label ?? venue.venueStatus }}
-              </el-tag>
-            </div>
-
-            <div class="venue-sports">
-              <el-tag
-                v-for="sport in venue.sportTypes"
-                :key="sport"
-                size="small"
-                effect="plain"
-              >
-                {{ formatSportLabel(sport) }}
-              </el-tag>
-            </div>
-
-            <div class="venue-meta-list">
-              <div class="meta-line">
+              </span>
+              <span class="cover-city-pill">
                 <el-icon><Location /></el-icon>
-                <span>{{ formatLocation(venue) }} · {{ venue.address }}</span>
-              </div>
-              <div class="meta-line">
-                <el-icon><Phone /></el-icon>
-                <span class="mono-text">{{ venue.contactPhone }}</span>
-              </div>
-              <div v-if="venue.merchantName" class="meta-line">
-                <el-icon><Shop /></el-icon>
-                <span>{{ venue.merchantName }}</span>
-              </div>
+                <span>{{ formatLocation(venue) }}</span>
+              </span>
             </div>
 
-            <p class="venue-desc">
-              {{ venue.description || '支持查看启用中场地、营业时间表及分时价格规则。' }}
-            </p>
+            <div class="venue-card-body">
+              <h2 class="venue-name">{{ venue.venueName }}</h2>
 
-            <div class="venue-card-footer">
-              <span class="footer-status-tip">
-                {{ venue.venueStatus === 'PAUSED' ? '暂停营业 · 仅供浏览参考' : '可查看场地与分时价格' }}
-              </span>
-              <span class="detail-link">
-                <span>查看详情与价格</span>
-                <el-icon><ArrowRight /></el-icon>
-              </span>
+              <div class="venue-sports">
+                <span
+                  v-for="sport in venue.sportTypes"
+                  :key="sport"
+                  class="sport-chip"
+                >
+                  {{ formatSportLabel(sport) }}
+                </span>
+              </div>
+
+              <div class="venue-meta-list">
+                <div class="meta-line">
+                  <el-icon><Location /></el-icon>
+                  <span class="meta-ellipsis">{{ venue.address }}</span>
+                </div>
+                <div class="meta-line">
+                  <el-icon><Phone /></el-icon>
+                  <span class="mono-text">{{ venue.contactPhone }}</span>
+                </div>
+              </div>
+
+              <p class="venue-desc">
+                {{ venue.description || '点击进入查看场地分布、开放时间与实时可预约时段。' }}
+              </p>
+
+              <div class="venue-card-footer">
+                <span class="footer-status-tip">
+                  {{ venue.venueStatus === 'PAUSED' ? '暂停营业 · 仅可浏览' : '在线选场锁定' }}
+                </span>
+                <span class="detail-link">
+                  <span>{{ venue.venueStatus === 'PAUSED' ? '查看场馆' : '选场预约' }}</span>
+                  <el-icon><ArrowRight /></el-icon>
+                </span>
+              </div>
             </div>
           </article>
         </div>
@@ -285,11 +318,11 @@ onMounted(() => {
 .venue-discovery-page {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
 }
 
 .filter-card {
-  padding: 20px 24px;
+  padding: 22px 26px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -305,14 +338,14 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--svp-ink);
 }
 
 .page-subheading {
   margin: 4px 0 0;
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--svp-text-muted);
 }
 
@@ -320,7 +353,7 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-bottom: 12px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--svp-border);
 }
 
@@ -329,8 +362,9 @@ onMounted(() => {
   background: var(--svp-bg-subtle);
   color: var(--svp-text-secondary);
   border-radius: 999px;
-  padding: 5px 14px;
-  font-size: 12.5px;
+  padding: 6px 15px;
+  font-size: 13px;
+  font-weight: 500;
   font-family: inherit;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -338,14 +372,14 @@ onMounted(() => {
 
 .filter-pill:hover {
   border-color: var(--svp-primary);
-  color: var(--svp-primary);
+  color: var(--svp-primary-hover);
 }
 
 .filter-pill.is-active {
-  background: var(--svp-primary);
-  border-color: var(--svp-primary);
+  background: var(--svp-ink);
+  border-color: var(--svp-ink);
   color: #ffffff;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .search-bar {
@@ -391,20 +425,19 @@ onMounted(() => {
 }
 
 .venues-list-wrap {
-  min-height: 220px;
+  min-height: 240px;
 }
 
 .venues-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
 }
 
 .venue-card {
-  padding: 18px 20px;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 12px;
   cursor: pointer;
   transition:
     border-color 0.16s ease,
@@ -413,29 +446,85 @@ onMounted(() => {
 }
 
 .venue-card.is-paused {
-  background: var(--svp-bg-subtle);
+  opacity: 0.88;
 }
 
 .venue-card:hover,
 .venue-card:focus-visible {
   outline: none;
-  border-color: var(--svp-primary);
-  box-shadow: var(--svp-shadow-sm);
-  transform: translateY(-1px);
+  border-color: var(--svp-primary-border);
+  box-shadow: var(--svp-shadow-md);
+  transform: translateY(-3px);
 }
 
-.venue-card-head {
+.venue-cover-wrap {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background-color: var(--svp-ink);
+}
+
+.venue-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.3s ease;
+}
+
+.venue-card:hover .venue-cover-img {
+  transform: scale(1.03);
+}
+
+.cover-status-badge {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
+.cover-status-badge.is-open {
+  background: rgba(0, 181, 120, 0.92);
+  color: #ffffff;
+}
+
+.cover-status-badge.is-paused {
+  background: rgba(17, 19, 24, 0.72);
+  color: #f1f5f9;
+}
+
+.cover-city-pill {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(17, 19, 24, 0.68);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 11.5px;
+}
+
+.venue-card-body {
+  padding: 18px 20px;
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 10px;
+  flex: 1;
 }
 
 .venue-name {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--svp-ink);
   line-height: 1.35;
 }
 
@@ -443,6 +532,15 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.sport-chip {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--svp-radius-sm);
+  background: var(--svp-bg-subtle);
+  color: var(--svp-text-secondary);
 }
 
 .venue-meta-list {
@@ -457,6 +555,13 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.meta-ellipsis {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .venue-desc {
@@ -479,7 +584,7 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .footer-status-tip {
@@ -490,13 +595,29 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-weight: 500;
-  color: var(--svp-primary);
+  font-weight: 600;
+  color: var(--svp-primary-hover);
 }
 
 .pagination-bar {
   display: flex;
   justify-content: flex-end;
   padding-top: 4px;
+}
+
+@media (max-width: 1024px) {
+  .venues-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .venues-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .region-input {
+    width: 100%;
+  }
 }
 </style>

@@ -323,12 +323,12 @@ onMounted(() => {
 
 <template>
   <div class="schedule-panel-wrap">
-    <section class="svp-card schedule-section">
+    <section class="svp-surface-card schedule-section">
       <div class="section-header">
         <div>
           <h2 class="section-title">常规星期营业排期</h2>
           <p class="section-subtitle">
-            按周配置整点营业时段（60 分钟为一个预约片），场馆所在地时区：
+            按整点小时配置营业时段，当前场馆时区：
             <span class="mono-text">{{ venue.zoneId }}</span>
           </p>
         </div>
@@ -421,14 +421,14 @@ onMounted(() => {
 
           <div class="weekday-slots">
             <span v-if="row.isOpen" class="slots-badge">
-              {{ calculateHourlySlots(row.openTime, row.closeTime) }} 个预约片
+              {{ calculateHourlySlots(row.openTime, row.closeTime) }} 个时段
             </span>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="svp-card schedule-section">
+    <section class="svp-surface-card schedule-section">
       <div class="section-header">
         <div>
           <h2 class="section-title">特殊日期规则</h2>

@@ -148,7 +148,7 @@ function handleCreateSpecialDate(): void {
 
 <template>
   <div class="detail-sections">
-    <section class="svp-card detail-card">
+    <section class="svp-surface-card detail-card">
       <div class="section-header">
         <div class="section-heading">
           <div class="title-row">
@@ -280,7 +280,7 @@ function handleCreateSpecialDate(): void {
       </div>
     </section>
 
-    <section class="svp-card detail-card">
+    <section class="svp-surface-card detail-card">
       <div class="section-header">
         <div class="section-heading">
           <div class="title-row">

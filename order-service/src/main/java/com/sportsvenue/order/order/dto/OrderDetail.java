@@ -1,9 +1,12 @@
 package com.sportsvenue.order.order.dto;
 
+import com.sportsvenue.order.order.constant.OrderRefundStatus;
 import com.sportsvenue.order.order.entity.OrderEntity;
 import com.sportsvenue.order.order.entity.OrderPriceSnapshotEntity;
 import com.sportsvenue.order.payment.dto.PaymentRecordItem;
 import com.sportsvenue.order.payment.entity.PaymentRecordEntity;
+import com.sportsvenue.order.refund.dto.RefundRecordItem;
+import com.sportsvenue.order.refund.entity.RefundRecordEntity;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -31,19 +34,24 @@ public record OrderDetail(
         Instant paymentDeadline,
         BigDecimal totalAmount,
         String orderStatus,
+        String refundStatus,
+        BigDecimal refundedAmount,
         String closeReason,
         Instant paidAt,
+        Instant refundedAt,
         Instant closedAt,
         Instant createdAt,
         Instant updatedAt,
         List<OrderPriceSnapshotItem> priceSnapshots,
-        List<PaymentRecordItem> payments
+        List<PaymentRecordItem> payments,
+        List<RefundRecordItem> refunds
 ) {
 
     public static OrderDetail from(
             OrderEntity entity,
             List<OrderPriceSnapshotEntity> snapshots,
-            List<PaymentRecordEntity> paymentRecords
+            List<PaymentRecordEntity> paymentRecords,
+            List<RefundRecordEntity> refundRecords
     ) {
         List<OrderPriceSnapshotItem> snapshotItems = snapshots == null
                 ? List.of()
@@ -51,6 +59,9 @@ public record OrderDetail(
         List<PaymentRecordItem> paymentItems = paymentRecords == null
                 ? List.of()
                 : paymentRecords.stream().map(PaymentRecordItem::from).toList();
+        List<RefundRecordItem> refundItems = refundRecords == null
+                ? List.of()
+                : refundRecords.stream().map(RefundRecordItem::from).toList();
         return new OrderDetail(
                 entity.getOrderId().toString(),
                 entity.getOrderNo(),
@@ -68,13 +79,17 @@ public record OrderDetail(
                 entity.getPaymentDeadline().toInstant(ZoneOffset.UTC),
                 entity.getTotalAmount(),
                 entity.getOrderStatus(),
+                entity.getRefundStatus() == null ? OrderRefundStatus.NONE : entity.getRefundStatus(),
+                entity.getRefundedAmount() == null ? BigDecimal.ZERO.setScale(2) : entity.getRefundedAmount(),
                 entity.getCloseReason(),
                 entity.getPaidAt() == null ? null : entity.getPaidAt().toInstant(ZoneOffset.UTC),
+                entity.getRefundedAt() == null ? null : entity.getRefundedAt().toInstant(ZoneOffset.UTC),
                 entity.getClosedAt() == null ? null : entity.getClosedAt().toInstant(ZoneOffset.UTC),
                 entity.getCreatedAt().toInstant(ZoneOffset.UTC),
                 entity.getUpdatedAt().toInstant(ZoneOffset.UTC),
                 snapshotItems,
-                paymentItems
+                paymentItems,
+                refundItems
         );
     }
 }

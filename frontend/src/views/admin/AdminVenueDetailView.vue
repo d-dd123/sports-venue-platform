@@ -255,7 +255,7 @@ onMounted(() => {
       </el-button>
     </div>
 
-    <section v-loading="loadingVenue" class="svp-card venue-hero-card">
+    <section v-loading="loadingVenue" class="svp-surface-card venue-hero-card">
       <template v-if="venue">
         <div class="hero-main">
           <div class="hero-title-row">
@@ -356,7 +356,7 @@ onMounted(() => {
 
     <el-tabs v-model="activeWorkspaceTab" class="workspace-tabs">
       <el-tab-pane label="场地核查" name="courts">
-        <section class="svp-card courts-panel">
+        <section class="svp-surface-card courts-panel">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">场馆场地总览（只读核查）</h2>
@@ -474,7 +474,7 @@ onMounted(() => {
         label-position="top"
         require-asterisk-position="right"
       >
-        <el-form-item label="审核/监管说明（写入审计日志）" prop="reason">
+        <el-form-item label="审核/监管说明（必填）" prop="reason">
           <el-input
             v-model="actionForm.reason"
             type="textarea"

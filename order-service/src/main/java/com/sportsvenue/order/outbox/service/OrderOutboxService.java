@@ -89,6 +89,41 @@ public class OrderOutboxService {
         insertOutboxRecord(eventId, orderId, OutboxEventType.ORDER_CLOSED, aggregateVersion, payload, closedAtUtc);
     }
 
+    /**
+     * 写入 ORDER_REFUNDED 事件至 message_outbox。
+     */
+    public void saveOrderRefundedEvent(
+            Long orderId,
+            String orderNo,
+            Long bookingId,
+            Long userId,
+            Long refundId,
+            String refundNo,
+            BigDecimal refundAmount,
+            String refundChannel,
+            long aggregateVersion,
+            LocalDateTime refundedAtUtc
+    ) {
+        String eventId = OutboxEventType.orderRefundedEventId(orderId);
+        Instant occurredAt = refundedAtUtc.toInstant(ZoneOffset.UTC);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("eventId", eventId);
+        payload.put("eventType", OutboxEventType.ORDER_REFUNDED);
+        payload.put("orderId", orderId.toString());
+        payload.put("orderNo", orderNo);
+        payload.put("bookingId", bookingId.toString());
+        payload.put("userId", userId.toString());
+        payload.put("refundId", refundId.toString());
+        payload.put("refundNo", refundNo);
+        payload.put("refundAmount", refundAmount);
+        payload.put("refundChannel", refundChannel);
+        payload.put("refundedAt", occurredAt);
+        payload.put("occurredAt", occurredAt);
+
+        insertOutboxRecord(eventId, orderId, OutboxEventType.ORDER_REFUNDED, aggregateVersion, payload, refundedAtUtc);
+    }
+
     private void insertOutboxRecord(
             String eventId,
             Long orderId,

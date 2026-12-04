@@ -6,6 +6,7 @@ export type BookingStatus =
   | 'PENDING_PAYMENT'
   | 'CONFIRMING'
   | 'CONFIRMED'
+  | 'CANCEL_PENDING'
   | 'RELEASING'
   | 'CANCELLED'
   | 'EXPIRED'
@@ -15,15 +16,16 @@ export const BOOKING_STATUS_META: Record<
   BookingStatus,
   { label: string; type: 'success' | 'warning' | 'danger' | 'info' | 'primary' }
 > = {
-  CREATING: { label: '创建中', type: 'warning' },
-  ORDER_PENDING: { label: '订单确认中', type: 'warning' },
+  CREATING: { label: '订单生成中', type: 'warning' },
+  ORDER_PENDING: { label: '订单生成中', type: 'warning' },
   PENDING_PAYMENT: { label: '待支付', type: 'primary' },
   CONFIRMING: { label: '预约确认中', type: 'warning' },
   CONFIRMED: { label: '预约已确认', type: 'success' },
-  RELEASING: { label: '占片释放中', type: 'info' },
-  CANCELLED: { label: '已取消', type: 'info' },
-  EXPIRED: { label: '已超时关闭', type: 'info' },
-  CREATE_FAILED: { label: '创建失败', type: 'danger' },
+  CANCEL_PENDING: { label: '取消处理中', type: 'warning' },
+  RELEASING: { label: '取消处理中', type: 'info' },
+  CANCELLED: { label: '预约已取消', type: 'info' },
+  EXPIRED: { label: '预约已过期', type: 'info' },
+  CREATE_FAILED: { label: '预约未成功', type: 'danger' },
 };
 
 export interface CreateBookingRequest {
@@ -56,6 +58,7 @@ export interface BookingSummary {
   slotCount: number;
   quotedTotalAmount: number;
   holdExpiresAt: string;
+  cancelDeadlineAt?: string | null;
   orderId?: string | null;
   bookingStatus: BookingStatus;
   createdAt: string;
@@ -88,6 +91,24 @@ export interface BookingCreateResult {
 export interface BookingCreateOutcome {
   pendingOrder: boolean;
   result: BookingCreateResult;
+  message: string;
+}
+
+export interface BookingCancelResult {
+  bookingId: string;
+  orderId?: string | null;
+  bookingStatus: BookingStatus;
+  refundStatus: string;
+  refundId?: string | null;
+  refundNo?: string | null;
+  refundAmount?: number | null;
+  refundedAt?: string | null;
+  cancelDeadlineAt?: string | null;
+}
+
+export interface BookingCancelOutcome {
+  pendingConvergence: boolean;
+  result: BookingCancelResult;
   message: string;
 }
 

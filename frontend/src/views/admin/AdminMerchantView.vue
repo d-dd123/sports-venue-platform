@@ -262,11 +262,11 @@ onMounted(async () => {
 
 <template>
   <div class="admin-merchant-page">
-    <section class="svp-card toolbar-card">
+    <section class="svp-surface-card toolbar-card">
       <div>
-        <h1 class="page-heading">平台管理 · 商家与场馆管理</h1>
+        <h1 class="page-heading">商家与场馆审核</h1>
         <p class="page-subheading">
-          审核商家入驻与启停管理，展开商家行或点击「旗下场馆」即可审核、监管其名下场馆
+          审核商家入驻与经营状态，展开商家行或进入「旗下场馆」审核管理场馆
         </p>
       </div>
 
@@ -288,7 +288,7 @@ onMounted(async () => {
       </div>
     </section>
 
-    <section class="svp-card table-card">
+    <section class="svp-surface-card table-card">
       <el-table
         v-loading="loading"
         :data="items"
@@ -612,9 +612,10 @@ onMounted(async () => {
 
 .page-heading {
   margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--svp-ink);
+  letter-spacing: -0.02em;
 }
 
 .page-subheading {

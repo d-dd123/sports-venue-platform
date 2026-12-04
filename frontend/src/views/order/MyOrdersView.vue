@@ -8,12 +8,12 @@ import { isApiRequestError } from '@/types/api';
 import { formatUtcDateTimeInZone } from '@/types/booking';
 import { formatCourtDisplayName } from '@/types/court';
 import {
-  ORDER_CLOSE_REASON_LABEL,
-  ORDER_STATUS_META,
+  getOrderBusinessStatusMeta,
   type OrderStatus,
   type OrderSummary,
 } from '@/types/order';
 import { SPORT_TYPE_LABEL_MAP } from '@/types/venue';
+import { getSportCoverImage } from '@/utils/sportMedia';
 import { formatConsumerPrice } from '@/utils/venueBookingView';
 
 const router = useRouter();
@@ -21,14 +21,15 @@ const router = useRouter();
 const loading = ref(false);
 const items = ref<OrderSummary[]>([]);
 const page = ref(1);
-const pageSize = ref(20);
+const pageSize = ref(12);
 const total = ref(0);
 const statusFilter = ref<OrderStatus | ''>('');
 
-const orderStatusOptions: Array<{ value: OrderStatus; label: string }> = [
+const orderStatusOptions: Array<{ value: OrderStatus | ''; label: string }> = [
+  { value: '', label: '全部订单' },
   { value: 'PENDING_PAYMENT', label: '待支付' },
-  { value: 'PAID', label: '已支付' },
-  { value: 'CLOSED', label: '已关闭' },
+  { value: 'PAID', label: '支付成功' },
+  { value: 'CLOSED', label: '已关闭 / 已取消' },
 ];
 
 async function fetchOrders(): Promise<void> {
@@ -50,7 +51,11 @@ async function fetchOrders(): Promise<void> {
   }
 }
 
-function handleStatusChange(): void {
+function selectStatus(status: OrderStatus | ''): void {
+  if (statusFilter.value === status) {
+    return;
+  }
+  statusFilter.value = status;
   page.value = 1;
   void fetchOrders();
 }
@@ -85,170 +90,126 @@ onMounted(() => {
 
 <template>
   <div class="my-orders-page">
-    <section class="svp-card header-card">
+    <section class="svp-surface-card header-card">
       <div class="header-row">
         <div>
           <h1 class="page-heading">我的订单</h1>
           <p class="page-subheading">
-            查看名下场馆预约订单、逐片价格快照、模拟支付与取消记录
+            查看个人场馆订单、支付进度与场地费用明细
           </p>
         </div>
 
         <div class="header-actions">
-          <el-select
-            v-model="statusFilter"
-            clearable
-            placeholder="全部状态"
-            style="width: 150px"
-            @change="handleStatusChange"
-          >
-            <el-option
-              v-for="opt in orderStatusOptions"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
-            />
-          </el-select>
-
-          <el-button :icon="Refresh" :loading="loading" @click="fetchOrders">
-            刷新
-          </el-button>
-
-          <el-button type="primary" :icon="Calendar" @click="goToVenues">
-            去预约场馆
-          </el-button>
+          <el-button :icon="Refresh" :loading="loading" @click="fetchOrders">刷新</el-button>
+          <el-button type="primary" :icon="Calendar" @click="goToVenues">去预约场馆</el-button>
         </div>
       </div>
-    </section>
 
-    <section class="svp-card table-card">
-      <el-table v-loading="loading" :data="items" stripe style="width: 100%">
-        <el-table-column label="订单编号" min-width="190">
-          <template #default="{ row }">
-            <div class="mono-text order-no-text">{{ (row as OrderSummary).orderNo }}</div>
-            <div class="sub-muted mono-text">预约 {{ (row as OrderSummary).bookingId }}</div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="场馆与场地" min-width="220">
-          <template #default="{ row }">
-            <div class="venue-cell">
-              <el-button
-                link
-                type="primary"
-                class="venue-link-btn"
-                @click="goToVenue((row as OrderSummary).venueId)"
-              >
-                {{ (row as OrderSummary).venueNameSnapshot }}
-              </el-button>
-              <div class="court-meta">
-                <el-tag size="small" effect="plain">
-                  {{
-                    SPORT_TYPE_LABEL_MAP[(row as OrderSummary).sportTypeSnapshot] ??
-                    (row as OrderSummary).sportTypeSnapshot
-                  }}
-                </el-tag>
-                <span>
-                  {{
-                    formatCourtDisplayName(
-                      (row as OrderSummary).sportTypeSnapshot,
-                      (row as OrderSummary).courtCodeSnapshot,
-                    )
-                  }}
-                </span>
-              </div>
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="营业日 / 时长" width="150">
-          <template #default="{ row }">
-            <div class="mono-text">{{ (row as OrderSummary).businessDate }}</div>
-            <div class="sub-muted">共 {{ (row as OrderSummary).slotCount }} 小时</div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="订单总额" width="120" align="right">
-          <template #default="{ row }">
-            <span class="amount-text mono-text">
-              {{ formatConsumerPrice((row as OrderSummary).totalAmount) }}
-            </span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="订单状态" width="160">
-          <template #default="{ row }">
-            <el-tag
-              size="small"
-              :type="ORDER_STATUS_META[(row as OrderSummary).orderStatus]?.type ?? 'info'"
-            >
-              {{
-                ORDER_STATUS_META[(row as OrderSummary).orderStatus]?.label ??
-                (row as OrderSummary).orderStatus
-              }}
-            </el-tag>
-            <div v-if="(row as OrderSummary).closeReason" class="sub-muted">
-              {{
-                ORDER_CLOSE_REASON_LABEL[(row as OrderSummary).closeReason!] ??
-                (row as OrderSummary).closeReason
-              }}
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="支付截止 / 创建时间" min-width="180">
-          <template #default="{ row }">
-            <div class="mono-text sub-muted">
-              止：{{
-                formatUtcDateTimeInZone(
-                  (row as OrderSummary).paymentDeadline,
-                  (row as OrderSummary).venueZoneId,
-                )
-              }}
-            </div>
-            <div class="mono-text sub-muted">
-              建：{{
-                formatUtcDateTimeInZone(
-                  (row as OrderSummary).createdAt,
-                  (row as OrderSummary).venueZoneId,
-                )
-              }}
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="操作" width="120" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              link
-              :type="(row as OrderSummary).orderStatus === 'PENDING_PAYMENT' ? 'primary' : 'success'"
-              :icon="Tickets"
-              @click="goToOrderDetail((row as OrderSummary).orderId)"
-            >
-              {{ (row as OrderSummary).orderStatus === 'PENDING_PAYMENT' ? '去支付' : '查看详情' }}
-            </el-button>
-          </template>
-        </el-table-column>
-
-        <template #empty>
-          <el-empty description="暂无符合条件的订单记录">
-            <el-button type="primary" @click="goToVenues">浏览场馆并预约</el-button>
-          </el-empty>
-        </template>
-      </el-table>
-
-      <div v-if="total > 0" class="pagination-bar">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          @current-change="handlePageChange"
-          @size-change="handlePageSizeChange"
-        />
+      <div class="filter-pills">
+        <button
+          v-for="opt in orderStatusOptions"
+          :key="opt.label"
+          type="button"
+          class="status-pill"
+          :class="{ 'is-active': statusFilter === opt.value }"
+          @click="selectStatus(opt.value)"
+        >
+          {{ opt.label }}
+        </button>
       </div>
     </section>
+
+    <div v-loading="loading" class="cards-wrap">
+      <el-empty
+        v-if="!loading && items.length === 0"
+        description="暂无符合条件的订单记录"
+        class="svp-surface-card empty-card"
+      >
+        <el-button type="primary" @click="goToVenues">浏览场馆并预约</el-button>
+      </el-empty>
+
+      <div v-else class="order-cards-list">
+        <article
+          v-for="row in items"
+          :key="row.orderId"
+          class="svp-surface-card order-item-card"
+        >
+          <img
+            :src="getSportCoverImage(row.sportTypeSnapshot)"
+            :alt="row.venueNameSnapshot"
+            class="item-thumb"
+            @click="goToVenue(row.venueId)"
+          />
+
+          <div class="item-body">
+            <div class="item-top-row">
+              <div class="item-badges">
+                <span class="sport-tag">
+                  {{ SPORT_TYPE_LABEL_MAP[row.sportTypeSnapshot] ?? row.sportTypeSnapshot }}
+                </span>
+                <el-tag
+                  size="small"
+                  :type="getOrderBusinessStatusMeta(row.orderStatus, row.closeReason, row.refundStatus).type"
+                >
+                  {{ getOrderBusinessStatusMeta(row.orderStatus, row.closeReason, row.refundStatus).label }}
+                </el-tag>
+              </div>
+              <span class="item-price mono-text">
+                {{ formatConsumerPrice(row.totalAmount) }}
+              </span>
+            </div>
+
+            <h2 class="item-venue-name" @click="goToVenue(row.venueId)">
+              {{ row.venueNameSnapshot }}
+            </h2>
+
+            <div class="item-meta-line">
+              <span>{{ formatCourtDisplayName(row.sportTypeSnapshot, row.courtCodeSnapshot) }}</span>
+              <span class="sep">·</span>
+              <span class="mono-text">{{ row.businessDate }}</span>
+              <span class="sep">·</span>
+              <span>共 {{ row.slotCount }} 小时</span>
+            </div>
+
+            <div class="item-foot-row">
+              <div class="foot-meta">
+                <span class="mono-text">订单号 {{ row.orderNo }}</span>
+                <span class="sep">·</span>
+                <span class="mono-text">
+                  <template v-if="row.orderStatus === 'PENDING_PAYMENT'">
+                    支付截止 {{ formatUtcDateTimeInZone(row.paymentDeadline, row.venueZoneId) }}
+                  </template>
+                  <template v-else>
+                    下单 {{ formatUtcDateTimeInZone(row.createdAt, row.venueZoneId) }}
+                  </template>
+                </span>
+              </div>
+
+              <el-button
+                size="small"
+                :type="row.orderStatus === 'PENDING_PAYMENT' ? 'primary' : 'default'"
+                :icon="Tickets"
+                @click="goToOrderDetail(row.orderId)"
+              >
+                {{ row.orderStatus === 'PENDING_PAYMENT' ? '立即支付' : '查看订单' }}
+              </el-button>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+
+    <div v-if="total > 0" class="pagination-bar">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-sizes="[12, 24, 48]"
+        layout="total, sizes, prev, pager, next"
+        @current-change="handlePageChange"
+        @size-change="handlePageSizeChange"
+      />
+    </div>
   </div>
 </template>
 
@@ -256,12 +217,14 @@ onMounted(() => {
 .my-orders-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
-.header-card,
-.table-card {
-  padding: 20px 22px;
+.header-card {
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .header-row {
@@ -274,68 +237,174 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--svp-ink);
 }
 
 .page-subheading {
   margin: 4px 0 0;
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--svp-text-muted);
 }
 
 .header-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
 
-.order-no-text {
-  font-weight: 600;
-  color: var(--svp-text-primary);
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.venue-cell {
+.status-pill {
+  border: 1px solid var(--svp-border);
+  background: var(--svp-bg-subtle);
+  color: var(--svp-text-secondary);
+  border-radius: 999px;
+  padding: 6px 15px;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.status-pill.is-active {
+  background: var(--svp-ink);
+  border-color: var(--svp-ink);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.cards-wrap {
+  min-height: 220px;
+}
+
+.empty-card {
+  padding: 40px 24px;
+}
+
+.order-cards-list {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
+  gap: 14px;
 }
 
-.venue-link-btn {
-  padding: 0;
-  height: auto;
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.court-meta {
+.order-item-card {
+  padding: 18px 20px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 18px;
+}
+
+.item-thumb {
+  width: 124px;
+  height: 90px;
+  border-radius: var(--svp-radius-md);
+  object-fit: cover;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.item-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.item-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sport-tag {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--svp-radius-sm);
+  background: var(--svp-bg-subtle);
   color: var(--svp-text-secondary);
 }
 
-.amount-text {
-  font-weight: 600;
-  color: var(--svp-text-primary);
+.item-price {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--svp-ink);
 }
 
-.sub-muted {
+.item-venue-name {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--svp-ink);
+  cursor: pointer;
+}
+
+.item-venue-name:hover {
+  color: var(--svp-primary-hover);
+}
+
+.item-meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--svp-text-secondary);
+}
+
+.sep {
+  color: var(--svp-border-strong);
+}
+
+.item-foot-row {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--svp-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.foot-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 12px;
   color: var(--svp-text-muted);
 }
 
 .pagination-bar {
-  margin-top: 16px;
   display: flex;
   justify-content: flex-end;
 }
 
-.mono-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+@media (max-width: 640px) {
+  .order-item-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .item-thumb {
+    width: 100%;
+    height: 150px;
+  }
 }
 </style>

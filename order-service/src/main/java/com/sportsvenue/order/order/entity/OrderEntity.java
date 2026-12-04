@@ -34,8 +34,11 @@ public class OrderEntity {
     private LocalDateTime paymentDeadline;
     private BigDecimal totalAmount;
     private String orderStatus;
+    private String refundStatus;
+    private BigDecimal refundedAmount;
     private String closeReason;
     private LocalDateTime paidAt;
+    private LocalDateTime refundedAt;
     private LocalDateTime closedAt;
     private LocalDateTime createdAt;
     private String updatedByType;

@@ -8,6 +8,7 @@ public final class OutboxEventType {
     public static final String AGGREGATE_TYPE_ORDER = "ORDER";
     public static final String ORDER_PAID = "OrderPaid";
     public static final String ORDER_CLOSED = "OrderClosed";
+    public static final String ORDER_REFUNDED = "ORDER_REFUNDED";
 
     private OutboxEventType() {
     }
@@ -18,5 +19,9 @@ public final class OutboxEventType {
 
     public static String orderClosedEventId(Long orderId) {
         return "ORDER_CLOSED:" + orderId;
+    }
+
+    public static String orderRefundedEventId(Long orderId) {
+        return "ORDER_REFUNDED:" + orderId;
     }
 }

@@ -54,7 +54,7 @@ const actionForm = reactive({
 
 const actionRules: FormRules<typeof actionForm> = {
   reason: [
-    { required: true, message: '请输入操作说明（将写入审计日志）', trigger: ['blur', 'change'] },
+    { required: true, message: '请输入操作说明（系统将自动记录）', trigger: ['blur', 'change'] },
     {
       validator: (_rule, value: string, callback) => {
         if (!value || !value.trim()) {
@@ -273,7 +273,7 @@ onMounted(() => {
 
 <template>
   <div class="admin-users-page">
-    <section class="svp-card filter-card">
+    <section class="svp-surface-card filter-card">
       <div class="header-row">
         <div>
           <h1 class="page-heading">用户管理</h1>
@@ -322,7 +322,7 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="svp-card table-card">
+    <section class="svp-surface-card table-card">
       <el-table v-loading="loading" :data="items" stripe style="width: 100%">
         <el-table-column label="用户 ID" min-width="180">
           <template #default="{ row }">
@@ -541,7 +541,7 @@ onMounted(() => {
         type="info"
         show-icon
         :closable="false"
-        title="操作生效后将递增目标账号令牌版本使现有会话失效，并写入平台审计日志。"
+        title="操作生效后将使该账号当前登录状态立即失效，相关记录将自动留档。"
         class="dialog-alert"
       />
 
@@ -561,14 +561,14 @@ onMounted(() => {
         label-position="top"
         require-asterisk-position="right"
       >
-        <el-form-item label="操作说明（写入审计日志，必填）" prop="reason">
+        <el-form-item label="操作说明（必填，系统自动记录）" prop="reason">
           <el-input
             v-model="actionForm.reason"
             type="textarea"
             :rows="3"
             maxlength="256"
             show-word-limit
-            placeholder="请输入变更原因或审计说明"
+            placeholder="请输入变更说明"
           />
         </el-form-item>
       </el-form>
@@ -616,9 +616,10 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--svp-ink);
+  letter-spacing: -0.02em;
 }
 
 .page-subheading {

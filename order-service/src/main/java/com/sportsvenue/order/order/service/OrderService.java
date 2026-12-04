@@ -9,12 +9,15 @@ import com.sportsvenue.order.order.constant.OrderActorType;
 import com.sportsvenue.order.order.constant.OrderCloseReason;
 import com.sportsvenue.order.order.constant.OrderIdempotencyScope;
 import com.sportsvenue.order.order.constant.OrderIdempotencyStatus;
+import com.sportsvenue.order.order.constant.OrderRefundStatus;
 import com.sportsvenue.order.order.constant.OrderStatus;
 import com.sportsvenue.order.order.dto.InternalCreateOrderRequest;
 import com.sportsvenue.order.order.dto.InternalOrderSlotRequest;
 import com.sportsvenue.order.order.dto.InternalOrderStatusSnapshot;
+import com.sportsvenue.order.order.dto.InternalRefundOrderRequest;
 import com.sportsvenue.order.order.dto.OrderDetail;
 import com.sportsvenue.order.order.dto.OrderPayResult;
+import com.sportsvenue.order.order.dto.OrderRefundResult;
 import com.sportsvenue.order.order.dto.OrderSummary;
 import com.sportsvenue.order.order.dto.PayOrderRequest;
 import com.sportsvenue.order.order.entity.OrderEntity;
@@ -37,6 +40,9 @@ import com.sportsvenue.order.payment.constant.PaymentStatus;
 import com.sportsvenue.order.payment.entity.PaymentRecordEntity;
 import com.sportsvenue.order.payment.mapper.PaymentRecordMapper;
 import com.sportsvenue.order.payment.service.PaymentRecordService;
+import com.sportsvenue.order.refund.entity.RefundRecordEntity;
+import com.sportsvenue.order.refund.mapper.RefundRecordMapper;
+import com.sportsvenue.order.refund.service.RefundRecordService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -88,6 +94,8 @@ public class OrderService {
     private final OrderIdempotencyMapper orderIdempotencyMapper;
     private final PaymentRecordMapper paymentRecordMapper;
     private final PaymentRecordService paymentRecordService;
+    private final RefundRecordMapper refundRecordMapper;
+    private final RefundRecordService refundRecordService;
     private final OrderOutboxService orderOutboxService;
     private final UserMembershipClient userMembershipClient;
     private final TransactionTemplate transactionTemplate;
@@ -99,6 +107,8 @@ public class OrderService {
             OrderIdempotencyMapper orderIdempotencyMapper,
             PaymentRecordMapper paymentRecordMapper,
             PaymentRecordService paymentRecordService,
+            RefundRecordMapper refundRecordMapper,
+            RefundRecordService refundRecordService,
             OrderOutboxService orderOutboxService,
             UserMembershipClient userMembershipClient,
             PlatformTransactionManager transactionManager,
@@ -109,6 +119,8 @@ public class OrderService {
         this.orderIdempotencyMapper = orderIdempotencyMapper;
         this.paymentRecordMapper = paymentRecordMapper;
         this.paymentRecordService = paymentRecordService;
+        this.refundRecordMapper = refundRecordMapper;
+        this.refundRecordService = refundRecordService;
         this.orderOutboxService = orderOutboxService;
         this.userMembershipClient = userMembershipClient;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
@@ -161,6 +173,192 @@ public class OrderService {
             log.error("Database failure while querying order by bookingId={}", bookingId, ex);
             throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
         }
+    }
+
+    /**
+     * 服务间模拟原支付渠道全额退款：
+     * 1) 在订单行锁事务内校验幂等键、归属预约/用户、已支付且未退款状态及原始支付成功记录；
+     * 2) 写入 refund_record（唯一 successful_order_guard=orderId）、原子置 orders.refund_status=REFUNDED、写入幂等与 ORDER_REFUNDED Outbox。
+     */
+    public OrderRefundResult refundOrderInternal(
+            String rawOrderId,
+            String rawIdempotencyKey,
+            InternalRefundOrderRequest request
+    ) {
+        String idempotencyKey = normalizeIdempotencyKey(rawIdempotencyKey);
+        Long orderId = parsePositiveId(rawOrderId, "orderId");
+        if (request == null) {
+            throw new InvalidOrderRequestException("退款请求体不能为空");
+        }
+        Long bookingId = parsePositiveId(request.bookingId(), "bookingId");
+        Long userId = parsePositiveId(request.userId(), "userId");
+        String reason = normalizeRefundReason(request.reason());
+        byte[] requestHash = OrderRequestHashSupport.hashRefundOrderRequest(orderId, bookingId, userId);
+
+        RefundTransactionOutcome outcome;
+        try {
+            outcome = transactionTemplate.execute(status ->
+                    executeRefundInTransaction(orderId, bookingId, userId, idempotencyKey, reason, requestHash));
+        } catch (DuplicateKeyException ex) {
+            outcome = resolveRefundDuplicateConflict(orderId, idempotencyKey, requestHash, ex);
+        } catch (DataAccessException ex) {
+            log.error("Database failure while refunding orderId={}", orderId, ex);
+            throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
+        }
+
+        if (outcome instanceof RefundTransactionOutcome.Succeeded succeeded) {
+            return succeeded.result();
+        }
+        if (outcome instanceof RefundTransactionOutcome.Conflict conflict) {
+            throw new OrderConflictException(conflict.errorCode(), conflict.message());
+        }
+        throw new OrderServiceUnavailableException("订单退款处理异常，请稍后查询订单状态");
+    }
+
+    private RefundTransactionOutcome executeRefundInTransaction(
+            Long orderId,
+            Long bookingId,
+            Long userId,
+            String idempotencyKey,
+            String reason,
+            byte[] requestHash
+    ) {
+        OrderEntity order = orderMapper.findByIdForUpdate(orderId);
+        if (order == null) {
+            throw new OrderNotFoundException("订单不存在");
+        }
+        if (!bookingId.equals(order.getBookingId())) {
+            throw new OrderConflictException("ORDER_BOOKING_MISMATCH", "订单与预约记录不匹配");
+        }
+        if (!userId.equals(order.getUserId())) {
+            throw new OrderAccessDeniedException("无权操作他人订单退款");
+        }
+
+        OrderIdempotencyEntity existingIdem = orderIdempotencyMapper.findByKey(
+                OrderIdempotencyScope.REFUND, orderId, idempotencyKey
+        );
+        if (existingIdem != null) {
+            return resolveExistingRefundIdempotency(order, existingIdem, requestHash);
+        }
+
+        String currentRefundStatus = order.getRefundStatus() == null ? OrderRefundStatus.NONE : order.getRefundStatus();
+        if (OrderRefundStatus.REFUNDED.equals(currentRefundStatus)) {
+            return new RefundTransactionOutcome.Conflict("ORDER_ALREADY_REFUNDED", "订单已完成退款，请勿重复退款");
+        }
+        if (OrderRefundStatus.REFUNDING.equals(currentRefundStatus)) {
+            return new RefundTransactionOutcome.Conflict("ORDER_REFUND_IN_PROGRESS", "订单退款正在处理中，请稍后查询");
+        }
+        if (!OrderStatus.PAID.equals(order.getOrderStatus())) {
+            return new RefundTransactionOutcome.Conflict("ORDER_NOT_PAID", "仅已支付订单支持退款");
+        }
+
+        PaymentRecordEntity succeededPayment = paymentRecordMapper.findSucceededByOrderId(orderId);
+        if (succeededPayment == null) {
+            return new RefundTransactionOutcome.Conflict("PAYMENT_RECORD_NOT_FOUND", "未找到原支付成功记录，无法发起退款");
+        }
+
+        Instant nowInstant = Instant.now(clock).truncatedTo(ChronoUnit.MILLIS);
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC);
+
+        RefundRecordEntity refund = refundRecordService.recordSucceeded(
+                orderId,
+                bookingId,
+                succeededPayment.getPaymentId(),
+                idempotencyKey,
+                order.getTotalAmount(),
+                reason,
+                nowUtc
+        );
+        int updatedRows = orderMapper.markRefunded(orderId, userId, order.getTotalAmount(), order.getVersion(), nowUtc);
+        if (updatedRows != 1) {
+            throw new OrderConflictException("ORDER_STATE_CONFLICT", "订单状态已变更，请刷新后重试");
+        }
+        insertOrderIdempotency(
+                OrderIdempotencyScope.REFUND,
+                orderId,
+                idempotencyKey,
+                requestHash,
+                OrderIdempotencyStatus.SUCCEEDED,
+                refund.getRefundId(),
+                nowUtc
+        );
+        long nextVersion = order.getVersion() + 1L;
+        orderOutboxService.saveOrderRefundedEvent(
+                orderId,
+                order.getOrderNo(),
+                bookingId,
+                userId,
+                refund.getRefundId(),
+                refund.getRefundNo(),
+                order.getTotalAmount(),
+                refund.getRefundChannel(),
+                nextVersion,
+                nowUtc
+        );
+
+        order.setRefundStatus(OrderRefundStatus.REFUNDED);
+        order.setRefundedAmount(order.getTotalAmount());
+        order.setRefundedAt(nowUtc);
+        order.setUpdatedByType(OrderActorType.USER);
+        order.setUpdatedById(userId);
+        order.setUpdatedAt(nowUtc);
+        order.setVersion(nextVersion);
+        return new RefundTransactionOutcome.Succeeded(OrderRefundResult.from(order, refund));
+    }
+
+    private RefundTransactionOutcome resolveRefundDuplicateConflict(
+            Long orderId,
+            String idempotencyKey,
+            byte[] requestHash,
+            DuplicateKeyException originalException
+    ) {
+        try {
+            OrderEntity order = orderMapper.selectById(orderId);
+            OrderIdempotencyEntity existingIdem = orderIdempotencyMapper.findByKey(
+                    OrderIdempotencyScope.REFUND, orderId, idempotencyKey
+            );
+            if (order != null && existingIdem != null) {
+                return resolveExistingRefundIdempotency(order, existingIdem, requestHash);
+            }
+            if (order != null && OrderRefundStatus.REFUNDED.equals(order.getRefundStatus())) {
+                return new RefundTransactionOutcome.Conflict("ORDER_ALREADY_REFUNDED", "订单已完成退款，请勿重复退款");
+            }
+        } catch (DataAccessException ex) {
+            log.error("Failed to resolve refund duplicate conflict for orderId={}", orderId, ex);
+            throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
+        }
+        throw new OrderConflictException("ORDER_REFUND_CONFLICT", "订单退款发生并发冲突: " + originalException.getMostSpecificCause().getMessage());
+    }
+
+    private RefundTransactionOutcome resolveExistingRefundIdempotency(
+            OrderEntity order,
+            OrderIdempotencyEntity existingIdem,
+            byte[] requestHash
+    ) {
+        if (!Arrays.equals(existingIdem.getRequestHash(), requestHash)) {
+            throw new OrderConflictException("IDEMPOTENCY_KEY_CONFLICT", "幂等键已用于不同的退款请求");
+        }
+        RefundRecordEntity refund = existingIdem.getResultRefId() != null
+                ? refundRecordMapper.selectById(existingIdem.getResultRefId())
+                : refundRecordMapper.findByOrderIdAndRequestKey(order.getOrderId(), existingIdem.getIdempotencyKey());
+        if (OrderIdempotencyStatus.SUCCEEDED.equals(existingIdem.getOperationStatus()) && refund != null) {
+            return new RefundTransactionOutcome.Succeeded(OrderRefundResult.from(order, refund));
+        }
+        if (OrderIdempotencyStatus.FAILED.equals(existingIdem.getOperationStatus())) {
+            String failureCode = refund != null && refund.getFailureCode() != null
+                    ? refund.getFailureCode()
+                    : "ORDER_REFUND_REJECTED";
+            return new RefundTransactionOutcome.Conflict(failureCode, "该退款请求未通过，请刷新订单状态");
+        }
+        return new RefundTransactionOutcome.Conflict("ORDER_REFUND_IN_PROGRESS", "相同退款请求正在处理中，请稍后查询");
+    }
+
+    private String normalizeRefundReason(String rawReason) {
+        if (rawReason == null || rawReason.isBlank()) {
+            return "USER_CANCEL_AFTER_PAID";
+        }
+        String trimmed = rawReason.trim();
+        return trimmed.length() <= 128 ? trimmed : trimmed.substring(0, 128);
     }
 
     /**
@@ -769,8 +967,11 @@ public class OrderService {
         order.setPaymentDeadline(paymentDeadlineUtc);
         order.setTotalAmount(input.totalAmount());
         order.setOrderStatus(OrderStatus.PENDING_PAYMENT);
+        order.setRefundStatus(OrderRefundStatus.NONE);
+        order.setRefundedAmount(BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY));
         order.setCloseReason(null);
         order.setPaidAt(null);
+        order.setRefundedAt(null);
         order.setClosedAt(null);
         order.setCreatedAt(nowUtc);
         order.setUpdatedByType(OrderActorType.SYSTEM);
@@ -801,7 +1002,7 @@ public class OrderService {
                 orderId,
                 nowUtc
         );
-        return OrderDetail.from(order, snapshots, List.of());
+        return OrderDetail.from(order, snapshots, List.of(), List.of());
     }
 
     private OrderDetail resolveCreateDuplicateConflict(
@@ -876,13 +1077,16 @@ public class OrderService {
         }
         List<PaymentRecordEntity> payments =
                 paymentRecordMapper.findByOrderIdOrderByRequestedAt(existingOrder.getOrderId());
-        return OrderDetail.from(existingOrder, existingSnapshots, payments);
+        List<RefundRecordEntity> refunds =
+                refundRecordMapper.findByOrderIdOrderByRequestedAt(existingOrder.getOrderId());
+        return OrderDetail.from(existingOrder, existingSnapshots, payments, refunds);
     }
 
     private OrderDetail assembleOrderDetail(OrderEntity order) {
         List<OrderPriceSnapshotEntity> snapshots = orderPriceSnapshotMapper.findByOrderIdOrderBySlotStart(order.getOrderId());
         List<PaymentRecordEntity> payments = paymentRecordMapper.findByOrderIdOrderByRequestedAt(order.getOrderId());
-        return OrderDetail.from(order, snapshots, payments);
+        List<RefundRecordEntity> refunds = refundRecordMapper.findByOrderIdOrderByRequestedAt(order.getOrderId());
+        return OrderDetail.from(order, snapshots, payments, refunds);
     }
 
     private ValidatedCreateInput validateCreateRequest(InternalCreateOrderRequest request) {
@@ -1100,6 +1304,16 @@ public class OrderService {
         }
 
         record Conflict(String errorCode, String message) implements CancelTransactionOutcome {
+        }
+    }
+
+    private sealed interface RefundTransactionOutcome
+            permits RefundTransactionOutcome.Succeeded, RefundTransactionOutcome.Conflict {
+
+        record Succeeded(OrderRefundResult result) implements RefundTransactionOutcome {
+        }
+
+        record Conflict(String errorCode, String message) implements RefundTransactionOutcome {
         }
     }
 }

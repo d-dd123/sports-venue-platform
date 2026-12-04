@@ -27,6 +27,8 @@ public class OrderServiceClient {
     private static final Logger log = LoggerFactory.getLogger(OrderServiceClient.class);
     private static final String SUCCESS_CODE = "SUCCESS";
     private static final String CODE_IN_PROGRESS = "ORDER_CREATION_IN_PROGRESS";
+    private static final String CODE_REFUND_IN_PROGRESS = "ORDER_REFUND_IN_PROGRESS";
+    private static final String CODE_ALREADY_REFUNDED = "ORDER_ALREADY_REFUNDED";
 
     private final RestClient orderServiceRestClient;
     private final InternalServiceProperties internalServiceProperties;
@@ -111,6 +113,60 @@ public class OrderServiceClient {
         }
     }
 
+    /**
+     * 调用 order-service 对已支付订单发起全额退款，区分“成功 / 已退款 / 确定性拒绝 / 结果未知”。
+     */
+    public RefundOrderOutcome refundOrder(Long orderId, String idempotencyKey, RefundOrderCommand command) {
+        try {
+            OrderRefundEnvelope envelope = orderServiceRestClient.post()
+                    .uri("/internal/orders/{orderId}/refund", orderId)
+                    .header(ServiceKeyVerifier.HEADER_NAME, internalServiceProperties.getServiceKey())
+                    .header("Idempotency-Key", idempotencyKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(command)
+                    .retrieve()
+                    .body(OrderRefundEnvelope.class);
+
+            if (envelope == null || !SUCCESS_CODE.equals(envelope.code()) || envelope.data() == null || envelope.data().refund() == null) {
+                return new RefundOrderOutcome.Unknown("UNEXPECTED_REFUND_RESPONSE", "订单退款返回了非预期响应");
+            }
+            OrderRefundPayload data = envelope.data();
+            return new RefundOrderOutcome.Succeeded(
+                    Long.parseLong(data.refund().refundId()),
+                    data.refund().refundNo(),
+                    data.refundStatus(),
+                    data.refundedAmount(),
+                    data.refundedAt()
+            );
+        } catch (HttpClientErrorException ex) {
+            int statusCode = ex.getStatusCode().value();
+            ErrorBody errorBody = parseErrorBody(ex.getResponseBodyAsString());
+            if (CODE_ALREADY_REFUNDED.equals(errorBody.code())) {
+                return new RefundOrderOutcome.AlreadyRefunded(
+                        errorBody.code(),
+                        errorBody.message() != null ? errorBody.message() : "订单已完成退款"
+                );
+            }
+            if (statusCode == 401 || statusCode == 403 || CODE_REFUND_IN_PROGRESS.equals(errorBody.code())) {
+                log.warn("调用 order-service 退款结果待收敛，orderId={}，status={}，code={}",
+                        orderId, statusCode, errorBody.code());
+                return new RefundOrderOutcome.Unknown(
+                        errorBody.code() != null ? errorBody.code() : "HTTP_" + statusCode,
+                        errorBody.message() != null ? errorBody.message() : "订单退款处理中"
+                );
+            }
+            return new RefundOrderOutcome.Rejected(
+                    statusCode,
+                    errorBody.code() != null ? errorBody.code() : "ORDER_REFUND_REJECTED",
+                    errorBody.message() != null ? errorBody.message() : "订单退款被拒绝"
+            );
+        } catch (RestClientException | NumberFormatException ex) {
+            log.warn("调用 order-service 退款发生异常（结果未知，保持 CANCEL_PENDING 并进入补偿），orderId={}，error={}",
+                    orderId, ex.getClass().getSimpleName());
+            return new RefundOrderOutcome.Unknown(ex.getClass().getSimpleName(), "订单服务通信超时或暂不可用");
+        }
+    }
+
     private ErrorBody parseErrorBody(String body) {
         if (body == null || body.isBlank()) {
             return new ErrorBody(null, null);
@@ -143,6 +199,37 @@ public class OrderServiceClient {
     private record OrderStatusEnvelope(String code, String message, OrderStatusPayload data) {
     }
 
+    private record OrderRefundEnvelope(String code, String message, OrderRefundPayload data) {
+    }
+
+    private record OrderRefundPayload(
+            String orderId,
+            String orderNo,
+            String bookingId,
+            String orderStatus,
+            String refundStatus,
+            BigDecimal refundedAmount,
+            Instant refundedAt,
+            RefundRecordPayload refund
+    ) {
+    }
+
+    private record RefundRecordPayload(
+            String refundId,
+            String refundNo,
+            String refundStatus,
+            BigDecimal amount,
+            Instant completedAt
+    ) {
+    }
+
+    public record RefundOrderCommand(
+            String bookingId,
+            String userId,
+            String reason
+    ) {
+    }
+
     public record CreateOrderCommand(
             String bookingId,
             String userId,
@@ -173,13 +260,36 @@ public class OrderServiceClient {
             String bookingId,
             String userId,
             String orderStatus,
+            String refundStatus,
+            BigDecimal refundedAmount,
             String closeReason,
             Instant paymentDeadline,
             BigDecimal totalAmount,
             Instant paidAt,
+            Instant refundedAt,
             Instant closedAt,
             Instant createdAt
     ) {
+    }
+
+    public sealed interface RefundOrderOutcome permits RefundOrderOutcome.Succeeded, RefundOrderOutcome.AlreadyRefunded, RefundOrderOutcome.Rejected, RefundOrderOutcome.Unknown {
+        record Succeeded(
+                Long refundId,
+                String refundNo,
+                String refundStatus,
+                BigDecimal refundAmount,
+                Instant refundedAt
+        ) implements RefundOrderOutcome {
+        }
+
+        record AlreadyRefunded(String code, String message) implements RefundOrderOutcome {
+        }
+
+        record Rejected(int statusCode, String code, String message) implements RefundOrderOutcome {
+        }
+
+        record Unknown(String errorCode, String message) implements RefundOrderOutcome {
+        }
     }
 
     public sealed interface CreateOrderOutcome permits CreateOrderOutcome.Succeeded, CreateOrderOutcome.Rejected, CreateOrderOutcome.Unknown {

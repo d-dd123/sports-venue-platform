@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none">
+  <defs>
+    <linearGradient id="pool" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0A5C6B"/>
+      <stop offset="45%" stop-color="#0E8EA3"/>
+      <stop offset="100%" stop-color="#074454"/>
+    </linearGradient>
+    <linearGradient id="deck" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#151B24"/>
+      <stop offset="100%" stop-color="#1E2734"/>
+    </linearGradient>
+    <radialGradient id="caustics" cx="0.5" cy="0.45" r="0.55">
+      <stop offset="0%" stop-color="#7CF3FF" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#7CF3FF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#deck)"/>
+  <rect x="0" y="135" width="800" height="365" fill="url(#pool)"/>
+  <rect x="0" y="135" width="800" height="365" fill="url(#caustics)"/>
+  <rect x="140" y="34" width="520" height="10" rx="5" fill="#C7F9FF" fill-opacity="0.8"/>
+  <line x1="255" y1="135" x2="145" y2="500" stroke="#08303B" stroke-width="8" stroke-opacity="0.7"/>
+  <line x1="400" y1="135" x2="400" y2="500" stroke="#08303B" stroke-width="8" stroke-opacity="0.7"/>
+  <line x1="545" y1="135" x2="655" y2="500" stroke="#08303B" stroke-width="8" stroke-opacity="0.7"/>
+  <line x1="255" y1="135" x2="145" y2="500" stroke="#FFFFFF" stroke-width="4" stroke-dasharray="14 14" stroke-opacity="0.85"/>
+  <line x1="400" y1="135" x2="400" y2="500" stroke="#FF7A2F" stroke-width="4" stroke-dasharray="14 14" stroke-opacity="0.9"/>
+  <line x1="545" y1="135" x2="655" y2="500" stroke="#FFFFFF" stroke-width="4" stroke-dasharray="14 14" stroke-opacity="0.85"/>
+  <rect x="215" y="102" width="44" height="30" rx="6" fill="#2A3444"/>
+  <rect x="378" y="102" width="44" height="30" rx="6" fill="#2A3444"/>
+  <rect x="541" y="102" width="44" height="30" rx="6" fill="#2A3444"/>
+</svg>

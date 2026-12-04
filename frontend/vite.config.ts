@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => {
     },
     preview: {
       port: 4173,
-      allowedHosts: ['.trycloudflare.com'],
+      allowedHosts: ['.trycloudflare.com', '.natappfree.cc', '.natapp1.cc'],
       proxy: {
         '/api': {
           target: proxyTarget || 'http://127.0.0.1:8080',

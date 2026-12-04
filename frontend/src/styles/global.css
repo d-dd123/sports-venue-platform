@@ -43,6 +43,13 @@ a:hover {
   box-shadow: var(--svp-shadow-xs);
 }
 
+.svp-surface-card {
+  background-color: var(--svp-bg-card);
+  border-radius: var(--svp-radius-lg);
+  box-shadow: var(--svp-shadow-xs);
+  border: 1px solid rgba(17, 19, 24, 0.05);
+}
+
 .el-button {
   font-weight: 500;
 }
@@ -57,4 +64,8 @@ a:hover {
 
 .el-input__wrapper.is-focus {
   box-shadow: 0 0 0 1px var(--svp-primary) inset;
+}
+
+.el-tag {
+  border-radius: var(--svp-radius-sm);
 }

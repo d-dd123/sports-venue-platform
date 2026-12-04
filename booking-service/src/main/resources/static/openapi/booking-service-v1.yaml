@@ -170,6 +170,48 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /api/bookings/{bookingId}/cancel:
+    post:
+      tags: [预约管理]
+      operationId: cancelPaidBooking
+      summary: 支付成功后整笔取消预约并触发全额退款
+      description: |
+        仅预约归属用户本人可调用，需携带 Idempotency-Key。
+        - 仅允许 bookingStatus=CONFIRMED 且当前时间早于可取消截止时间（按场馆当地时间首片开始前 2 小时换算为 UTC）时取消。
+        - 校验通过后在本地事务将预约置为 CANCEL_PENDING（暂不释放 occupancy_slot），并同步调用 order-service 发起全额退款。
+        - 退款成功或结果未知时保持 CANCEL_PENDING（返回 202）并由 RocketMQ ORDER_REFUNDED 事件与补偿任务收敛至 CANCELLED 并释放时间片；若订单明确拒绝且仍未退款，回退为 CONFIRMED。
+      security:
+        - userBearerAuth: []
+      x-requirement-ids: [BOK-005]
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 取消成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingCancelSuccess'
+        '202':
+          description: 取消处理中，待退款事件同步后释放时间片
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingCancelProcessingSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
 components:
   securitySchemes:
     userBearerAuth:
@@ -356,7 +398,7 @@ components:
             data: { $ref: '#/components/schemas/VenueAvailabilityResponse' }
     BookingStatus:
       type: string
-      enum: [CREATING, ORDER_PENDING, PENDING_PAYMENT, CONFIRMING, CONFIRMED, RELEASING, CANCELLED, EXPIRED, CREATE_FAILED]
+      enum: [CREATING, ORDER_PENDING, PENDING_PAYMENT, CONFIRMING, CONFIRMED, CANCEL_PENDING, RELEASING, CANCELLED, EXPIRED, CREATE_FAILED]
     CreateBookingRequest:
       type: object
       required: [venueId, courtId, businessDate, slotStartAtUtcList, expectedTotalAmount]
@@ -401,6 +443,11 @@ components:
         slotCount: { type: integer, minimum: 1, maximum: 4 }
         quotedTotalAmount: { type: number, minimum: 0 }
         holdExpiresAt: { type: string, format: date-time }
+        cancelDeadlineAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
         orderId:
           anyOf:
             - $ref: '#/components/schemas/Id'
@@ -485,3 +532,50 @@ components:
         - type: object
           properties:
             data: { $ref: '#/components/schemas/BookingDetail' }
+    BookingCancelResult:
+      type: object
+      required: [bookingId, bookingStatus, refundStatus]
+      properties:
+        bookingId: { $ref: '#/components/schemas/Id' }
+        orderId:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        bookingStatus: { $ref: '#/components/schemas/BookingStatus' }
+        refundStatus: { type: string }
+        refundId:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        refundNo:
+          anyOf:
+            - type: string
+            - type: 'null'
+        refundAmount:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: 'null'
+        refundedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        cancelDeadlineAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+    BookingCancelSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/BookingCancelResult' }
+    BookingCancelProcessingSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiResult'
+        - type: object
+          properties:
+            code: { const: BOOKING_CANCEL_PENDING }
+            data: { $ref: '#/components/schemas/BookingCancelResult' }

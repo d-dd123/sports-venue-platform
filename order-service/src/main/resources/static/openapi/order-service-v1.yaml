@@ -80,6 +80,46 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /internal/orders/{orderId}/refund:
+    post:
+      tags: [内部订单协作]
+      operationId: refundOrderInternal
+      summary: 服务间幂等发起已支付订单全额退款（供支付后取消使用）
+      description: |
+        仅受信任的下游微服务（booking-service）通过 X-Service-Key 调用，需携带 Idempotency-Key。
+        - 在订单行锁事务内校验已支付（PAID）且未退款（refund_status=NONE），写入 refund_record（唯一 successful_order_guard=orderId）、更新 orders.refund_status=REFUNDED，并同事务写入 ORDER_REFUNDED 至 message_outbox。
+        - 同 Idempotency-Key 同参数重试幂等返回原退款结果；已退款订单拒绝再次退款（409 ORDER_ALREADY_REFUNDED）。
+      security:
+        - serviceSharedSecretAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternalRefundOrderRequest'
+      responses:
+        '200':
+          description: 退款成功（或幂等返回已有退款结果）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderRefundSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
   /api/orders/me:
     get:
       tags: [用户订单与支付]
@@ -503,6 +543,12 @@ components:
     OrderStatus:
       type: string
       enum: [PENDING_PAYMENT, PAID, CLOSED]
+    OrderRefundStatus:
+      type: string
+      enum: [NONE, REFUNDING, REFUNDED, FAILED]
+    RefundStatus:
+      type: string
+      enum: [SUCCEEDED, FAILED]
     OrderCloseReason:
       type: string
       enum: [USER_CANCEL, TIMEOUT]
@@ -540,13 +586,15 @@ components:
           items: { $ref: '#/components/schemas/InternalOrderSlotRequest' }
     InternalOrderStatusSnapshot:
       type: object
-      required: [orderId, orderNo, bookingId, userId, orderStatus, paymentDeadline, totalAmount, createdAt]
+      required: [orderId, orderNo, bookingId, userId, orderStatus, refundStatus, refundedAmount, paymentDeadline, totalAmount, createdAt]
       properties:
         orderId: { $ref: '#/components/schemas/Id' }
         orderNo: { type: string }
         bookingId: { $ref: '#/components/schemas/Id' }
         userId: { $ref: '#/components/schemas/Id' }
         orderStatus: { $ref: '#/components/schemas/OrderStatus' }
+        refundStatus: { $ref: '#/components/schemas/OrderRefundStatus' }
+        refundedAmount: { type: number, minimum: 0 }
         closeReason:
           anyOf:
             - $ref: '#/components/schemas/OrderCloseReason'
@@ -558,12 +606,49 @@ components:
             - type: string
               format: date-time
             - type: 'null'
+        refundedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
         closedAt:
           anyOf:
             - type: string
               format: date-time
             - type: 'null'
         createdAt: { type: string, format: date-time }
+    InternalRefundOrderRequest:
+      type: object
+      required: [bookingId, userId]
+      properties:
+        bookingId: { $ref: '#/components/schemas/Id' }
+        userId: { $ref: '#/components/schemas/Id' }
+        reason: { type: string, maxLength: 128 }
+    RefundRecordItem:
+      type: object
+      required: [refundId, refundNo, paymentId, refundRequestKey, refundChannel, amount, refundStatus, requestedAt]
+      properties:
+        refundId: { $ref: '#/components/schemas/Id' }
+        refundNo: { type: string }
+        paymentId: { $ref: '#/components/schemas/Id' }
+        refundRequestKey: { type: string }
+        refundChannel: { type: string }
+        amount: { type: number, minimum: 0 }
+        refundStatus: { $ref: '#/components/schemas/RefundStatus' }
+        reason:
+          anyOf:
+            - type: string
+            - type: 'null'
+        requestedAt: { type: string, format: date-time }
+        completedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        failureCode:
+          anyOf:
+            - type: string
+            - type: 'null'
     OrderPriceSnapshotItem:
       type: object
       required: [snapshotId, bookingSlotId, courtId, slotStartAtUtc, slotEndAtUtc, unitAmount]
@@ -595,7 +680,7 @@ components:
     OrderSummary:
       type: object
       required:
-        [orderId, orderNo, bookingId, userId, venueId, courtId, merchantIdSnapshot, venueNameSnapshot, courtCodeSnapshot, sportTypeSnapshot, businessDate, venueZoneId, slotCount, paymentDeadline, totalAmount, orderStatus, createdAt, updatedAt]
+        [orderId, orderNo, bookingId, userId, venueId, courtId, merchantIdSnapshot, venueNameSnapshot, courtCodeSnapshot, sportTypeSnapshot, businessDate, venueZoneId, slotCount, paymentDeadline, totalAmount, orderStatus, refundStatus, refundedAmount, createdAt, updatedAt]
       properties:
         orderId: { $ref: '#/components/schemas/Id' }
         orderNo: { type: string }
@@ -613,11 +698,18 @@ components:
         paymentDeadline: { type: string, format: date-time }
         totalAmount: { type: number, minimum: 0 }
         orderStatus: { $ref: '#/components/schemas/OrderStatus' }
+        refundStatus: { $ref: '#/components/schemas/OrderRefundStatus' }
+        refundedAmount: { type: number, minimum: 0 }
         closeReason:
           anyOf:
             - $ref: '#/components/schemas/OrderCloseReason'
             - type: 'null'
         paidAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        refundedAt:
           anyOf:
             - type: string
               format: date-time
@@ -633,7 +725,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/OrderSummary'
         - type: object
-          required: [priceSnapshots, payments]
+          required: [priceSnapshots, payments, refunds]
           properties:
             priceSnapshots:
               type: array
@@ -641,6 +733,27 @@ components:
             payments:
               type: array
               items: { $ref: '#/components/schemas/PaymentRecordItem' }
+            refunds:
+              type: array
+              items: { $ref: '#/components/schemas/RefundRecordItem' }
+    OrderRefundResult:
+      type: object
+      required: [orderId, orderNo, bookingId, orderStatus, refundStatus, refundedAmount, refundedAt, refund]
+      properties:
+        orderId: { $ref: '#/components/schemas/Id' }
+        orderNo: { type: string }
+        bookingId: { $ref: '#/components/schemas/Id' }
+        orderStatus: { $ref: '#/components/schemas/OrderStatus' }
+        refundStatus: { $ref: '#/components/schemas/OrderRefundStatus' }
+        refundedAmount: { type: number, minimum: 0 }
+        refundedAt: { type: string, format: date-time }
+        refund: { $ref: '#/components/schemas/RefundRecordItem' }
+    OrderRefundSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/OrderRefundResult' }
     PayOrderRequest:
       type: object
       required: [amount]

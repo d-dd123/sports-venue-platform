@@ -44,7 +44,16 @@ const routes: RouteRecordRaw[] = [
         name: 'dashboard',
         component: () => import('@/views/dashboard/DashboardView.vue'),
         meta: {
-          title: '系统首页',
+          title: '首页',
+          requiresAuth: true,
+        },
+      },
+      {
+        path: 'profile',
+        name: 'profile',
+        component: () => import('@/views/account/ProfileView.vue'),
+        meta: {
+          title: '个人中心',
           requiresAuth: true,
         },
       },
@@ -53,7 +62,7 @@ const routes: RouteRecordRaw[] = [
         name: 'venues',
         component: () => import('@/views/venue/VenueDiscoveryView.vue'),
         meta: {
-          title: '场馆发现',
+          title: '找场馆',
           requiresAuth: true,
         },
       },

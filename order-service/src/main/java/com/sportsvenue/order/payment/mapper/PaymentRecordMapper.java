@@ -32,4 +32,14 @@ public interface PaymentRecordMapper extends BaseMapper<PaymentRecordEntity> {
             @Param("orderId") Long orderId,
             @Param("paymentRequestKey") String paymentRequestKey
     );
+
+    @Select("""
+            SELECT payment_id, order_id, payment_request_key, amount, payment_status,
+                   successful_order_guard, requested_at, completed_at, failure_code, created_at
+            FROM payment_record
+            WHERE order_id = #{orderId}
+              AND payment_status = 'SUCCEEDED'
+            LIMIT 1
+            """)
+    PaymentRecordEntity findSucceededByOrderId(@Param("orderId") Long orderId);
 }

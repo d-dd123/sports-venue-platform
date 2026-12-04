@@ -108,12 +108,12 @@ onMounted(() => {
 
 <template>
   <div class="merchant-orders-page">
-    <section class="svp-card header-card">
+    <section class="svp-surface-card header-card">
       <div class="header-row">
         <div>
           <h1 class="page-heading">商家订单</h1>
           <p class="page-subheading">
-            查看当前商家归属范围内的实时与历史订单（按建单时商家归属快照只读隔离）
+            查看名下场馆的全部实时与历史预约订单
           </p>
         </div>
         <el-button :icon="Refresh" :loading="loading" @click="fetchOrders">
@@ -149,7 +149,7 @@ onMounted(() => {
           type="date"
           value-format="YYYY-MM-DD"
           clearable
-          placeholder="营业日（可选）"
+          placeholder="预约日期（可选）"
           style="width: 170px"
         />
 
@@ -160,7 +160,7 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="svp-card table-card">
+    <section class="svp-surface-card table-card">
       <el-table v-loading="loading" :data="items" stripe style="width: 100%">
         <el-table-column label="订单编号" min-width="190">
           <template #default="{ row }">
@@ -191,7 +191,7 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="营业日 / 时长" width="150">
+        <el-table-column label="预约日期 / 时长" width="150">
           <template #default="{ row }">
             <div class="mono-text">{{ (row as OrderSummary).businessDate }}</div>
             <div class="sub-muted">共 {{ (row as OrderSummary).slotCount }} 小时</div>
@@ -210,11 +210,17 @@ onMounted(() => {
           <template #default="{ row }">
             <el-tag
               size="small"
-              :type="ORDER_STATUS_META[(row as OrderSummary).orderStatus]?.type ?? 'info'"
+              :type="
+                (row as OrderSummary).refundStatus === 'REFUNDED'
+                  ? 'info'
+                  : (ORDER_STATUS_META[(row as OrderSummary).orderStatus]?.type ?? 'info')
+              "
             >
               {{
-                ORDER_STATUS_META[(row as OrderSummary).orderStatus]?.label ??
-                (row as OrderSummary).orderStatus
+                (row as OrderSummary).refundStatus === 'REFUNDED'
+                  ? '已全额退款'
+                  : (ORDER_STATUS_META[(row as OrderSummary).orderStatus]?.label ??
+                    (row as OrderSummary).orderStatus)
               }}
             </el-tag>
             <div v-if="(row as OrderSummary).closeReason" class="sub-muted">
@@ -309,9 +315,10 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--svp-ink);
+  letter-spacing: -0.02em;
 }
 
 .page-subheading {

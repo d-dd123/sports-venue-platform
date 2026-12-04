@@ -262,7 +262,7 @@ async function handleSubmit(): Promise<void> {
         />
       </el-form-item>
 
-      <el-form-item label="场馆时区（IANA）" prop="zoneId">
+      <el-form-item label="场馆所在时区" prop="zoneId">
         <el-input v-model="form.zoneId" maxlength="64" placeholder="默认 Asia/Shanghai" />
       </el-form-item>
 

@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Calendar, Refresh, Tickets, View } from '@element-plus/icons-vue';
+import { ArrowRight, Calendar, Refresh, Tickets } from '@element-plus/icons-vue';
 import { bookingApi } from '@/api/booking';
 import { isApiRequestError } from '@/types/api';
 import {
@@ -15,6 +15,7 @@ import {
 } from '@/types/booking';
 import { formatCourtDisplayName } from '@/types/court';
 import { SPORT_TYPE_LABEL_MAP } from '@/types/venue';
+import { getSportCoverImage } from '@/utils/sportMedia';
 import { formatConsumerPrice } from '@/utils/venueBookingView';
 
 const router = useRouter();
@@ -22,7 +23,7 @@ const router = useRouter();
 const loading = ref(false);
 const items = ref<BookingSummary[]>([]);
 const page = ref(1);
-const pageSize = ref(20);
+const pageSize = ref(12);
 const total = ref(0);
 const statusFilter = ref<BookingStatus | ''>('');
 
@@ -30,14 +31,12 @@ const drawerVisible = ref(false);
 const loadingDetail = ref(false);
 const currentDetail = ref<BookingDetail | null>(null);
 
-const bookingStatusOptions: Array<{ value: BookingStatus; label: string }> = [
+const bookingStatusOptions: Array<{ value: BookingStatus | ''; label: string }> = [
+  { value: '', label: '全部预约' },
   { value: 'PENDING_PAYMENT', label: '待支付' },
-  { value: 'ORDER_PENDING', label: '订单确认中' },
-  { value: 'CONFIRMING', label: '预约确认中' },
   { value: 'CONFIRMED', label: '预约已确认' },
   { value: 'CANCELLED', label: '已取消' },
-  { value: 'EXPIRED', label: '已超时关闭' },
-  { value: 'CREATE_FAILED', label: '创建失败' },
+  { value: 'EXPIRED', label: '预约已过期' },
 ];
 
 async function fetchBookings(): Promise<void> {
@@ -53,13 +52,17 @@ async function fetchBookings(): Promise<void> {
     page.value = result.page;
     pageSize.value = result.pageSize;
   } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '加载预约列表失败');
+    ElMessage.error(isApiRequestError(error) ? error.message : '加载预约记录失败');
   } finally {
     loading.value = false;
   }
 }
 
-function handleStatusChange(): void {
+function selectStatus(status: BookingStatus | ''): void {
+  if (statusFilter.value === status) {
+    return;
+  }
+  statusFilter.value = status;
   page.value = 1;
   void fetchBookings();
 }
@@ -112,272 +115,217 @@ onMounted(() => {
 
 <template>
   <div class="my-bookings-page">
-    <section class="svp-card header-card">
+    <section class="svp-surface-card header-card">
       <div class="header-row">
         <div>
           <h1 class="page-heading">我的预约</h1>
           <p class="page-subheading">
-            查看您名下的场馆预约记录、时间片占用明细与关联订单状态
+            查看您预订的场馆场次、时间安排与对应订单状态
           </p>
         </div>
 
         <div class="header-actions">
-          <el-select
-            v-model="statusFilter"
-            clearable
-            placeholder="全部状态"
-            style="width: 160px"
-            @change="handleStatusChange"
-          >
-            <el-option
-              v-for="opt in bookingStatusOptions"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
-            />
-          </el-select>
-
-          <el-button :icon="Refresh" :loading="loading" @click="fetchBookings">
-            刷新
-          </el-button>
-
-          <el-button type="primary" :icon="Calendar" @click="goToVenues">
-            去预约场馆
-          </el-button>
+          <el-button :icon="Refresh" :loading="loading" @click="fetchBookings">刷新</el-button>
+          <el-button type="primary" :icon="Calendar" @click="goToVenues">去预约场馆</el-button>
         </div>
       </div>
-    </section>
 
-    <section class="svp-card table-card">
-      <el-table v-loading="loading" :data="items" stripe style="width: 100%">
-        <el-table-column label="场馆与场地" min-width="230">
-          <template #default="{ row }">
-            <div class="venue-cell">
-              <el-button
-                link
-                type="primary"
-                class="venue-link-btn"
-                @click="goToVenue((row as BookingSummary).venueId)"
-              >
-                {{ (row as BookingSummary).venueNameSnapshot }}
-              </el-button>
-              <div class="court-meta">
-                <el-tag size="small" effect="plain">
-                  {{
-                    SPORT_TYPE_LABEL_MAP[(row as BookingSummary).sportTypeSnapshot] ??
-                    (row as BookingSummary).sportTypeSnapshot
-                  }}
-                </el-tag>
-                <span>
-                  {{
-                    formatCourtDisplayName(
-                      (row as BookingSummary).sportTypeSnapshot,
-                      (row as BookingSummary).courtCodeSnapshot,
-                    )
-                  }}
-                </span>
-              </div>
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="营业日 / 时长" width="160">
-          <template #default="{ row }">
-            <div class="mono-text">{{ (row as BookingSummary).businessDate }}</div>
-            <div class="sub-muted">共 {{ (row as BookingSummary).slotCount }} 小时</div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="报价总额" width="120" align="right">
-          <template #default="{ row }">
-            <span class="amount-text mono-text">
-              {{ formatConsumerPrice((row as BookingSummary).quotedTotalAmount) }}
-            </span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="预约状态" width="130">
-          <template #default="{ row }">
-            <el-tag
-              size="small"
-              :type="BOOKING_STATUS_META[(row as BookingSummary).bookingStatus]?.type ?? 'info'"
-            >
-              {{
-                BOOKING_STATUS_META[(row as BookingSummary).bookingStatus]?.label ??
-                (row as BookingSummary).bookingStatus
-              }}
-            </el-tag>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="支付/占用截止" min-width="175">
-          <template #default="{ row }">
-            <span class="mono-text sub-muted">
-              {{
-                formatUtcDateTimeInZone(
-                  (row as BookingSummary).holdExpiresAt,
-                  (row as BookingSummary).venueZoneId,
-                )
-              }}
-            </span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="创建时间" min-width="175">
-          <template #default="{ row }">
-            <span class="mono-text sub-muted">
-              {{
-                formatUtcDateTimeInZone(
-                  (row as BookingSummary).createdAt,
-                  (row as BookingSummary).venueZoneId,
-                )
-              }}
-            </span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="操作" width="180" fixed="right">
-          <template #default="{ row }">
-            <div class="row-actions">
-              <el-button
-                link
-                type="primary"
-                :icon="View"
-                @click="openBookingDetail((row as BookingSummary).bookingId)"
-              >
-                详情
-              </el-button>
-              <el-button
-                v-if="(row as BookingSummary).orderId"
-                link
-                :type="(row as BookingSummary).bookingStatus === 'PENDING_PAYMENT' ? 'primary' : 'success'"
-                :icon="Tickets"
-                @click="goToOrder((row as BookingSummary).orderId!)"
-              >
-                {{ (row as BookingSummary).bookingStatus === 'PENDING_PAYMENT' ? '去支付' : '查看订单' }}
-              </el-button>
-            </div>
-          </template>
-        </el-table-column>
-
-        <template #empty>
-          <el-empty description="暂无符合条件的预约记录">
-            <el-button type="primary" @click="goToVenues">浏览场馆并预约</el-button>
-          </el-empty>
-        </template>
-      </el-table>
-
-      <div v-if="total > 0" class="pagination-bar">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          @current-change="handlePageChange"
-          @size-change="handlePageSizeChange"
-        />
+      <div class="filter-pills">
+        <button
+          v-for="opt in bookingStatusOptions"
+          :key="opt.label"
+          type="button"
+          class="status-pill"
+          :class="{ 'is-active': statusFilter === opt.value }"
+          @click="selectStatus(opt.value)"
+        >
+          {{ opt.label }}
+        </button>
       </div>
     </section>
 
-    <el-drawer v-model="drawerVisible" title="预约详情" size="520px">
-      <div v-loading="loadingDetail" class="drawer-body">
-        <template v-if="currentDetail">
-          <div class="drawer-toolbar">
-            <el-tag
-              :type="BOOKING_STATUS_META[currentDetail.bookingStatus]?.type ?? 'info'"
-              size="default"
-            >
-              {{
-                BOOKING_STATUS_META[currentDetail.bookingStatus]?.label ??
-                currentDetail.bookingStatus
-              }}
-            </el-tag>
-            <div class="drawer-toolbar-actions">
-              <el-button
-                size="small"
-                :icon="Refresh"
-                :loading="loadingDetail"
-                @click="loadBookingDetail(currentDetail.bookingId)"
-              >
-                刷新状态
-              </el-button>
-              <el-button
-                v-if="currentDetail.orderId"
-                size="small"
-                type="primary"
-                :icon="Tickets"
-                @click="goToOrder(currentDetail.orderId)"
-              >
-                {{ currentDetail.bookingStatus === 'PENDING_PAYMENT' ? '去支付' : '前往订单详情' }}
-              </el-button>
+    <div v-loading="loading" class="cards-wrap">
+      <el-empty
+        v-if="!loading && items.length === 0"
+        description="暂无符合条件的预约记录"
+        class="svp-surface-card empty-card"
+      >
+        <el-button type="primary" @click="goToVenues">浏览场馆并预约</el-button>
+      </el-empty>
+
+      <div v-else class="booking-cards-list">
+        <article
+          v-for="row in items"
+          :key="row.bookingId"
+          class="svp-surface-card booking-item-card"
+        >
+          <img
+            :src="getSportCoverImage(row.sportTypeSnapshot)"
+            :alt="row.venueNameSnapshot"
+            class="item-thumb"
+            @click="goToVenue(row.venueId)"
+          />
+
+          <div class="item-body">
+            <div class="item-top-row">
+              <div class="item-badges">
+                <span class="sport-tag">
+                  {{ SPORT_TYPE_LABEL_MAP[row.sportTypeSnapshot] ?? row.sportTypeSnapshot }}
+                </span>
+                <el-tag
+                  size="small"
+                  :type="BOOKING_STATUS_META[row.bookingStatus]?.type ?? 'info'"
+                >
+                  {{ BOOKING_STATUS_META[row.bookingStatus]?.label ?? row.bookingStatus }}
+                </el-tag>
+              </div>
+              <span class="item-price mono-text">
+                {{ formatConsumerPrice(row.quotedTotalAmount) }}
+              </span>
+            </div>
+
+            <h2 class="item-venue-name" @click="goToVenue(row.venueId)">
+              {{ row.venueNameSnapshot }}
+            </h2>
+
+            <div class="item-meta-line">
+              <span>{{ formatCourtDisplayName(row.sportTypeSnapshot, row.courtCodeSnapshot) }}</span>
+              <span class="sep">·</span>
+              <span class="mono-text">{{ row.businessDate }}</span>
+              <span class="sep">·</span>
+              <span>共 {{ row.slotCount }} 小时</span>
+            </div>
+
+            <div class="item-foot-row">
+              <span class="foot-time mono-text">
+                <template v-if="row.bookingStatus === 'PENDING_PAYMENT'">
+                  请在 {{ formatUtcDateTimeInZone(row.holdExpiresAt, row.venueZoneId) }} 前支付
+                </template>
+                <template v-else>
+                  预订时间：{{ formatUtcDateTimeInZone(row.createdAt, row.venueZoneId) }}
+                </template>
+              </span>
+
+              <div class="foot-actions">
+                <el-button size="small" @click="openBookingDetail(row.bookingId)">
+                  预约明细
+                </el-button>
+                <el-button
+                  v-if="row.orderId"
+                  size="small"
+                  :type="row.bookingStatus === 'PENDING_PAYMENT' ? 'primary' : 'default'"
+                  :icon="Tickets"
+                  @click="goToOrder(row.orderId)"
+                >
+                  {{ row.bookingStatus === 'PENDING_PAYMENT' ? '立即支付' : '查看订单' }}
+                </el-button>
+              </div>
             </div>
           </div>
+        </article>
+      </div>
+    </div>
 
-          <el-descriptions :column="1" border size="small">
-            <el-descriptions-item label="预约单号">
-              <span class="mono-text">{{ currentDetail.bookingId }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="场馆名称">
-              <el-button
-                link
-                type="primary"
-                class="venue-link-btn"
-                @click="goToVenue(currentDetail.venueId)"
+    <div v-if="total > 0" class="pagination-bar">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-sizes="[12, 24, 48]"
+        layout="total, sizes, prev, pager, next"
+        @current-change="handlePageChange"
+        @size-change="handlePageSizeChange"
+      />
+    </div>
+
+    <el-drawer v-model="drawerVisible" title="预约详情" size="500px">
+      <div v-loading="loadingDetail" class="drawer-body">
+        <template v-if="currentDetail">
+          <div class="drawer-hero-card">
+            <div class="drawer-status-row">
+              <el-tag
+                :type="BOOKING_STATUS_META[currentDetail.bookingStatus]?.type ?? 'info'"
+                size="default"
               >
-                {{ currentDetail.venueNameSnapshot }}
-              </el-button>
-            </el-descriptions-item>
-            <el-descriptions-item label="场地 / 项目">
+                {{
+                  BOOKING_STATUS_META[currentDetail.bookingStatus]?.label ??
+                  currentDetail.bookingStatus
+                }}
+              </el-tag>
+              <span class="drawer-total mono-text">
+                {{ formatConsumerPrice(currentDetail.quotedTotalAmount) }}
+              </span>
+            </div>
+            <h3 class="drawer-venue-title" @click="goToVenue(currentDetail.venueId)">
+              {{ currentDetail.venueNameSnapshot }}
+              <el-icon><ArrowRight /></el-icon>
+            </h3>
+            <div class="drawer-court-sub">
               {{
                 formatCourtDisplayName(
                   currentDetail.sportTypeSnapshot,
                   currentDetail.courtCodeSnapshot,
                 )
               }}
-              （{{ SPORT_TYPE_LABEL_MAP[currentDetail.sportTypeSnapshot] ?? currentDetail.sportTypeSnapshot }}）
-            </el-descriptions-item>
-            <el-descriptions-item label="营业日（场馆当地）">
-              <span class="mono-text">{{ currentDetail.businessDate }}</span>
-              <span class="sub-muted">（{{ currentDetail.venueZoneId }}）</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="报价合计">
-              <span class="amount-text mono-text">
-                {{ formatConsumerPrice(currentDetail.quotedTotalAmount) }}
-              </span>
-            </el-descriptions-item>
-            <el-descriptions-item label="占用截止时间">
-              <span class="mono-text">
+              · {{ SPORT_TYPE_LABEL_MAP[currentDetail.sportTypeSnapshot] ?? currentDetail.sportTypeSnapshot }}
+            </div>
+          </div>
+
+          <div class="drawer-info-list">
+            <div class="info-kv">
+              <span>预约日期</span>
+              <strong class="mono-text">{{ currentDetail.businessDate }}</strong>
+            </div>
+            <div class="info-kv">
+              <span>预约时长</span>
+              <strong>共 {{ currentDetail.slotCount }} 小时</strong>
+            </div>
+            <div v-if="currentDetail.bookingStatus === 'PENDING_PAYMENT'" class="info-kv">
+              <span>支付截止时间</span>
+              <strong class="mono-text">
                 {{ formatUtcDateTimeInZone(currentDetail.holdExpiresAt, currentDetail.venueZoneId) }}
-              </span>
-            </el-descriptions-item>
-            <el-descriptions-item label="关联订单 ID">
-              <span class="mono-text">{{ currentDetail.orderId || '尚未关联订单' }}</span>
-            </el-descriptions-item>
-          </el-descriptions>
+              </strong>
+            </div>
+            <div class="info-kv">
+              <span>下单时间</span>
+              <strong class="mono-text">
+                {{ formatUtcDateTimeInZone(currentDetail.createdAt, currentDetail.venueZoneId) }}
+              </strong>
+            </div>
+          </div>
 
           <div class="slots-section">
-            <h3 class="section-subtitle">预约时间片明细（共 {{ currentDetail.slots.length }} 片）</h3>
-            <el-table :data="currentDetail.slots" border size="small">
-              <el-table-column label="场馆当地时段" min-width="150">
-                <template #default="{ row }">
-                  <span class="mono-text">
-                    {{
-                      formatUtcSlotInVenueZone(
-                        row.slotStartAtUtc,
-                        row.slotEndAtUtc,
-                        currentDetail.venueZoneId,
-                      )
-                    }}
-                  </span>
-                </template>
-              </el-table-column>
-              <el-table-column label="单价" width="110" align="right">
-                <template #default="{ row }">
-                  <span class="mono-text">{{ formatConsumerPrice(row.unitAmount) }}</span>
-                </template>
-              </el-table-column>
-            </el-table>
+            <h4 class="section-subtitle">预约时段及费用明细</h4>
+            <div class="drawer-slot-list">
+              <div
+                v-for="slot in currentDetail.slots"
+                :key="slot.bookingSlotId"
+                class="drawer-slot-row"
+              >
+                <span class="mono-text">
+                  {{
+                    formatUtcSlotInVenueZone(
+                      slot.slotStartAtUtc,
+                      slot.slotEndAtUtc,
+                      currentDetail.venueZoneId,
+                    )
+                  }}
+                </span>
+                <strong class="mono-text">{{ formatConsumerPrice(slot.unitAmount) }}</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="drawer-footer-actions">
+            <el-button @click="goToVenue(currentDetail.venueId)">查看场馆</el-button>
+            <el-button
+              v-if="currentDetail.orderId"
+              type="primary"
+              :icon="Tickets"
+              @click="goToOrder(currentDetail.orderId)"
+            >
+              {{ currentDetail.bookingStatus === 'PENDING_PAYMENT' ? '立即去支付' : '查看订单详情' }}
+            </el-button>
           </div>
         </template>
       </div>
@@ -389,12 +337,14 @@ onMounted(() => {
 .my-bookings-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
-.header-card,
-.table-card {
-  padding: 20px 22px;
+.header-card {
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .header-row {
@@ -407,94 +357,272 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--svp-ink);
 }
 
 .page-subheading {
   margin: 4px 0 0;
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--svp-text-muted);
 }
 
 .header-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
 
-.venue-cell {
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.status-pill {
+  border: 1px solid var(--svp-border);
+  background: var(--svp-bg-subtle);
+  color: var(--svp-text-secondary);
+  border-radius: 999px;
+  padding: 6px 15px;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.status-pill.is-active {
+  background: var(--svp-ink);
+  border-color: var(--svp-ink);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.cards-wrap {
+  min-height: 220px;
+}
+
+.empty-card {
+  padding: 40px 24px;
+}
+
+.booking-cards-list {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
+  gap: 14px;
 }
 
-.venue-link-btn {
-  padding: 0;
-  height: auto;
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.court-meta {
+.booking-item-card {
+  padding: 18px 20px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 18px;
+}
+
+.item-thumb {
+  width: 124px;
+  height: 90px;
+  border-radius: var(--svp-radius-md);
+  object-fit: cover;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.item-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.item-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sport-tag {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--svp-radius-sm);
+  background: var(--svp-bg-subtle);
   color: var(--svp-text-secondary);
 }
 
-.amount-text {
-  font-weight: 600;
-  color: var(--svp-text-primary);
+.item-price {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--svp-ink);
 }
 
-.sub-muted {
+.item-venue-name {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--svp-ink);
+  cursor: pointer;
+}
+
+.item-venue-name:hover {
+  color: var(--svp-primary-hover);
+}
+
+.item-meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--svp-text-secondary);
+}
+
+.sep {
+  color: var(--svp-border-strong);
+}
+
+.item-foot-row {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--svp-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.foot-time {
   font-size: 12px;
   color: var(--svp-text-muted);
 }
 
-.row-actions {
+.foot-actions {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
 .pagination-bar {
-  margin-top: 16px;
   display: flex;
   justify-content: flex-end;
 }
 
+/* ===== Drawer ===== */
 .drawer-body {
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
 
-.drawer-toolbar {
+.drawer-hero-card {
+  padding: 16px 18px;
+  border-radius: var(--svp-radius-md);
+  background: var(--svp-bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.drawer-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.drawer-total {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--svp-ink);
+}
+
+.drawer-venue-title {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--svp-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.drawer-court-sub {
+  font-size: 13px;
+  color: var(--svp-text-secondary);
+}
+
+.drawer-info-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.info-kv {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--svp-border);
+  font-size: 13.5px;
 }
 
-.drawer-toolbar-actions {
-  display: flex;
-  gap: 8px;
+.info-kv span {
+  color: var(--svp-text-muted);
+}
+
+.info-kv strong {
+  color: var(--svp-ink);
 }
 
 .section-subtitle {
   margin: 0 0 10px;
   font-size: 14px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-weight: 700;
+  color: var(--svp-ink);
 }
 
-.mono-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+.drawer-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drawer-slot-row {
+  padding: 10px 14px;
+  border-radius: var(--svp-radius-md);
+  background: var(--svp-bg-subtle);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13.5px;
+}
+
+.drawer-footer-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .booking-item-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .item-thumb {
+    width: 100%;
+    height: 150px;
+  }
 }
 </style>

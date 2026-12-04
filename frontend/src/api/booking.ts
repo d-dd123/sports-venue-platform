@@ -2,6 +2,8 @@ import { httpClient } from '@/api/http';
 import { ApiErrorCode, ApiRequestError } from '@/types/api';
 import type { VenueAvailabilityResponse } from '@/types/availability';
 import type {
+  BookingCancelOutcome,
+  BookingCancelResult,
   BookingCreateOutcome,
   BookingCreateResult,
   BookingDetail,
@@ -91,5 +93,49 @@ export const bookingApi = {
   /** 查询本人单笔预约详情（含时间片明细） */
   getBookingDetail(bookingId: string): Promise<BookingDetail> {
     return httpClient.get<BookingDetail>(`/api/bookings/${bookingId}`);
+  },
+
+  /** 支付成功后整笔取消预约并申请全额退款（需携带 Idempotency-Key，兼容 200 与 202） */
+  async cancelBooking(bookingId: string, idempotencyKey: string): Promise<BookingCancelOutcome> {
+    const { status, result } = await httpClient.postEnvelope<BookingCancelResult>(
+      `/api/bookings/${bookingId}/cancel`,
+      undefined,
+      {
+        headers: {
+          'Idempotency-Key': idempotencyKey,
+        },
+      },
+    );
+
+    if (!result || !result.data) {
+      throw new ApiRequestError({
+        status,
+        code: result?.code || ApiErrorCode.INTERNAL_ERROR,
+        message: result?.message || '取消预约响应格式异常',
+      });
+    }
+
+    if (status === 202 || result.code === 'BOOKING_CANCEL_PENDING') {
+      return {
+        pendingConvergence: true,
+        result: result.data,
+        message: result.message || '取消预约处理中，退款完成后将释放场地',
+      };
+    }
+
+    if (result.code === 'SUCCESS') {
+      return {
+        pendingConvergence: false,
+        result: result.data,
+        message: result.message || '预约已取消并完成退款',
+      };
+    }
+
+    throw new ApiRequestError({
+      status,
+      code: result.code,
+      message: result.message,
+      details: result.details,
+    });
   },
 };

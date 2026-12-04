@@ -4,8 +4,10 @@ import com.sportsvenue.booking.booking.entity.BookingEntity;
 import com.sportsvenue.booking.booking.entity.BookingSlotEntity;
 
 import java.math.BigDecimal;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 
@@ -26,6 +28,7 @@ public record BookingDetail(
         int slotCount,
         BigDecimal quotedTotalAmount,
         Instant holdExpiresAt,
+        Instant cancelDeadlineAt,
         String orderId,
         String bookingStatus,
         Instant createdAt,
@@ -37,6 +40,9 @@ public record BookingDetail(
         List<BookingSlotItem> slotItems = slotEntities == null
                 ? List.of()
                 : slotEntities.stream().map(BookingSlotItem::from).toList();
+        Instant cancelDeadline = entity.getCancelDeadlineAt() == null
+                ? deriveFallbackCancelDeadline(entity, slotEntities)
+                : entity.getCancelDeadlineAt().toInstant(ZoneOffset.UTC);
         return new BookingDetail(
                 entity.getBookingId().toString(),
                 entity.getUserId().toString(),
@@ -51,11 +57,25 @@ public record BookingDetail(
                 entity.getSlotCount(),
                 entity.getQuotedTotalAmount(),
                 entity.getHoldExpiresAt().toInstant(ZoneOffset.UTC),
+                cancelDeadline,
                 entity.getOrderId() == null ? null : entity.getOrderId().toString(),
                 entity.getBookingStatus(),
                 entity.getCreatedAt().toInstant(ZoneOffset.UTC),
                 entity.getUpdatedAt().toInstant(ZoneOffset.UTC),
                 slotItems
         );
+    }
+
+    private static Instant deriveFallbackCancelDeadline(BookingEntity entity, List<BookingSlotEntity> slotEntities) {
+        if (slotEntities == null || slotEntities.isEmpty()) {
+            return null;
+        }
+        Instant firstSlotStart = slotEntities.get(0).getSlotStartAtUtc().toInstant(ZoneOffset.UTC);
+        try {
+            ZoneId zoneId = ZoneId.of(entity.getVenueZoneId());
+            return firstSlotStart.atZone(zoneId).minusHours(2).toInstant();
+        } catch (DateTimeException ex) {
+            return firstSlotStart.minusSeconds(7200);
+        }
     }
 }

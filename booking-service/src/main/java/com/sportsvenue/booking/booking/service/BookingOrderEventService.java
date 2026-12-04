@@ -41,6 +41,7 @@ public class BookingOrderEventService {
     private static final Logger log = LoggerFactory.getLogger(BookingOrderEventService.class);
     private static final String EVENT_ORDER_PAID = "OrderPaid";
     private static final String EVENT_ORDER_CLOSED = "OrderClosed";
+    private static final String EVENT_ORDER_REFUNDED = "ORDER_REFUNDED";
     private static final String CLOSE_REASON_USER_CANCEL = "USER_CANCEL";
     private static final String CLOSE_REASON_TIMEOUT = "TIMEOUT";
     private static final long CONFIRM_HANDOFF_DELAY_SECONDS = 5L;
@@ -56,6 +57,10 @@ public class BookingOrderEventService {
             BookingStatus.ORDER_PENDING,
             BookingStatus.PENDING_PAYMENT,
             BookingStatus.RELEASING
+    );
+    private static final Set<String> REFUND_CANCELLABLE_BOOKING_STATUSES = Set.of(
+            BookingStatus.CANCEL_PENDING,
+            BookingStatus.CONFIRMED
     );
     private static final Set<String> CLOSED_BOOKING_STATUSES = Set.of(
             BookingStatus.CANCELLED,
@@ -129,6 +134,9 @@ public class BookingOrderEventService {
                 if (EVENT_ORDER_PAID.equals(parsed.eventType())) {
                     return handleOrderPaidInTx(status, consumerName, parsed, booking, nowUtc);
                 }
+                if (EVENT_ORDER_REFUNDED.equals(parsed.eventType())) {
+                    return handleOrderRefundedInTx(status, consumerName, parsed, booking, nowUtc);
+                }
                 return handleOrderClosedInTx(status, consumerName, parsed, booking, nowUtc);
             });
         } catch (DuplicateKeyException ex) {
@@ -164,7 +172,8 @@ public class BookingOrderEventService {
             BookingEntity booking,
             LocalDateTime nowUtc
     ) {
-        if (BookingStatus.CONFIRMED.equals(booking.getBookingStatus())) {
+        if (BookingStatus.CONFIRMED.equals(booking.getBookingStatus())
+                || BookingStatus.CANCEL_PENDING.equals(booking.getBookingStatus())) {
             messageInboxService.markDone(consumerName, event.eventId(), nowUtc);
             return EventOutcome.DONE;
         }
@@ -268,6 +277,56 @@ public class BookingOrderEventService {
         return EventOutcome.DONE;
     }
 
+    private EventOutcome handleOrderRefundedInTx(
+            org.springframework.transaction.TransactionStatus status,
+            String consumerName,
+            ParsedOrderEvent event,
+            BookingEntity booking,
+            LocalDateTime nowUtc
+    ) {
+        if (BookingStatus.CANCELLED.equals(booking.getBookingStatus())) {
+            occupancySlotMapper.deleteAllByBookingIdAfterRefund(booking.getBookingId());
+            bookingIdempotencyMapper.updateCompensatingByBookingId(
+                    booking.getBookingId(),
+                    BookingIdempotencyStatus.SUCCEEDED,
+                    BookingStatus.CANCELLED,
+                    nowUtc
+            );
+            messageInboxService.markDone(consumerName, event.eventId(), nowUtc);
+            return EventOutcome.DONE;
+        }
+        if (!REFUND_CANCELLABLE_BOOKING_STATUSES.contains(booking.getBookingStatus())) {
+            log.warn("收到 ORDER_REFUNDED 事件但预约当前状态不可直接转 CANCELLED，等待对账或重试：eventId={}，bookingId={}，status={}",
+                    event.eventId(), booking.getBookingId(), booking.getBookingStatus());
+            status.setRollbackOnly();
+            return EventOutcome.retry("UNEXPECTED_BOOKING_STATUS_" + booking.getBookingStatus());
+        }
+
+        int updated = bookingMapper.markCancelledByRefundVersion(
+                booking.getBookingId(),
+                event.orderId(),
+                booking.getBookingStatus(),
+                booking.getVersion(),
+                nowUtc
+        );
+        if (updated == 0) {
+            status.setRollbackOnly();
+            return EventOutcome.retry("CONCURRENT_STATE_CHANGED");
+        }
+
+        occupancySlotMapper.deleteAllByBookingIdAfterRefund(booking.getBookingId());
+        bookingIdempotencyMapper.updateCompensatingByBookingId(
+                booking.getBookingId(),
+                BookingIdempotencyStatus.SUCCEEDED,
+                BookingStatus.CANCELLED,
+                nowUtc
+        );
+        messageInboxService.markDone(consumerName, event.eventId(), nowUtc);
+        log.info("消费 ORDER_REFUNDED 成功并释放全部时间片：eventId={}，bookingId={}，orderId={}",
+                event.eventId(), booking.getBookingId(), event.orderId());
+        return EventOutcome.DONE;
+    }
+
     private void handoffToConfirming(Long bookingId, Long orderId, LocalDateTime nowUtc) {
         try {
             transactionTemplate.executeWithoutResult(status -> {
@@ -345,6 +404,9 @@ public class BookingOrderEventService {
             }
             if (EVENT_ORDER_PAID.equals(eventType)) {
                 return new ParsedOrderEvent(eventId, eventType, orderId, bookingId, null);
+            }
+            if (EVENT_ORDER_REFUNDED.equals(eventType)) {
+                return new ParsedOrderEvent(eventId, eventType, orderId, bookingId, BookingStatus.CANCELLED);
             }
             if (EVENT_ORDER_CLOSED.equals(eventType)) {
                 String targetStatus = resolveClosedTargetStatus(closeReason);

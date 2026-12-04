@@ -87,11 +87,11 @@ onMounted(() => {
 
 <template>
   <div class="merchant-venue-page">
-    <section class="svp-card toolbar-card">
+    <section class="svp-surface-card toolbar-card">
       <div>
-        <h1 class="page-heading">商家中心 · 场馆管理</h1>
+        <h1 class="page-heading">场馆管理</h1>
         <p class="page-subheading">
-          点击「场馆管理」即可维护场馆基础资料、营业状态及场地配置
+          维护名下场馆资料、营业状态与场地排期配置
         </p>
       </div>
 
@@ -101,7 +101,7 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="svp-card table-card">
+    <section class="svp-surface-card table-card">
       <el-table v-loading="loading" :data="items" stripe style="width: 100%">
         <el-table-column label="场馆名称与地址" min-width="230">
           <template #default="{ row }">
@@ -210,9 +210,10 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--svp-ink);
+  letter-spacing: -0.02em;
 }
 
 .page-subheading {

@@ -1,10 +1,12 @@
 package com.sportsvenue.booking.booking.controller;
 
+import com.sportsvenue.booking.booking.dto.BookingCancelResult;
 import com.sportsvenue.booking.booking.dto.BookingCreateResult;
 import com.sportsvenue.booking.booking.dto.BookingDetail;
 import com.sportsvenue.booking.booking.dto.BookingSummary;
 import com.sportsvenue.booking.booking.dto.CreateBookingRequest;
 import com.sportsvenue.booking.booking.service.BookingService;
+import com.sportsvenue.booking.booking.service.BookingService.BookingCancelOutcome;
 import com.sportsvenue.booking.booking.service.BookingService.BookingCreationOutcome;
 import com.sportsvenue.common.auth.context.AuthenticatedUser;
 import com.sportsvenue.common.auth.context.CurrentUser;
@@ -30,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class BookingController {
 
     private static final String CODE_BOOKING_ORDER_PENDING = "BOOKING_ORDER_PENDING";
+    private static final String CODE_BOOKING_CANCEL_PENDING = "BOOKING_CANCEL_PENDING";
 
     private final BookingService bookingService;
 
@@ -71,5 +74,23 @@ public class BookingController {
             @PathVariable String bookingId
     ) {
         return ApiResult.success(bookingService.getBookingDetail(currentUser, bookingId));
+    }
+
+    @PostMapping("/{bookingId}/cancel")
+    public ResponseEntity<ApiResult<BookingCancelResult>> cancelPaidBooking(
+            @CurrentUser AuthenticatedUser currentUser,
+            @PathVariable String bookingId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
+    ) {
+        BookingCancelOutcome outcome = bookingService.cancelPaidBooking(currentUser, bookingId, idempotencyKey);
+        if (outcome.pendingConvergence()) {
+            return ResponseEntity.status(HttpStatus.ACCEPTED)
+                    .body(ApiResult.of(
+                            CODE_BOOKING_CANCEL_PENDING,
+                            "取消预约处理中，退款结果同步完成后将自动释放场地",
+                            outcome.result()
+                    ));
+        }
+        return ResponseEntity.ok(ApiResult.success(outcome.result()));
     }
 }

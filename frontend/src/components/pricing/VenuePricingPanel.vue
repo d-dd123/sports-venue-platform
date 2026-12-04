@@ -274,7 +274,7 @@ async function handleDelete(rule: PriceRuleItem): Promise<void> {
   }
   try {
     await ElMessageBox.confirm(
-      `确认删除「${formatRuleTargetText(rule)} · ${formatRuleCalendarText(rule)} ${rule.startTime}-${rule.endTime}」的价格规则吗？删除后不影响历史订单价格快照。`,
+      `确认删除「${formatRuleTargetText(rule)} · ${formatRuleCalendarText(rule)} ${rule.startTime}-${rule.endTime}」的价格规则吗？删除后不影响已生成的历史订单费用。`,
       '确认删除价格规则',
       {
         confirmButtonText: '确认删除',

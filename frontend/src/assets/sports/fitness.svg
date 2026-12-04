@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none">
+  <defs>
+    <linearGradient id="gymBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111318"/>
+      <stop offset="100%" stop-color="#1E2430"/>
+    </linearGradient>
+    <linearGradient id="turfLane" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#008A5B"/>
+      <stop offset="100%" stop-color="#00B578"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="0.5" cy="0.2" r="0.6">
+      <stop offset="0%" stop-color="#00E599" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#00E599" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#gymBg)"/>
+  <rect width="800" height="500" fill="url(#topGlow)"/>
+  <path d="M-30 500 L165 300 L635 300 L830 500 Z" fill="#171B22"/>
+  <path d="M180 500 L285 300 L515 300 L620 500 Z" fill="url(#turfLane)" fill-opacity="0.88"/>
+  <line x1="255" y1="360" x2="545" y2="360" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="3"/>
+  <line x1="225" y1="422" x2="575" y2="422" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="3"/>
+  <rect x="260" y="218" width="280" height="12" rx="6" fill="#94A3B8"/>
+  <rect x="295" y="182" width="16" height="84" rx="4" fill="#334155"/>
+  <rect x="315" y="192" width="14" height="64" rx="4" fill="#00B578"/>
+  <rect x="489" y="182" width="16" height="84" rx="4" fill="#334155"/>
+  <rect x="471" y="192" width="14" height="64" rx="4" fill="#00B578"/>
+  <rect x="220" y="68" width="360" height="8" rx="4" fill="#E2E8F0" fill-opacity="0.65"/>
+</svg>
