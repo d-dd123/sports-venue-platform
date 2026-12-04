@@ -29,6 +29,7 @@ public class VenueEntity {
     private String zoneId;
     private String reviewStatus;
     private String venueStatus;
+    private String statusReason;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private Long version;

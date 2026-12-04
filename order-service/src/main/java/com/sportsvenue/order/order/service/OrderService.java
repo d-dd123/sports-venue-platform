@@ -34,6 +34,7 @@ import com.sportsvenue.order.order.mapper.OrderPriceSnapshotMapper;
 import com.sportsvenue.order.order.support.OrderRequestHashSupport;
 import com.sportsvenue.order.order.support.OrderRequestHashSupport.CanonicalSlot;
 import com.sportsvenue.order.order.support.UserMembershipClient;
+import com.sportsvenue.order.order.support.UserProfileClient;
 import com.sportsvenue.order.outbox.service.OrderOutboxService;
 import com.sportsvenue.order.payment.constant.PaymentFailureCode;
 import com.sportsvenue.order.payment.constant.PaymentStatus;
@@ -68,6 +69,8 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -98,6 +101,7 @@ public class OrderService {
     private final RefundRecordService refundRecordService;
     private final OrderOutboxService orderOutboxService;
     private final UserMembershipClient userMembershipClient;
+    private final UserProfileClient userProfileClient;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
@@ -111,6 +115,7 @@ public class OrderService {
             RefundRecordService refundRecordService,
             OrderOutboxService orderOutboxService,
             UserMembershipClient userMembershipClient,
+            UserProfileClient userProfileClient,
             PlatformTransactionManager transactionManager,
             Clock applicationClock
     ) {
@@ -123,6 +128,7 @@ public class OrderService {
         this.refundRecordService = refundRecordService;
         this.orderOutboxService = orderOutboxService;
         this.userMembershipClient = userMembershipClient;
+        this.userProfileClient = userProfileClient;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.clock = applicationClock;
     }
@@ -424,7 +430,7 @@ public class OrderService {
                 .eq(businessDate != null, OrderEntity::getBusinessDate, businessDate)
                 .orderByDesc(OrderEntity::getCreatedAt)
                 .orderByDesc(OrderEntity::getOrderId);
-        return executeOrderPageQuery(page, pageSize, query);
+        return executeOrderPageQuery(page, pageSize, query, true);
     }
 
     /**
@@ -441,7 +447,7 @@ public class OrderService {
             if (!merchantId.equals(order.getMerchantIdSnapshot())) {
                 throw new OrderAccessDeniedException("无权访问非本商家归属订单");
             }
-            return assembleOrderDetail(order);
+            return assembleOrderDetail(order, userProfileClient.getNickname(order.getUserId()));
         } catch (DataAccessException ex) {
             log.error("Database failure while querying merchant orderId={}", orderId, ex);
             throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
@@ -478,7 +484,7 @@ public class OrderService {
                 .eq(businessDate != null, OrderEntity::getBusinessDate, businessDate)
                 .orderByDesc(OrderEntity::getCreatedAt)
                 .orderByDesc(OrderEntity::getOrderId);
-        return executeOrderPageQuery(page, pageSize, query);
+        return executeOrderPageQuery(page, pageSize, query, true);
     }
 
     /**
@@ -491,7 +497,7 @@ public class OrderService {
             if (order == null) {
                 throw new OrderNotFoundException("订单不存在");
             }
-            return assembleOrderDetail(order);
+            return assembleOrderDetail(order, userProfileClient.getNickname(order.getUserId()));
         } catch (DataAccessException ex) {
             log.error("Database failure while querying admin orderId={}", orderId, ex);
             throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
@@ -1083,10 +1089,14 @@ public class OrderService {
     }
 
     private OrderDetail assembleOrderDetail(OrderEntity order) {
+        return assembleOrderDetail(order, null);
+    }
+
+    private OrderDetail assembleOrderDetail(OrderEntity order, String userNickname) {
         List<OrderPriceSnapshotEntity> snapshots = orderPriceSnapshotMapper.findByOrderIdOrderBySlotStart(order.getOrderId());
         List<PaymentRecordEntity> payments = paymentRecordMapper.findByOrderIdOrderByRequestedAt(order.getOrderId());
         List<RefundRecordEntity> refunds = refundRecordMapper.findByOrderIdOrderByRequestedAt(order.getOrderId());
-        return OrderDetail.from(order, snapshots, payments, refunds);
+        return OrderDetail.from(order, userNickname, snapshots, payments, refunds);
     }
 
     private ValidatedCreateInput validateCreateRequest(InternalCreateOrderRequest request) {
@@ -1201,10 +1211,33 @@ public class OrderService {
             int pageSize,
             LambdaQueryWrapper<OrderEntity> query
     ) {
+        return executeOrderPageQuery(page, pageSize, query, false);
+    }
+
+    private PageResult<OrderSummary> executeOrderPageQuery(
+            int page,
+            int pageSize,
+            LambdaQueryWrapper<OrderEntity> query,
+            boolean includeUserNickname
+    ) {
         try {
             Page<OrderEntity> mpPage = orderMapper.selectPage(new Page<>(page, pageSize), query);
-            List<OrderSummary> items = mpPage.getRecords().stream()
-                    .map(OrderSummary::from)
+            List<OrderEntity> records = mpPage.getRecords();
+            Map<Long, String> nicknames = Map.of();
+            if (includeUserNickname && !records.isEmpty()) {
+                List<Long> userIds = records.stream()
+                        .map(OrderEntity::getUserId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+                nicknames = userProfileClient.getNicknames(userIds);
+            }
+            Map<Long, String> resolvedNicknames = nicknames;
+            List<OrderSummary> items = records.stream()
+                    .map(entity -> OrderSummary.from(
+                            entity,
+                            includeUserNickname ? resolvedNicknames.get(entity.getUserId()) : null
+                    ))
                     .toList();
             return new PageResult<>(items, mpPage.getCurrent(), mpPage.getSize(), mpPage.getTotal());
         } catch (DataAccessException ex) {

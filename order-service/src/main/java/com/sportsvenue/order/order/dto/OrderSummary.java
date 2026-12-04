@@ -16,6 +16,7 @@ public record OrderSummary(
         String orderNo,
         String bookingId,
         String userId,
+        String userNickname,
         String venueId,
         String courtId,
         String merchantIdSnapshot,
@@ -39,11 +40,16 @@ public record OrderSummary(
 ) {
 
     public static OrderSummary from(OrderEntity entity) {
+        return from(entity, null);
+    }
+
+    public static OrderSummary from(OrderEntity entity, String userNickname) {
         return new OrderSummary(
                 entity.getOrderId().toString(),
                 entity.getOrderNo(),
                 entity.getBookingId().toString(),
                 entity.getUserId().toString(),
+                userNickname,
                 entity.getVenueId().toString(),
                 entity.getCourtId().toString(),
                 entity.getMerchantIdSnapshot().toString(),

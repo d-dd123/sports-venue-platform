@@ -26,6 +26,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -205,6 +208,38 @@ public class AccountService {
 
         // 事务提交后尽力清理当前设备 Redis 会话；所有设备的权威失效已由 token_version + 1 保证
         scheduleCurrentSessionCleanupAfterCommit(currentUser.sessionId());
+    }
+
+    /**
+     * 内部批量查询用户昵称映射（key 为 userId 字符串，value 为 nickname）。
+     */
+    public Map<String, String> getNicknamesByIds(List<Long> userIds) {
+        List<Long> distinctIds = userIds == null
+                ? List.of()
+                : userIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinctIds.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            List<UserAccountEntity> accounts = userAccountMapper.selectList(
+                    Wrappers.lambdaQuery(UserAccountEntity.class)
+                            .select(UserAccountEntity::getUserId, UserAccountEntity::getNickname)
+                            .in(UserAccountEntity::getUserId, distinctIds)
+            );
+            Map<String, String> result = new HashMap<>(accounts.size());
+            for (UserAccountEntity account : accounts) {
+                if (account.getUserId() != null
+                        && account.getNickname() != null
+                        && !account.getNickname().isBlank()) {
+                    result.put(account.getUserId().toString(), account.getNickname());
+                }
+            }
+            return result;
+        } catch (DataAccessException exception) {
+            log.error("批量查询用户昵称失败，count={}，错误类型={}",
+                    distinctIds.size(), exception.getClass().getSimpleName());
+            throw new AccountStateUnavailableException();
+        }
     }
 
     /**

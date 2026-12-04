@@ -53,6 +53,7 @@ export interface VenueSummary {
   zoneId: string;
   reviewStatus: VenueReviewStatus;
   venueStatus: VenueStatus;
+  statusReason?: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -2,13 +2,17 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
-import { ArrowDown, ArrowLeft, Edit, Location, Phone, Plus, Refresh } from '@element-plus/icons-vue';
+import { ArrowDown, ArrowLeft, Edit, Location, Phone, Plus, Refresh, WarningFilled } from '@element-plus/icons-vue';
+import { appealApi } from '@/api/appeal';
 import { courtApi } from '@/api/court';
 import { venueApi } from '@/api/venue';
+import GovernanceAppealDialog from '@/components/merchant/GovernanceAppealDialog.vue';
 import VenueFormDialog from '@/components/merchant/VenueFormDialog.vue';
 import VenuePricingPanel from '@/components/pricing/VenuePricingPanel.vue';
 import VenueSchedulePanel from '@/components/schedule/VenueSchedulePanel.vue';
+import { useMerchantStore } from '@/stores/merchant';
 import { isApiRequestError } from '@/types/api';
+import type { GovernanceAppealSummary } from '@/types/appeal';
 import {
   formatCourtDisplayName,
   predictNextCourtCode,
@@ -26,6 +30,7 @@ import {
 
 const route = useRoute();
 const router = useRouter();
+const merchantStore = useMerchantStore();
 
 const venueId = computed(() => String(route.params.venueId || ''));
 
@@ -37,6 +42,8 @@ const statusUpdatingCourtId = ref<string | null>(null);
 
 const venue = ref<VenueSummary | null>(null);
 const courts = ref<CourtSummary[]>([]);
+const pendingVenueAppeal = ref<GovernanceAppealSummary | null>(null);
+const appealDialogVisible = ref(false);
 
 const activeSportTab = ref<string>('ALL');
 const statusFilter = ref<CourtStatus | 'ALL'>('ALL');
@@ -92,8 +99,12 @@ const targetStatusLabelMap: Record<MerchantVenueTargetStatus, string> = {
   OFFLINE: '下架场馆',
 };
 
+const isMerchantDisabled = computed(() => merchantStore.isDisabled);
 const isForcedOffline = computed(() => venue.value?.venueStatus === 'FORCED_OFFLINE');
-const canWriteCourts = computed(() => Boolean(venue.value) && !isForcedOffline.value);
+const canWriteVenue = computed(() => Boolean(venue.value) && !isMerchantDisabled.value);
+const canWriteCourts = computed(
+  () => Boolean(venue.value) && !isForcedOffline.value && !isMerchantDisabled.value,
+);
 
 const activeCourtCount = computed(
   () => courts.value.filter((item) => item.courtStatus === 'ACTIVE').length,
@@ -209,8 +220,28 @@ async function fetchCourts(): Promise<void> {
   }
 }
 
+async function fetchPendingVenueAppeal(): Promise<void> {
+  if (!venue.value || venue.value.venueStatus !== 'FORCED_OFFLINE') {
+    pendingVenueAppeal.value = null;
+    return;
+  }
+  try {
+    const page = await appealApi.listMyAppeals({
+      targetType: 'VENUE',
+      status: 'PENDING',
+      page: 1,
+      pageSize: 50,
+    });
+    pendingVenueAppeal.value =
+      page.items.find((item) => item.venueId === venue.value?.venueId) ?? null;
+  } catch {
+    pendingVenueAppeal.value = null;
+  }
+}
+
 async function refreshAll(): Promise<void> {
-  await Promise.all([fetchVenue(), fetchCourts()]);
+  await Promise.all([merchantStore.fetchMyMerchant(), fetchVenue(), fetchCourts()]);
+  await fetchPendingVenueAppeal();
 }
 
 async function handleCreateCourt(sportType: SportType): Promise<void> {
@@ -430,8 +461,14 @@ onMounted(() => {
         </div>
 
         <div class="hero-actions">
-          <el-button :icon="Edit" @click="venueEditDialogVisible = true">编辑场馆信息</el-button>
-          <template v-if="venue.reviewStatus === 'APPROVED' && !isForcedOffline">
+          <el-button
+            :icon="Edit"
+            :disabled="!canWriteVenue"
+            @click="venueEditDialogVisible = true"
+          >
+            编辑场馆信息
+          </el-button>
+          <template v-if="venue.reviewStatus === 'APPROVED' && !isForcedOffline && !isMerchantDisabled">
             <el-button
               v-if="venue.venueStatus !== 'OPEN'"
               type="success"
@@ -463,12 +500,57 @@ onMounted(() => {
       </template>
     </section>
 
+    <section v-if="isForcedOffline" class="forced-offline-card">
+      <div class="forced-offline-main">
+        <div class="forced-offline-icon">
+          <el-icon><WarningFilled /></el-icon>
+        </div>
+        <div class="forced-offline-copy">
+          <div class="forced-offline-title">该场馆已被平台强制下架</div>
+          <p class="forced-offline-reason">
+            下架原因：{{
+              venue?.statusReason || '平台管理员已强制下架该场馆，请核查整改后提交申诉'
+            }}
+          </p>
+          <p class="forced-offline-desc">
+            当前仅支持查看场地、排期与价格配置，暂不可新增/启停场地或调整营业排期、价格规则。
+            <template v-if="isMerchantDisabled">
+              当前商家主体亦处于停用状态，需先提交并完成商家恢复申诉后，方可单独申诉该场馆。
+            </template>
+            <template v-else>
+              完成整改后请提交整改申诉；申诉通过后场馆将恢复为“未上架”，由您自行重新上架。
+            </template>
+          </p>
+        </div>
+      </div>
+
+      <div class="forced-offline-actions">
+        <el-button
+          v-if="isMerchantDisabled"
+          plain
+          @click="router.push('/merchant/appeals')"
+        >
+          先前往申诉恢复商家
+        </el-button>
+        <template v-else-if="pendingVenueAppeal">
+          <el-tag type="warning" effect="dark">整改申诉审核中</el-tag>
+          <el-button plain @click="router.push('/merchant/appeals')">查看申诉记录</el-button>
+        </template>
+        <template v-else>
+          <el-button type="danger" @click="appealDialogVisible = true">
+            提交整改申诉
+          </el-button>
+          <el-button plain @click="router.push('/merchant/appeals')">申诉记录</el-button>
+        </template>
+      </div>
+    </section>
+
     <el-alert
-      v-if="isForcedOffline"
-      type="error"
+      v-else-if="venue?.reviewStatus === 'REJECTED' && venue?.statusReason"
+      type="warning"
       :closable="false"
       show-icon
-      title="该场馆已被平台强制下架，当前仅可查看场地，暂不允许新增、编辑或启停场地；需联系平台管理员核验恢复。"
+      :title="`场馆审核未通过原因：${venue.statusReason}。请点击右上角“编辑场馆信息”修改资料并重新提交审核。`"
     />
 
     <section class="stats-grid">
@@ -648,11 +730,20 @@ onMounted(() => {
       </el-tab-pane>
 
       <el-tab-pane label="营业排期" name="schedules" lazy>
-        <VenueSchedulePanel v-if="venue" :venue="venue" />
+        <VenueSchedulePanel
+          v-if="venue"
+          :venue="venue"
+          :readonly="isForcedOffline || isMerchantDisabled"
+        />
       </el-tab-pane>
 
       <el-tab-pane label="价格规则" name="pricing" lazy>
-        <VenuePricingPanel v-if="venue" :venue="venue" :courts="courts" />
+        <VenuePricingPanel
+          v-if="venue"
+          :venue="venue"
+          :courts="courts"
+          :readonly="isForcedOffline || isMerchantDisabled"
+        />
       </el-tab-pane>
     </el-tabs>
 
@@ -725,6 +816,17 @@ onMounted(() => {
         </div>
       </template>
     </el-dialog>
+
+    <GovernanceAppealDialog
+      v-model="appealDialogVisible"
+      target-type="VENUE"
+      :target-name="venue?.venueName || ''"
+      :venue-id="venue?.venueId ?? null"
+      :governance-reason="venue?.statusReason ?? null"
+      :default-contact-name="merchantStore.profile?.contactName"
+      :default-contact-phone="venue?.contactPhone || merchantStore.profile?.contactPhone"
+      @submitted="fetchPendingVenueAppeal"
+    />
   </div>
 </template>
 
@@ -1014,6 +1116,72 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+.forced-offline-card {
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.forced-offline-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  flex: 1;
+  min-width: 260px;
+}
+
+.forced-offline-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #fee2e2;
+  color: #dc2626;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.forced-offline-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.forced-offline-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #991b1b;
+}
+
+.forced-offline-reason {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #b91c1c;
+}
+
+.forced-offline-desc {
+  margin: 0;
+  font-size: 12px;
+  color: #7f1d1d;
+  line-height: 1.5;
+}
+
+.forced-offline-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 @media (max-width: 900px) {

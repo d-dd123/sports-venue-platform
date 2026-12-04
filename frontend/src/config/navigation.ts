@@ -4,6 +4,7 @@ export type NavIconName =
   | 'Calendar'
   | 'Tickets'
   | 'Shop'
+  | 'Document'
   | 'Setting'
   | 'User';
 
@@ -66,6 +67,14 @@ export const merchantNavItems: NavItemConfig[] = [
     description: '查看名下场馆的全部实时与历史预约订单',
     roles: ['MERCHANT'],
   },
+  {
+    id: 'merchant-appeals',
+    label: '申诉记录',
+    path: '/merchant/appeals',
+    icon: 'Document',
+    description: '提交与查看主体停用恢复或场馆强下架整改申诉',
+    roles: ['MERCHANT'],
+  },
 ];
 
 /** 平台管理后台侧边导航 */
@@ -76,6 +85,14 @@ export const adminNavItems: NavItemConfig[] = [
     path: '/admin',
     icon: 'Setting',
     description: '商家入驻审核、主体启停与场馆审核监管',
+    roles: ['PLATFORM_ADMIN'],
+  },
+  {
+    id: 'admin-appeals',
+    label: '申诉审核',
+    path: '/admin/appeals',
+    icon: 'Document',
+    description: '审核商家主体停用恢复申诉与场馆整改申诉',
     roles: ['PLATFORM_ADMIN'],
   },
   {

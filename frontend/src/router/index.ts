@@ -133,11 +133,31 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'merchant/appeals',
+        name: 'merchant-appeals',
+        component: () => import('@/views/merchant/MerchantAppealView.vue'),
+        meta: {
+          title: '治理申诉记录',
+          requiresAuth: true,
+          roles: ['MERCHANT'],
+        },
+      },
+      {
         path: 'admin',
         name: 'admin',
         component: () => import('@/views/admin/AdminMerchantView.vue'),
         meta: {
           title: '商家与场馆管理',
+          requiresAuth: true,
+          roles: ['PLATFORM_ADMIN'],
+        },
+      },
+      {
+        path: 'admin/appeals',
+        name: 'admin-appeals',
+        component: () => import('@/views/admin/AdminAppealView.vue'),
+        meta: {
+          title: '治理申诉审核',
           requiresAuth: true,
           roles: ['PLATFORM_ADMIN'],
         },

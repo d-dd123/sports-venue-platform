@@ -686,6 +686,10 @@ components:
         orderNo: { type: string }
         bookingId: { $ref: '#/components/schemas/Id' }
         userId: { $ref: '#/components/schemas/Id' }
+        userNickname:
+          anyOf:
+            - type: string
+            - type: 'null'
         venueId: { $ref: '#/components/schemas/Id' }
         courtId: { $ref: '#/components/schemas/Id' }
         merchantIdSnapshot: { $ref: '#/components/schemas/Id' }

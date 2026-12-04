@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Plus, Refresh } from '@element-plus/icons-vue';
 import { venueApi } from '@/api/venue';
+import GovernanceAppealDialog from '@/components/merchant/GovernanceAppealDialog.vue';
 import VenueFormDialog from '@/components/merchant/VenueFormDialog.vue';
+import { useMerchantStore } from '@/stores/merchant';
 import { isApiRequestError } from '@/types/api';
 import {
   SPORT_TYPE_LABEL_MAP,
@@ -15,6 +17,9 @@ import {
 } from '@/types/venue';
 
 const router = useRouter();
+const merchantStore = useMerchantStore();
+
+const isMerchantDisabled = computed(() => merchantStore.isDisabled);
 
 const loading = ref(false);
 const items = ref<VenueSummary[]>([]);
@@ -23,6 +28,8 @@ const pageSize = ref(10);
 const total = ref(0);
 
 const formDialogVisible = ref(false);
+const appealDialogVisible = ref(false);
+const appealTargetVenue = ref<VenueSummary | null>(null);
 
 const reviewStatusMeta: Record<
   VenueReviewStatus,
@@ -73,7 +80,15 @@ function handleSizeChange(): void {
 }
 
 function openCreateDialog(): void {
+  if (isMerchantDisabled.value) {
+    return;
+  }
   formDialogVisible.value = true;
+}
+
+function openVenueAppealDialog(row: VenueSummary): void {
+  appealTargetVenue.value = row;
+  appealDialogVisible.value = true;
 }
 
 function goToVenueDetail(row: VenueSummary): void {
@@ -81,6 +96,7 @@ function goToVenueDetail(row: VenueSummary): void {
 }
 
 onMounted(() => {
+  void merchantStore.fetchMyMerchant();
   void fetchVenues();
 });
 </script>
@@ -97,7 +113,14 @@ onMounted(() => {
 
       <div class="toolbar-actions">
         <el-button :loading="loading" :icon="Refresh" @click="fetchVenues">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreateDialog">新增场馆</el-button>
+        <el-button
+          type="primary"
+          :icon="Plus"
+          :disabled="isMerchantDisabled"
+          @click="openCreateDialog"
+        >
+          新增场馆
+        </el-button>
       </div>
     </section>
 
@@ -114,6 +137,18 @@ onMounted(() => {
                 {{ row.venueName }}
               </button>
               <div class="venue-addr">{{ formatLocation(row as VenueSummary) }} · {{ row.address }}</div>
+              <div
+                v-if="row.venueStatus === 'FORCED_OFFLINE' && row.statusReason"
+                class="venue-governance-reason"
+              >
+                强下架原因：{{ row.statusReason }}
+              </div>
+              <div
+                v-else-if="row.reviewStatus === 'REJECTED' && row.statusReason"
+                class="venue-review-reason"
+              >
+                审核驳回原因：{{ row.statusReason }}
+              </div>
             </div>
           </template>
         </el-table-column>
@@ -157,16 +192,27 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="130" align="right">
+        <el-table-column label="操作" width="210" align="right">
           <template #default="{ row }">
-            <el-button
-              type="primary"
-              size="small"
-              plain
-              @click="goToVenueDetail(row as VenueSummary)"
-            >
-              场馆管理
-            </el-button>
+            <div class="row-actions">
+              <el-button
+                v-if="row.venueStatus === 'FORCED_OFFLINE' && !isMerchantDisabled"
+                type="warning"
+                size="small"
+                plain
+                @click="openVenueAppealDialog(row as VenueSummary)"
+              >
+                整改申诉
+              </el-button>
+              <el-button
+                type="primary"
+                size="small"
+                plain
+                @click="goToVenueDetail(row as VenueSummary)"
+              >
+                {{ isMerchantDisabled ? '查看详情' : '场馆管理' }}
+              </el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -188,6 +234,17 @@ onMounted(() => {
       v-model="formDialogVisible"
       :venue="null"
       @success="fetchVenues"
+    />
+
+    <GovernanceAppealDialog
+      v-model="appealDialogVisible"
+      target-type="VENUE"
+      :target-name="appealTargetVenue?.venueName || ''"
+      :venue-id="appealTargetVenue?.venueId ?? null"
+      :governance-reason="appealTargetVenue?.statusReason ?? null"
+      :default-contact-name="merchantStore.profile?.contactName"
+      :default-contact-phone="appealTargetVenue?.contactPhone || merchantStore.profile?.contactPhone"
+      @submitted="fetchVenues"
     />
   </div>
 </template>
@@ -226,6 +283,26 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.venue-governance-reason {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #dc2626;
+  line-height: 1.45;
+}
+
+.venue-review-reason {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #d97706;
+  line-height: 1.45;
 }
 
 .table-card {

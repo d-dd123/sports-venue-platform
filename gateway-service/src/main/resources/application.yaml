@@ -22,7 +22,7 @@ spring:
             - id: venue-service
               uri: http://localhost:8082
               predicates:
-                - Path=/api/merchants/**,/api/venues/**,/api/admin/merchant-applications/**,/api/admin/merchants/**,/api/admin/venues/**
+                - Path=/api/merchants/**,/api/venues/**,/api/admin/merchant-applications/**,/api/admin/merchants/**,/api/admin/venues/**,/api/admin/appeals/**
             - id: order-service
               uri: http://localhost:8084
               predicates:

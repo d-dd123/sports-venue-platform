@@ -10,6 +10,7 @@ import com.sportsvenue.venue.merchant.constant.MerchantReviewDecision;
 import com.sportsvenue.venue.merchant.constant.MerchantStatus;
 import com.sportsvenue.venue.merchant.dto.MerchantApplication;
 import com.sportsvenue.venue.merchant.dto.MerchantApplicationRequest;
+import com.sportsvenue.venue.merchant.dto.MerchantRestoredEvent;
 import com.sportsvenue.venue.merchant.dto.MerchantReviewRequest;
 import com.sportsvenue.venue.merchant.dto.MerchantStatusUpdateRequest;
 import com.sportsvenue.venue.merchant.entity.MerchantEntity;
@@ -22,6 +23,7 @@ import com.sportsvenue.common.exception.BusinessException;
 import com.sportsvenue.common.response.PageResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -30,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * 商家入驻申请、平台审核与主体状态管理服务。
@@ -48,15 +51,18 @@ public class MerchantService {
     private final MerchantMapper merchantMapper;
     private final UserMembershipClient userMembershipClient;
     private final VenueAuditService auditService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public MerchantService(
             MerchantMapper merchantMapper,
             UserMembershipClient userMembershipClient,
-            VenueAuditService auditService
+            VenueAuditService auditService,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.merchantMapper = merchantMapper;
         this.userMembershipClient = userMembershipClient;
         this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -130,7 +136,7 @@ public class MerchantService {
     }
 
     /**
-     * 查询当前登录用户的商家入驻申请或主体状态。
+     * 查询当前登录用户的商家入驻申请或所属商家主体状态（同时支持申请人与已关联成员账号）。
      */
     public MerchantApplication getMyApplication(AuthenticatedUser currentUser) {
         try {
@@ -138,6 +144,12 @@ public class MerchantService {
                     Wrappers.lambdaQuery(MerchantEntity.class)
                             .eq(MerchantEntity::getApplicantUserId, currentUser.userId())
             );
+            if (entity == null) {
+                Optional<Long> activeMerchantId = userMembershipClient.getActiveMerchantId(currentUser.userId());
+                if (activeMerchantId.isPresent()) {
+                    entity = merchantMapper.selectById(activeMerchantId.get());
+                }
+            }
             if (entity == null) {
                 throw new MerchantNotFoundException("当前账号尚未提交商家入驻申请");
             }
@@ -315,6 +327,9 @@ public class MerchantService {
                     afterVersion,
                     reason
             );
+            if (!MerchantStatus.ACTIVE.equals(currentStatus) && MerchantStatus.ACTIVE.equals(targetStatus)) {
+                eventPublisher.publishEvent(new MerchantRestoredEvent(merchantId, admin.userId(), reason));
+            }
             return loadRequiredApplication(merchantId);
         } catch (DataAccessException exception) {
             log.error("变更商家主体状态失败，merchantId={}，错误类型={}",

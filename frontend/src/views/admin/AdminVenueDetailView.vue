@@ -335,6 +335,18 @@ onMounted(() => {
       </template>
     </section>
 
+    <el-alert
+      v-if="venue && venue.statusReason && (venue.venueStatus === 'FORCED_OFFLINE' || venue.reviewStatus === 'REJECTED')"
+      :type="venue.venueStatus === 'FORCED_OFFLINE' ? 'error' : 'warning'"
+      :closable="false"
+      show-icon
+      :title="
+        venue.venueStatus === 'FORCED_OFFLINE'
+          ? `当前强制下架原因：${venue.statusReason}`
+          : `最近审核驳回原因：${venue.statusReason}`
+      "
+    />
+
     <section class="stats-grid">
       <div class="svp-card stat-card">
         <div class="stat-label">场地总数</div>

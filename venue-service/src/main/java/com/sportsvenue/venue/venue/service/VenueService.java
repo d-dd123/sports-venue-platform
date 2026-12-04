@@ -17,6 +17,7 @@ import com.sportsvenue.venue.venue.constant.VenueReviewStatus;
 import com.sportsvenue.venue.venue.constant.VenueStatus;
 import com.sportsvenue.venue.venue.dto.VenueForceOfflineRequest;
 import com.sportsvenue.venue.venue.dto.VenueRestoreRequest;
+import com.sportsvenue.venue.venue.dto.VenueRestoredEvent;
 import com.sportsvenue.venue.venue.dto.VenueReviewRequest;
 import com.sportsvenue.venue.venue.dto.VenueStatusUpdateRequest;
 import com.sportsvenue.venue.venue.dto.VenueSummary;
@@ -33,6 +34,7 @@ import com.sportsvenue.venue.venue.mapper.VenueSportTypeMapper;
 import com.sportsvenue.venue.venue.support.VenueSportTypeUsageChecker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,6 +71,7 @@ public class VenueService {
     private final UserMembershipClient userMembershipClient;
     private final VenueAuditService auditService;
     private final List<VenueSportTypeUsageChecker> sportTypeUsageCheckers;
+    private final ApplicationEventPublisher eventPublisher;
 
     public VenueService(
             VenueMapper venueMapper,
@@ -76,7 +79,8 @@ public class VenueService {
             MerchantMapper merchantMapper,
             UserMembershipClient userMembershipClient,
             VenueAuditService auditService,
-            List<VenueSportTypeUsageChecker> sportTypeUsageCheckers
+            List<VenueSportTypeUsageChecker> sportTypeUsageCheckers,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.venueMapper = venueMapper;
         this.venueSportTypeMapper = venueSportTypeMapper;
@@ -84,6 +88,7 @@ public class VenueService {
         this.userMembershipClient = userMembershipClient;
         this.auditService = auditService;
         this.sportTypeUsageCheckers = sportTypeUsageCheckers;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -201,6 +206,11 @@ public class VenueService {
                     .set(VenueEntity::getZoneId, input.zoneId())
                     .set(VenueEntity::getReviewStatus, targetReviewStatus)
                     .setSql("version = version + 1");
+            if (!VenueStatus.FORCED_OFFLINE.equals(existing.getVenueStatus())
+                    && VenueReviewStatus.PENDING.equals(targetReviewStatus)
+                    && !VenueReviewStatus.PENDING.equals(existing.getReviewStatus())) {
+                update.set(VenueEntity::getStatusReason, null);
+            }
 
             if (venueMapper.update(null, update) != 1) {
                 throw new VenueStateConflictException("场馆信息已被其他操作修改，请刷新后重试");
@@ -328,10 +338,14 @@ public class VenueService {
 
             long beforeVersion = existing.getVersion();
             long afterVersion = beforeVersion + 1;
+            String nextStatusReason = VenueReviewDecision.APPROVE.equals(decision)
+                    ? (VenueStatus.FORCED_OFFLINE.equals(existing.getVenueStatus()) ? existing.getStatusReason() : null)
+                    : reason;
             LambdaUpdateWrapper<VenueEntity> update = Wrappers.lambdaUpdate(VenueEntity.class)
                     .eq(VenueEntity::getVenueId, venueId)
                     .eq(VenueEntity::getVersion, beforeVersion)
                     .set(VenueEntity::getReviewStatus, targetReviewStatus)
+                    .set(VenueEntity::getStatusReason, nextStatusReason)
                     .setSql("version = version + 1");
             if (venueMapper.update(null, update) != 1) {
                 throw new VenueStateConflictException("场馆状态已被其他操作修改，请刷新后重试");
@@ -375,6 +389,7 @@ public class VenueService {
                     admin.userId(),
                     existing,
                     VenueStatus.FORCED_OFFLINE,
+                    reason,
                     ACTION_FORCE_OFFLINE,
                     reason
             );
@@ -407,9 +422,11 @@ public class VenueService {
                     admin.userId(),
                     existing,
                     VenueStatus.OFFLINE,
+                    null,
                     ACTION_RESTORE,
                     reason
             );
+            eventPublisher.publishEvent(new VenueRestoredEvent(venueId, admin.userId(), reason));
             return loadRequiredVenueSummary(venueId);
         } catch (DataAccessException exception) {
             log.error("平台恢复场馆失败，venueId={}，错误类型={}",
@@ -422,6 +439,7 @@ public class VenueService {
             Long operatorUserId,
             VenueEntity existing,
             String targetVenueStatus,
+            String targetStatusReason,
             String action,
             String reason
     ) {
@@ -431,6 +449,7 @@ public class VenueService {
                 .eq(VenueEntity::getVenueId, existing.getVenueId())
                 .eq(VenueEntity::getVersion, beforeVersion)
                 .set(VenueEntity::getVenueStatus, targetVenueStatus)
+                .set(VenueEntity::getStatusReason, targetStatusReason)
                 .setSql("version = version + 1");
         if (venueMapper.update(null, update) != 1) {
             throw new VenueStateConflictException("场馆状态已被其他操作修改，请刷新后重试");

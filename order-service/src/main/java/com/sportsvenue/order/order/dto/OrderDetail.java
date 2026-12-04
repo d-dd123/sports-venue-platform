@@ -22,6 +22,7 @@ public record OrderDetail(
         String orderNo,
         String bookingId,
         String userId,
+        String userNickname,
         String venueId,
         String courtId,
         String merchantIdSnapshot,
@@ -53,6 +54,16 @@ public record OrderDetail(
             List<PaymentRecordEntity> paymentRecords,
             List<RefundRecordEntity> refundRecords
     ) {
+        return from(entity, null, snapshots, paymentRecords, refundRecords);
+    }
+
+    public static OrderDetail from(
+            OrderEntity entity,
+            String userNickname,
+            List<OrderPriceSnapshotEntity> snapshots,
+            List<PaymentRecordEntity> paymentRecords,
+            List<RefundRecordEntity> refundRecords
+    ) {
         List<OrderPriceSnapshotItem> snapshotItems = snapshots == null
                 ? List.of()
                 : snapshots.stream().map(OrderPriceSnapshotItem::from).toList();
@@ -67,6 +78,7 @@ public record OrderDetail(
                 entity.getOrderNo(),
                 entity.getBookingId().toString(),
                 entity.getUserId().toString(),
+                userNickname,
                 entity.getVenueId().toString(),
                 entity.getCourtId().toString(),
                 entity.getMerchantIdSnapshot().toString(),

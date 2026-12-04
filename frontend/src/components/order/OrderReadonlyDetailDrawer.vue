@@ -19,9 +19,11 @@ const props = withDefaults(
     loading: boolean;
     detail: OrderDetail | null;
     title?: string;
+    showUserId?: boolean;
   }>(),
   {
     title: '订单详情（只读）',
+    showUserId: false,
   },
 );
 
@@ -63,6 +65,12 @@ const closeReasonText = computed(() => {
         </div>
 
         <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="下单用户">
+            <span>{{ detail.userNickname || `用户 ${detail.userId}` }}</span>
+            <span v-if="showUserId" class="mono-text" style="color: var(--svp-text-muted)">
+              （ID: {{ detail.userId }}）
+            </span>
+          </el-descriptions-item>
           <el-descriptions-item label="订单总额">
             <span class="amount-highlight mono-text">
               {{ formatConsumerPrice(detail.totalAmount) }}

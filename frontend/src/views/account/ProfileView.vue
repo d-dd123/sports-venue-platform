@@ -23,6 +23,7 @@ import ChangePhoneDialog from '@/components/account/ChangePhoneDialog.vue';
 import EditNicknameDialog from '@/components/account/EditNicknameDialog.vue';
 import MerchantApplicationDialog from '@/components/merchant/MerchantApplicationDialog.vue';
 import { useAuthStore } from '@/stores/auth';
+import { useMerchantStore } from '@/stores/merchant';
 import { isApiRequestError } from '@/types/api';
 import type { RoleCode, UserProfile } from '@/types/auth';
 import type { MerchantApplication } from '@/types/merchant';
@@ -66,6 +67,11 @@ async function loadOverviewCounts(): Promise<void> {
 }
 
 async function loadMyMerchantApplication(): Promise<void> {
+  if (isMerchant.value) {
+    myMerchantApplication.value = null;
+    await useMerchantStore().fetchMyMerchant();
+    return;
+  }
   if (!canShowMerchantEntry.value) {
     myMerchantApplication.value = null;
     return;
@@ -356,21 +362,39 @@ onMounted(() => {
             <el-icon><component :is="isAdmin ? Setting : Shop" /></el-icon>
           </div>
           <div>
-            <h2 class="card-title">{{ isAdmin ? '平台管理后台' : '商家工作台' }}</h2>
+            <h2 class="card-title">
+              {{
+                isAdmin
+                  ? '平台管理后台'
+                  : useMerchantStore().isDisabled
+                    ? '商家工作台（主体已停用 · 只读模式）'
+                    : '商家工作台'
+              }}
+            </h2>
             <p class="card-subtitle">
               {{
                 isAdmin
                   ? '审核商家与场馆入驻、管理平台用户与全站订单'
-                  : '管理您的运动场馆、场地排期、分时价格与经营订单'
+                  : useMerchantStore().isDisabled
+                    ? `停用原因：${useMerchantStore().disableReason || '当前可只读查看历史数据，并前往申诉记录提交恢复申诉'}`
+                    : '管理您的运动场馆、场地排期、分时价格与经营订单'
               }}
             </p>
           </div>
         </div>
         <el-button
-          type="primary"
-          @click="router.push(isAdmin ? { name: 'admin' } : { name: 'merchant' })"
+          :type="isMerchant && useMerchantStore().isDisabled ? 'danger' : 'primary'"
+          @click="
+            router.push(
+              isAdmin
+                ? { name: 'admin' }
+                : useMerchantStore().isDisabled
+                  ? '/merchant/appeals'
+                  : { name: 'merchant' },
+            )
+          "
         >
-          进入工作台
+          {{ isMerchant && useMerchantStore().isDisabled ? '前往申诉恢复' : '进入工作台' }}
         </el-button>
       </section>
     </template>

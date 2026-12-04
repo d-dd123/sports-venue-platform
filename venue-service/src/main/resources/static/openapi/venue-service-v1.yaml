@@ -14,6 +14,7 @@ servers:
 tags:
   - name: 商家入驻
   - name: 商家场馆管理
+  - name: 治理申诉
   - name: 公开场馆发现
   - name: 平台管理
   - name: 内部规则查询
@@ -974,6 +975,197 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /api/merchants/appeals:
+    post:
+      tags: [治理申诉]
+      operationId: submitGovernanceAppeal
+      summary: 商家提交停用恢复申诉或场馆强下架整改申诉
+      description: |
+        需认证商家角色（MERCHANT）。
+        - targetType=MERCHANT：仅当所属商家主体处于 DISABLED 时可提交，无需传入 venueId。
+        - targetType=VENUE：要求所属商家主体为 ACTIVE 且目标场馆处于 FORCED_OFFLINE，需传入归属本商家的 venueId。
+        - 同一目标同一时间仅允许存在一条 PENDING 申诉，重复提交返回 409。
+      security:
+        - userBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GovernanceAppealCreateRequest'
+      responses:
+        '200':
+          description: 申诉提交成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GovernanceAppealSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/merchants/appeals/me:
+    get:
+      tags: [治理申诉]
+      operationId: listMyGovernanceAppeals
+      summary: 商家分页查询本商家治理申诉历史
+      security:
+        - userBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: targetType
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AppealTargetType'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AppealStatus'
+      responses:
+        '200':
+          description: 本商家申诉历史分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GovernanceAppealPageSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/admin/appeals:
+    get:
+      tags: [平台管理, 治理申诉]
+      operationId: listAdminGovernanceAppeals
+      summary: 平台管理员分页查询治理申诉列表
+      security:
+        - userBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: targetType
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AppealTargetType'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AppealStatus'
+        - name: merchantId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: venueId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: 全平台申诉分页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GovernanceAppealPageSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/admin/appeals/{appealId}:
+    get:
+      tags: [平台管理, 治理申诉]
+      operationId: getAdminGovernanceAppeal
+      summary: 平台管理员查询单条治理申诉详情
+      security:
+        - userBearerAuth: []
+      parameters:
+        - name: appealId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: 申诉详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GovernanceAppealSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/admin/appeals/{appealId}/review:
+    post:
+      tags: [平台管理, 治理申诉]
+      operationId: reviewAdminGovernanceAppeal
+      summary: 平台管理员审核治理申诉
+      description: |
+        - decision=APPROVE：同事务更新申诉为 APPROVED，并自动恢复商家为 ACTIVE 或恢复强下架场馆为 OFFLINE。
+        - decision=REJECT：仅更新申诉为 REJECTED，不解除原治理措施，不覆盖原治理原因。
+      security:
+        - userBearerAuth: []
+      parameters:
+        - name: appealId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GovernanceAppealReviewRequest'
+      responses:
+        '200':
+          description: 审核完成后的申诉记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GovernanceAppealSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
   /internal/venues/{venueId}/booking-rules:
     get:
       tags: [内部规则查询]
@@ -1293,6 +1485,10 @@ components:
         zoneId: { type: string }
         reviewStatus: { $ref: '#/components/schemas/VenueReviewStatus' }
         venueStatus: { $ref: '#/components/schemas/VenueStatus' }
+        statusReason:
+          anyOf:
+            - type: string
+            - type: 'null'
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     CourtCreateRequest:
@@ -1562,3 +1758,125 @@ components:
         - type: object
           properties:
             data: { $ref: '#/components/schemas/VenueBookingRulesSnapshot' }
+    AppealTargetType:
+      type: string
+      enum: [MERCHANT, VENUE]
+    AppealStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED, CLOSED]
+    GovernanceAppealCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [targetType, appealContent]
+      properties:
+        targetType: { $ref: '#/components/schemas/AppealTargetType' }
+        venueId:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        appealContent:
+          type: string
+          minLength: 1
+          maxLength: 512
+        contactName:
+          anyOf:
+            - type: string
+              maxLength: 64
+            - type: 'null'
+        contactPhone:
+          anyOf:
+            - type: string
+              maxLength: 32
+            - type: 'null'
+    GovernanceAppealReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, reason]
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 512
+    GovernanceAppealSummary:
+      type: object
+      required:
+        - appealId
+        - targetType
+        - targetId
+        - targetName
+        - merchantId
+        - merchantName
+        - submittedByUserId
+        - appealStatus
+        - appealContent
+        - createdAt
+        - updatedAt
+      properties:
+        appealId: { $ref: '#/components/schemas/Id' }
+        targetType: { $ref: '#/components/schemas/AppealTargetType' }
+        targetId: { $ref: '#/components/schemas/Id' }
+        targetName: { type: string }
+        merchantId: { $ref: '#/components/schemas/Id' }
+        merchantName: { type: string }
+        venueId:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        venueName:
+          anyOf:
+            - type: string
+            - type: 'null'
+        submittedByUserId: { $ref: '#/components/schemas/Id' }
+        appealStatus: { $ref: '#/components/schemas/AppealStatus' }
+        reasonSnapshot:
+          anyOf:
+            - type: string
+            - type: 'null'
+        appealContent: { type: string }
+        contactName:
+          anyOf:
+            - type: string
+            - type: 'null'
+        contactPhone:
+          anyOf:
+            - type: string
+            - type: 'null'
+        reviewedByUserId:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        reviewReason:
+          anyOf:
+            - type: string
+            - type: 'null'
+        reviewedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    GovernanceAppealSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/GovernanceAppealSummary' }
+    GovernanceAppealPageSuccess:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessResult'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [items, page, pageSize, total]
+              properties:
+                items:
+                  type: array
+                  items: { $ref: '#/components/schemas/GovernanceAppealSummary' }
+                page: { type: integer }
+                pageSize: { type: integer }
+                total: { type: integer, format: int64 }

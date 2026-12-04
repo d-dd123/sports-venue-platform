@@ -513,6 +513,34 @@ paths:
         '503':
           $ref: '#/components/responses/ServerError'
 
+  /internal/users/nicknames:
+    post:
+      tags: [内部授权]
+      operationId: getUserNicknamesBatchInternal
+      summary: 服务间批量查询用户昵称映射
+      description: 供 order-service 等业务服务通过 X-Service-Key 批量按 userId 查询当前用户昵称。
+      security:
+        - serviceSharedSecretAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserNicknameBatchRequest'
+      responses:
+        '200':
+          description: 返回 userId 到 nickname 的映射
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserNicknameBatchResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '503':
+          $ref: '#/components/responses/ServerError'
+
 components:
   securitySchemes:
     userBearerAuth:
@@ -981,3 +1009,24 @@ components:
           $ref: '#/components/schemas/Id'
         operatorUserId:
           $ref: '#/components/schemas/Id'
+    UserNicknameBatchRequest:
+      type: object
+      additionalProperties: false
+      required: [userIds]
+      properties:
+        userIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: integer
+            format: int64
+    UserNicknameBatchResult:
+      allOf:
+        - $ref: '#/components/schemas/ApiResult'
+        - type: object
+          properties:
+            data:
+              type: object
+              additionalProperties:
+                type: string

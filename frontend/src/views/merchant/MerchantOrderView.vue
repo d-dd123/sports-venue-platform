@@ -162,10 +162,14 @@ onMounted(() => {
 
     <section class="svp-surface-card table-card">
       <el-table v-loading="loading" :data="items" stripe style="width: 100%">
-        <el-table-column label="订单编号" min-width="190">
+        <el-table-column label="订单编号" min-width="200">
           <template #default="{ row }">
             <div class="mono-text order-no-text">{{ (row as OrderSummary).orderNo }}</div>
-            <div class="sub-muted mono-text">用户 {{ (row as OrderSummary).userId }}</div>
+            <div class="sub-muted">
+              用户：{{
+                (row as OrderSummary).userNickname || `用户 ${(row as OrderSummary).userId}`
+              }}
+            </div>
           </template>
         </el-table-column>
 

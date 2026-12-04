@@ -205,9 +205,12 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="归属主体（用户 / 商家）" min-width="185">
+        <el-table-column label="归属主体（用户 / 商家）" min-width="210">
           <template #default="{ row }">
-            <div class="mono-text sub-muted">用户：{{ (row as OrderSummary).userId }}</div>
+            <div class="sub-muted">
+              用户：{{ (row as OrderSummary).userNickname || '未设置昵称' }}
+              <span class="mono-text">（{{ (row as OrderSummary).userId }}）</span>
+            </div>
             <div class="mono-text sub-muted">商家：{{ (row as OrderSummary).merchantIdSnapshot }}</div>
           </template>
         </el-table-column>
@@ -324,6 +327,7 @@ onMounted(() => {
       :loading="loadingDetail"
       :detail="currentDetail"
       title="平台订单详情（只读）"
+      :show-user-id="true"
     />
   </div>
 </template>

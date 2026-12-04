@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -7,6 +7,7 @@ import {
   Back,
   Calendar,
   Compass,
+  Document,
   Expand,
   Fold,
   HomeFilled,
@@ -16,8 +17,10 @@ import {
   SwitchButton,
   Tickets,
   User,
+  WarningFilled,
 } from '@element-plus/icons-vue';
 import BrandLogo from '@/components/BrandLogo.vue';
+import GovernanceAppealDialog from '@/components/merchant/GovernanceAppealDialog.vue';
 import {
   adminNavItems,
   consumerNavItems,
@@ -26,14 +29,17 @@ import {
   type NavItemConfig,
 } from '@/config/navigation';
 import { useAuthStore } from '@/stores/auth';
+import { useMerchantStore } from '@/stores/merchant';
 import { isApiRequestError } from '@/types/api';
 
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
+const merchantStore = useMerchantStore();
 
 const sidebarCollapsed = ref(false);
 const mobileMenuVisible = ref(false);
+const merchantAppealDialogVisible = ref(false);
 
 const iconMap: Record<NavIconName, unknown> = {
   HomeFilled,
@@ -41,6 +47,7 @@ const iconMap: Record<NavIconName, unknown> = {
   Calendar,
   Tickets,
   Shop,
+  Document,
   Setting,
   User,
 };
@@ -106,6 +113,7 @@ async function handleLogout(): Promise<void> {
 
   try {
     await authStore.logout();
+    merchantStore.reset();
     ElMessage.success('已安全退出登录');
     await router.replace({ name: 'login' });
   } catch (error) {
@@ -127,6 +135,24 @@ function handleUserCommand(command: string): void {
   } else if (command === 'logout') {
     void handleLogout();
   }
+}
+
+watch(
+  [() => authStore.user?.userId, hasMerchantRole, isMerchantWorkspace],
+  ([userId, isMerchant, inMerchantWorkspace]) => {
+    if (!userId) {
+      merchantStore.reset();
+      return;
+    }
+    if (isMerchant && inMerchantWorkspace) {
+      void merchantStore.fetchMyMerchant();
+    }
+  },
+  { immediate: true },
+);
+
+function handleMerchantAppealSubmitted(): void {
+  void merchantStore.fetchMyMerchant(true);
 }
 </script>
 
@@ -380,10 +406,63 @@ function handleUserCommand(command: string): void {
 
       <main class="workspace-content">
         <div class="workspace-inner">
+          <section
+            v-if="isMerchantWorkspace && merchantStore.isDisabled"
+            class="merchant-disabled-banner"
+          >
+            <div class="disabled-banner-main">
+              <div class="disabled-banner-icon">
+                <el-icon><WarningFilled /></el-icon>
+              </div>
+              <div class="disabled-banner-copy">
+                <div class="disabled-banner-title">
+                  商家主体已停用（当前为只读模式）
+                </div>
+                <p class="disabled-banner-reason">
+                  停用原因：{{
+                    merchantStore.disableReason || '平台已对当前商家主体执行停用管控，请联系管理员核实'
+                  }}
+                </p>
+                <p class="disabled-banner-desc">
+                  您仍可正常查看名下场馆配置、历史订单与经营记录，但所有新增、编辑及营业状态切换操作已暂停。
+                </p>
+              </div>
+            </div>
+            <div class="disabled-banner-actions">
+              <el-tag
+                v-if="merchantStore.pendingMerchantAppeal"
+                type="warning"
+                effect="dark"
+              >
+                恢复申诉审核中
+              </el-tag>
+              <el-button
+                v-else
+                type="danger"
+                @click="merchantAppealDialogVisible = true"
+              >
+                提交恢复申诉
+              </el-button>
+              <el-button plain @click="navigateTo('/merchant/appeals')">
+                查看申诉记录
+              </el-button>
+            </div>
+          </section>
+
           <router-view />
         </div>
       </main>
     </div>
+
+    <GovernanceAppealDialog
+      v-model="merchantAppealDialogVisible"
+      target-type="MERCHANT"
+      :target-name="merchantStore.profile?.businessName || '当前商家主体'"
+      :governance-reason="merchantStore.disableReason"
+      :default-contact-name="merchantStore.profile?.contactName"
+      :default-contact-phone="merchantStore.profile?.contactPhone"
+      @submitted="handleMerchantAppealSubmitted"
+    />
   </div>
 </template>
 
@@ -847,6 +926,73 @@ function handleUserCommand(command: string): void {
 .workspace-inner {
   max-width: 1200px;
   margin: 0 auto;
+}
+
+.merchant-disabled-banner {
+  margin-bottom: 20px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #fff5f5 0%, #fffbeb 100%);
+  border: 1px solid #fecaca;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.disabled-banner-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  flex: 1;
+  min-width: 260px;
+}
+
+.disabled-banner-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #fee2e2;
+  color: #dc2626;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.disabled-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.disabled-banner-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #991b1b;
+}
+
+.disabled-banner-reason {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #b91c1c;
+}
+
+.disabled-banner-desc {
+  margin: 0;
+  font-size: 12px;
+  color: #7f1d1d;
+  line-height: 1.5;
+}
+
+.disabled-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 @media (max-width: 860px) {

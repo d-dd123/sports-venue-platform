@@ -24,6 +24,7 @@ public record VenueSummary(
         String zoneId,
         String reviewStatus,
         String venueStatus,
+        String statusReason,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -44,6 +45,7 @@ public record VenueSummary(
                 entity.getZoneId(),
                 entity.getReviewStatus(),
                 entity.getVenueStatus(),
+                entity.getStatusReason(),
                 entity.getCreatedAt() == null ? null : entity.getCreatedAt().toInstant(ZoneOffset.UTC),
                 entity.getUpdatedAt() == null ? null : entity.getUpdatedAt().toInstant(ZoneOffset.UTC)
         );

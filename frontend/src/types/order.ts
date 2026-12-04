@@ -109,6 +109,7 @@ export interface OrderSummary {
   orderNo: string;
   bookingId: string;
   userId: string;
+  userNickname?: string | null;
   venueId: string;
   courtId: string;
   merchantIdSnapshot: string;

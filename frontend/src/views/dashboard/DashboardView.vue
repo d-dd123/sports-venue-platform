@@ -16,6 +16,7 @@ import { merchantApi } from '@/api/merchant';
 import { venueApi } from '@/api/venue';
 import MerchantApplicationDialog from '@/components/merchant/MerchantApplicationDialog.vue';
 import { useAuthStore } from '@/stores/auth';
+import { useMerchantStore } from '@/stores/merchant';
 import { isApiRequestError } from '@/types/api';
 import {
   BOOKING_STATUS_META,
@@ -109,6 +110,10 @@ async function loadHomeData(): Promise<void> {
 }
 
 async function loadMyMerchantApplication(): Promise<void> {
+  if (isMerchant.value) {
+    await useMerchantStore().fetchMyMerchant();
+    return;
+  }
   if (!canShowMerchantEntry.value) {
     return;
   }
@@ -362,12 +367,20 @@ onMounted(() => {
           v-else-if="isMerchant"
           type="button"
           class="svp-surface-card quick-entry"
-          @click="router.push({ name: 'merchant' })"
+          @click="router.push(useMerchantStore().isDisabled ? '/merchant/appeals' : { name: 'merchant' })"
         >
           <span class="entry-icon is-energy"><el-icon><Shop /></el-icon></span>
           <span class="entry-text">
-            <strong>进入商家工作台</strong>
-            <span>管理场馆、场地排期、分时价格与商家订单</span>
+            <strong>
+              {{ useMerchantStore().isDisabled ? '商家主体已停用（查看与申诉）' : '进入商家工作台' }}
+            </strong>
+            <span>
+              {{
+                useMerchantStore().isDisabled
+                  ? `停用原因：${useMerchantStore().disableReason || '可点击查看详情并提交恢复申诉'}`
+                  : '管理场馆、场地排期、分时价格与商家订单'
+              }}
+            </span>
           </span>
           <el-icon class="entry-arrow"><ArrowRight /></el-icon>
         </button>

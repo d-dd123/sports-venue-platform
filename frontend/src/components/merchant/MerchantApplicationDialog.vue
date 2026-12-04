@@ -146,7 +146,7 @@ async function handleSubmit(): Promise<void> {
 
     <el-alert
       v-else-if="application?.merchantStatus === 'DISABLED'"
-      :title="`当前商家主体已停用${application.reviewReason ? `（原因：${application.reviewReason}）` : ''}，如有疑问请联系平台管理员。`"
+      :title="`当前商家主体已停用${application.reviewReason ? `（原因：${application.reviewReason}）` : ''}，可前往商家工作台「申诉记录」提交恢复申诉。`"
       type="error"
       show-icon
       :closable="false"
