@@ -233,7 +233,7 @@ onMounted(() => {
       <!-- 我的运动记录快捷入口 -->
       <div class="stats-grid">
         <button type="button" class="svp-surface-card stat-card" @click="router.push({ name: 'bookings' })">
-          <div class="stat-icon is-green">
+          <div class="stat-icon">
             <el-icon><Calendar /></el-icon>
           </div>
           <div class="stat-main">
@@ -246,7 +246,7 @@ onMounted(() => {
         </button>
 
         <button type="button" class="svp-surface-card stat-card" @click="router.push({ name: 'orders' })">
-          <div class="stat-icon is-dark">
+          <div class="stat-icon">
             <el-icon><Tickets /></el-icon>
           </div>
           <div class="stat-main">
@@ -429,7 +429,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  max-width: 860px;
+  max-width: 880px;
   margin: 0 auto;
 }
 
@@ -449,7 +449,7 @@ onMounted(() => {
 }
 
 .error-icon {
-  font-size: 22px;
+  font-size: 20px;
   color: var(--svp-warning);
 }
 
@@ -459,18 +459,18 @@ onMounted(() => {
 }
 
 .error-desc {
-  margin-top: 2px;
+  margin-top: 4px;
   font-size: 13px;
   color: var(--svp-text-secondary);
 }
 
 .error-actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
 }
 
 .profile-hero {
-  padding: 26px 28px;
+  padding: 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -481,15 +481,15 @@ onMounted(() => {
 .hero-left {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
 }
 
 .profile-avatar {
   width: 64px;
   height: 64px;
-  border-radius: 999px;
+  border-radius: var(--svp-radius-lg);
   background-color: var(--svp-ink);
-  color: var(--svp-primary);
+  color: var(--svp-text-inverse);
   font-size: 24px;
   font-weight: 700;
   display: flex;
@@ -501,19 +501,19 @@ onMounted(() => {
 .profile-meta {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .name-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .profile-name {
   margin: 0;
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--svp-ink);
 }
@@ -526,36 +526,37 @@ onMounted(() => {
 .role-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .hero-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .stat-card {
-  padding: 18px 22px;
+  padding: 20px 24px;
   border: 1px solid var(--svp-border);
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   text-align: left;
   font-family: inherit;
   cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    box-shadow var(--svp-duration-fast) var(--svp-ease);
 }
 
 .stat-card:hover {
-  border-color: var(--svp-primary);
-  transform: translateY(-2px);
+  border-color: var(--svp-border-strong);
   box-shadow: var(--svp-shadow-sm);
 }
 
@@ -563,27 +564,19 @@ onMounted(() => {
   width: 44px;
   height: 44px;
   border-radius: var(--svp-radius-md);
+  background: var(--svp-bg-subtle);
+  color: var(--svp-text-secondary);
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 20px;
 }
 
-.stat-icon.is-green {
-  background: var(--svp-primary-soft);
-  color: var(--svp-primary-hover);
-}
-
-.stat-icon.is-dark {
-  background: var(--svp-bg-subtle);
-  color: var(--svp-ink);
-}
-
 .stat-main {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .stat-label {
@@ -592,7 +585,7 @@ onMounted(() => {
 }
 
 .stat-value {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--svp-ink);
 }
@@ -602,18 +595,18 @@ onMounted(() => {
 }
 
 .settings-card {
-  padding: 22px 26px;
+  padding: 24px;
 }
 
 .card-head {
-  padding-bottom: 14px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--svp-border);
 }
 
 .card-title {
   margin: 0;
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--svp-ink);
 }
 
@@ -639,13 +632,13 @@ onMounted(() => {
 
 .setting-row:last-child {
   border-bottom: 0;
-  padding-bottom: 4px;
+  padding-bottom: 0;
 }
 
 .setting-left {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
 }
 
 .setting-icon {
@@ -667,32 +660,32 @@ onMounted(() => {
 }
 
 .setting-desc {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .partner-card {
-  padding: 20px 26px;
+  padding: 20px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
 .partner-main {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
 }
 
 .partner-icon {
   width: 44px;
   height: 44px;
   border-radius: var(--svp-radius-md);
-  background: var(--svp-energy-soft);
-  color: var(--svp-energy);
+  background: var(--svp-primary-soft);
+  color: var(--svp-primary);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -702,7 +695,7 @@ onMounted(() => {
 .partner-title-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 @media (max-width: 640px) {

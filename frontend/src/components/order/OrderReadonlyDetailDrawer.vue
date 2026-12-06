@@ -67,7 +67,7 @@ const closeReasonText = computed(() => {
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="下单用户">
             <span>{{ detail.userNickname || `用户 ${detail.userId}` }}</span>
-            <span v-if="showUserId" class="mono-text" style="color: var(--svp-text-muted)">
+            <span v-if="showUserId" class="mono-text muted-inline">
               （ID: {{ detail.userId }}）
             </span>
           </el-descriptions-item>
@@ -246,7 +246,7 @@ const closeReasonText = computed(() => {
 .readonly-drawer-body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
 }
 
 .drawer-head {
@@ -257,20 +257,24 @@ const closeReasonText = computed(() => {
 }
 
 .order-no {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
 .venue-title {
   margin-top: 4px;
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--svp-ink);
 }
 
 .amount-highlight {
-  font-weight: 700;
+  font-weight: 600;
   color: var(--svp-primary);
+}
+
+.muted-inline {
+  color: var(--svp-text-muted);
 }
 
 .section-block {
@@ -282,7 +286,7 @@ const closeReasonText = computed(() => {
 .section-subtitle {
   margin: 0;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--svp-ink);
 }
 
@@ -297,11 +301,7 @@ const closeReasonText = computed(() => {
 }
 
 .empty-text {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
-}
-
-.mono-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 </style>

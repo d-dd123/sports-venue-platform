@@ -348,21 +348,21 @@ onMounted(() => {
     />
 
     <section class="stats-grid">
-      <div class="svp-card stat-card">
+      <div class="svp-surface-card stat-card">
         <div class="stat-label">场地总数</div>
-        <div class="stat-value">{{ courts.length }}</div>
+        <div class="stat-value mono-text">{{ courts.length }}</div>
       </div>
-      <div class="svp-card stat-card">
+      <div class="svp-surface-card stat-card">
         <div class="stat-label">启用中</div>
-        <div class="stat-value is-success">{{ activeCourtCount }}</div>
+        <div class="stat-value mono-text is-success">{{ activeCourtCount }}</div>
       </div>
-      <div class="svp-card stat-card">
+      <div class="svp-surface-card stat-card">
         <div class="stat-label">已停用</div>
-        <div class="stat-value is-muted">{{ disabledCourtCount }}</div>
+        <div class="stat-value mono-text is-muted">{{ disabledCourtCount }}</div>
       </div>
-      <div class="svp-card stat-card">
+      <div class="svp-surface-card stat-card">
         <div class="stat-label">支持运动项目</div>
-        <div class="stat-value is-primary">{{ venue?.sportTypes.length ?? 0 }}</div>
+        <div class="stat-value mono-text is-primary">{{ venue?.sportTypes.length ?? 0 }}</div>
       </div>
     </section>
 
@@ -376,7 +376,7 @@ onMounted(() => {
         </div>
 
         <div class="panel-controls">
-          <el-select v-model="statusFilter" style="width: 126px">
+          <el-select v-model="statusFilter" style="width: 128px">
             <el-option label="全部状态" value="ALL" />
             <el-option label="启用中" value="ACTIVE" />
             <el-option label="已停用" value="DISABLED" />
@@ -520,7 +520,7 @@ onMounted(() => {
 .admin-venue-detail-page {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .top-nav-bar {
@@ -529,12 +529,12 @@ onMounted(() => {
 }
 
 .back-btn {
-  font-size: 13.5px;
+  font-size: 13px;
   padding: 0;
 }
 
 .venue-hero-card {
-  padding: 22px 24px;
+  padding: 20px 24px;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -547,7 +547,7 @@ onMounted(() => {
   min-width: 280px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .hero-title-row {
@@ -560,7 +560,7 @@ onMounted(() => {
 .venue-title {
   margin: 0;
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--svp-text-primary);
 }
 
@@ -581,11 +581,11 @@ onMounted(() => {
 .meta-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .venue-desc {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: 13px;
   line-height: 1.6;
   color: var(--svp-text-muted);
@@ -595,12 +595,11 @@ onMounted(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 2px;
+  gap: 8px;
 }
 
 .sports-prefix {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
@@ -614,30 +613,30 @@ onMounted(() => {
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .stat-card {
   padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .stat-label {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
 .stat-value {
   font-size: 24px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--svp-text-primary);
   line-height: 1.2;
 }
 
 .stat-value.is-success {
-  color: var(--el-color-success);
+  color: var(--svp-success);
 }
 
 .stat-value.is-muted {
@@ -652,7 +651,7 @@ onMounted(() => {
   padding: 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .panel-header {
@@ -672,7 +671,7 @@ onMounted(() => {
 
 .panel-subtitle {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
@@ -680,46 +679,50 @@ onMounted(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
 .sport-filter-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-bottom: 4px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--svp-border);
 }
 
 .filter-pill {
   border: 1px solid var(--svp-border);
-  background: var(--svp-bg-subtle);
+  background: var(--svp-bg-page);
   color: var(--svp-text-secondary);
-  border-radius: 999px;
-  padding: 6px 14px;
+  border-radius: var(--svp-radius-md);
+  height: 32px;
+  padding: 0 12px;
   font-size: 13px;
   font-family: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  transition: all 0.15s ease;
+  gap: 8px;
+  transition:
+    background-color var(--svp-duration-fast) var(--svp-ease),
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .filter-pill:hover {
-  border-color: var(--svp-primary);
-  color: var(--svp-primary);
+  border-color: var(--svp-border-strong);
+  color: var(--svp-ink);
 }
 
 .filter-pill.is-active {
   background: var(--svp-primary);
   border-color: var(--svp-primary);
-  color: #ffffff;
-  font-weight: 500;
+  color: var(--svp-text-inverse);
+  font-weight: 600;
 }
 
 .pill-count {
-  font-size: 11.5px;
+  font-size: 12px;
   opacity: 0.85;
 }
 
@@ -729,8 +732,8 @@ onMounted(() => {
 
 .courts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(224px, 1fr));
+  gap: 16px;
 }
 
 .court-card {
@@ -762,7 +765,7 @@ onMounted(() => {
 }
 
 .court-code-badge {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--svp-text-primary);
   line-height: 1.1;
@@ -775,13 +778,13 @@ onMounted(() => {
 }
 
 .court-updated {
-  margin-top: 2px;
-  font-size: 11.5px;
+  margin-top: 4px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
 .target-summary {
-  padding: 12px 14px;
+  padding: 12px 16px;
   margin-bottom: 16px;
   border-radius: var(--svp-radius-md);
   background-color: var(--svp-bg-subtle);
@@ -794,7 +797,7 @@ onMounted(() => {
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 
 @media (max-width: 900px) {

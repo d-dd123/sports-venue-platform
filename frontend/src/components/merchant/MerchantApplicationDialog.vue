@@ -128,7 +128,7 @@ async function handleSubmit(): Promise<void> {
   >
     <el-alert
       v-if="application?.merchantStatus === 'PENDING'"
-      title="您的商家入驻申请已提交，正在等待平台管理员审核，请耐心等待。"
+      title="您的商家入驻申请已提交，正在等待平台管理员审核，请耐心等待"
       type="info"
       show-icon
       :closable="false"
@@ -137,7 +137,7 @@ async function handleSubmit(): Promise<void> {
 
     <el-alert
       v-else-if="application?.merchantStatus === 'REJECTED'"
-      :title="`上次申请未通过：${application.reviewReason || '未填写原因'}。您可以修改资料后重新提交。`"
+      :title="`上次申请未通过：${application.reviewReason || '未填写原因'}，您可以修改资料后重新提交`"
       type="warning"
       show-icon
       :closable="false"
@@ -146,7 +146,7 @@ async function handleSubmit(): Promise<void> {
 
     <el-alert
       v-else-if="application?.merchantStatus === 'DISABLED'"
-      :title="`当前商家主体已停用${application.reviewReason ? `（原因：${application.reviewReason}）` : ''}，可前往商家工作台「申诉记录」提交恢复申诉。`"
+      :title="`当前商家主体已停用${application.reviewReason ? `（原因：${application.reviewReason}）` : ''}，可前往商家工作台「申诉记录」提交恢复申诉`"
       type="error"
       show-icon
       :closable="false"
@@ -262,6 +262,6 @@ async function handleSubmit(): Promise<void> {
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 </style>

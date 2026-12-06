@@ -307,12 +307,12 @@ onMounted(() => {
         <el-select
           v-model="filters.accountStatus"
           placeholder="账号状态"
-          style="width: 148px"
+          style="width: 144px"
           @change="handleSearch"
         >
           <el-option label="全部状态" value="" />
-          <el-option label="正常（ACTIVE）" value="ACTIVE" />
-          <el-option label="已停用（DISABLED）" value="DISABLED" />
+          <el-option label="正常" value="ACTIVE" />
+          <el-option label="已停用" value="DISABLED" />
         </el-select>
 
         <div class="search-actions">
@@ -450,6 +450,9 @@ onMounted(() => {
             </div>
           </template>
         </el-table-column>
+        <template #empty>
+          <el-empty description="暂无符合条件的用户账号" />
+        </template>
       </el-table>
 
       <div v-if="total > 0" class="pagination-bar">
@@ -459,7 +462,6 @@ onMounted(() => {
           :page-sizes="[10, 20, 50]"
           :total="total"
           layout="total, sizes, prev, pager, next"
-          background
           @current-change="handlePageChange"
           @size-change="handlePageSizeChange"
         />
@@ -499,7 +501,7 @@ onMounted(() => {
         require-asterisk-position="right"
         @submit.prevent="submitNickname"
       >
-        <el-form-item label="新昵称（2~32 位字母、数字、下划线或连字符）" prop="nickname">
+        <el-form-item label="新昵称（2–32 个字符，支持中英文、数字、下划线和连字符）" prop="nickname">
           <el-input
             v-model="nicknameForm.nickname"
             maxlength="32"
@@ -541,7 +543,7 @@ onMounted(() => {
         type="info"
         show-icon
         :closable="false"
-        title="操作生效后将使该账号当前登录状态立即失效，相关记录将自动留档。"
+        title="操作生效后将使该账号当前登录状态立即失效，相关记录将自动留档"
         class="dialog-alert"
       />
 
@@ -595,7 +597,7 @@ onMounted(() => {
 .admin-users-page {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .filter-card,
@@ -616,10 +618,10 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--svp-ink);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .page-subheading {
@@ -631,12 +633,12 @@ onMounted(() => {
 .search-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
 }
 
 .search-input {
-  width: 210px;
+  width: 208px;
 }
 
 .search-actions {
@@ -648,7 +650,7 @@ onMounted(() => {
 .nickname-cell {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .nickname-text {
@@ -659,11 +661,11 @@ onMounted(() => {
 .roles-cell {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .time-text {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-secondary);
 }
 
@@ -671,7 +673,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 
 .pagination-bar {
@@ -681,8 +683,8 @@ onMounted(() => {
 }
 
 .target-summary {
-  padding: 12px 14px;
-  margin-bottom: 14px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
   border-radius: var(--svp-radius-md);
   background: var(--svp-bg-subtle);
   border: 1px solid var(--svp-border);
@@ -692,12 +694,12 @@ onMounted(() => {
 }
 
 .dialog-alert {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 </style>

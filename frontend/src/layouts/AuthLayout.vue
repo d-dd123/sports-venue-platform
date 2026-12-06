@@ -11,38 +11,37 @@ defineProps<{
 <template>
   <div class="auth-page">
     <aside class="auth-aside">
-      <img :src="heroArenaImg" alt="" class="aside-bg-img" aria-hidden="true" />
+      <img :src="heroArenaImg" alt="现代室内篮球运动场馆" class="aside-bg-img" />
       <div class="aside-overlay" aria-hidden="true" />
 
       <div class="aside-inner">
         <BrandLogo theme="dark" />
 
         <div class="aside-hero">
-          <span class="aside-tag">XINGDONG SPORTS</span>
-          <h1 class="aside-title">随时开场，<br />热爱不等待</h1>
+          <h1 class="aside-title">随时开场，<br />把时间留给运动本身</h1>
           <p class="aside-desc">
-            星动场汇聚城市优质体育馆与专业球场，一站式完成挑场馆、选时段、锁场地与线上结算。
+            星动场连接城市运动场馆与运动者，提供真实空闲时段、透明分时报价与在线锁场结算。
           </p>
         </div>
 
         <div class="aside-highlights">
           <div class="highlight-item">
-            <span class="highlight-dot" />
-            <span>覆盖羽毛球、篮球、足球、网球、游泳健身等热门运动</span>
+            <span class="highlight-index mono-text">01</span>
+            <span>覆盖羽毛球、篮球、足球、网球、乒乓球、游泳与综合训练馆</span>
           </div>
           <div class="highlight-item">
-            <span class="highlight-dot" />
-            <span>实时查看未来 30 天场馆排期与分时段透明价格</span>
+            <span class="highlight-index mono-text">02</span>
+            <span>实时查看未来 30 天排期与每小时明细价格</span>
           </div>
           <div class="highlight-item">
-            <span class="highlight-dot" />
-            <span>线上选场锁位、快速支付与行程日程管理一步到位</span>
+            <span class="highlight-index mono-text">03</span>
+            <span>连续锁场、线上支付与行程变更一站完成</span>
           </div>
         </div>
       </div>
 
       <div class="aside-footer">
-        <span>星动场 · 专业运动场馆发现与预约平台</span>
+        <span>星动场 · 运动场馆在线预约平台</span>
       </div>
     </aside>
 
@@ -61,7 +60,7 @@ defineProps<{
       </div>
 
       <footer class="auth-footer">
-        <span>星动场 · XINGDONG SPORTS</span>
+        <span>星动场 · 专业运动场馆发现与预约</span>
       </footer>
     </main>
   </div>
@@ -71,7 +70,7 @@ defineProps<{
 .auth-page {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 460px 1fr;
+  grid-template-columns: 480px 1fr;
   background-color: var(--svp-bg-page);
 }
 
@@ -92,7 +91,7 @@ defineProps<{
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.42;
+  opacity: 0.45;
 }
 
 .aside-overlay {
@@ -100,9 +99,9 @@ defineProps<{
   inset: 0;
   background: linear-gradient(
     180deg,
-    rgba(17, 19, 24, 0.68) 0%,
-    rgba(17, 19, 24, 0.82) 55%,
-    rgba(17, 19, 24, 0.96) 100%
+    rgba(18, 21, 20, 0.56) 0%,
+    rgba(18, 21, 20, 0.8) 55%,
+    rgba(18, 21, 20, 0.96) 100%
   );
 }
 
@@ -115,27 +114,13 @@ defineProps<{
 .aside-inner {
   display: flex;
   flex-direction: column;
-  gap: 44px;
+  gap: 48px;
 }
 
 .aside-hero {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-
-.aside-tag {
-  display: inline-block;
-  align-self: flex-start;
-  padding: 4px 10px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  font-family: var(--svp-font-mono);
-  color: var(--svp-primary);
-  background-color: rgba(0, 181, 120, 0.14);
-  border: 1px solid rgba(0, 181, 120, 0.34);
-  border-radius: 999px;
+  gap: 16px;
 }
 
 .aside-title {
@@ -143,44 +128,44 @@ defineProps<{
   font-size: 32px;
   font-weight: 700;
   line-height: 1.25;
-  letter-spacing: -0.01em;
-  color: #ffffff;
+  letter-spacing: -0.02em;
+  color: var(--svp-text-inverse);
 }
 
 .aside-desc {
   margin: 0;
   font-size: 14px;
   line-height: 1.7;
-  color: rgba(248, 250, 252, 0.78);
+  color: rgba(244, 246, 245, 0.78);
 }
 
 .aside-highlights {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   padding-top: 24px;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .highlight-item {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: baseline;
+  gap: 12px;
   font-size: 13px;
-  color: rgba(248, 250, 252, 0.86);
+  line-height: 1.6;
+  color: rgba(244, 246, 245, 0.86);
 }
 
-.highlight-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background-color: var(--svp-primary);
+.highlight-index {
+  font-size: 12px;
+  font-weight: 500;
+  color: #6ee7b7;
   flex-shrink: 0;
 }
 
 .aside-footer {
   font-size: 12px;
-  color: rgba(248, 250, 252, 0.56);
+  color: rgba(244, 246, 245, 0.56);
 }
 
 .auth-main {
@@ -195,19 +180,19 @@ defineProps<{
 .auth-mobile-brand {
   display: none;
   width: 100%;
-  max-width: 430px;
+  max-width: 432px;
   margin-bottom: 16px;
 }
 
 .auth-form-container {
   width: 100%;
-  max-width: 430px;
+  max-width: 432px;
   margin: auto 0;
   background-color: var(--svp-bg-card);
   border: 1px solid var(--svp-border);
   border-radius: var(--svp-radius-xl);
-  box-shadow: var(--svp-shadow-md);
-  padding: 36px 34px;
+  box-shadow: var(--svp-shadow-sm);
+  padding: 32px;
 }
 
 .auth-header {
@@ -216,15 +201,17 @@ defineProps<{
 
 .auth-title {
   margin: 0;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--svp-ink);
+  line-height: 1.25;
 }
 
 .auth-subtitle {
-  margin: 6px 0 0;
-  font-size: 13.5px;
+  margin: 8px 0 0;
+  font-size: 13px;
   color: var(--svp-text-muted);
+  text-wrap: balance;
 }
 
 .auth-footer {

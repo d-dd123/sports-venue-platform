@@ -141,15 +141,15 @@ async function handleSubmit(): Promise<void> {
 }
 
 .field-hint {
-  margin-top: 6px;
+  margin-top: 8px;
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--svp-text-muted);
 }
 
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 </style>

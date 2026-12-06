@@ -478,9 +478,8 @@ onMounted(async () => {
             <div class="row-actions">
               <el-button
                 v-if="hasVenueSection(row.merchantStatus as MerchantStatus)"
-                size="small"
+                link
                 type="primary"
-                plain
                 @click="toggleMerchantExpand(row as MerchantApplication)"
               >
                 {{ expandedMerchantIds.includes(row.merchantId) ? '收起场馆' : '旗下场馆' }}
@@ -523,9 +522,13 @@ onMounted(async () => {
             </div>
           </template>
         </el-table-column>
+
+        <template #empty>
+          <el-empty description="暂无符合条件的商家记录" />
+        </template>
       </el-table>
 
-      <div class="pagination-wrap">
+      <div v-if="total > 0" class="pagination-wrap">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="pageSize"
@@ -598,7 +601,7 @@ onMounted(async () => {
 .admin-merchant-page {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 .toolbar-card {
@@ -612,10 +615,10 @@ onMounted(async () => {
 
 .page-heading {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--svp-ink);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .page-subheading {
@@ -627,17 +630,17 @@ onMounted(async () => {
 .toolbar-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .table-card {
-  padding: 16px 20px;
+  padding: 20px 24px;
 }
 
 .merchant-main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .merchant-name {
@@ -654,7 +657,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .reason-text {
@@ -666,11 +669,11 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 
 .nested-venues-panel {
-  padding: 14px 20px 18px;
+  padding: 16px 20px;
   background-color: var(--svp-bg-subtle);
   border-radius: var(--svp-radius-md);
   margin: 4px 12px;
@@ -686,7 +689,7 @@ onMounted(async () => {
 }
 
 .nested-title {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--svp-text-primary);
 }
@@ -701,7 +704,7 @@ onMounted(async () => {
 }
 
 .nested-empty {
-  padding: 14px;
+  padding: 16px;
   text-align: center;
   font-size: 13px;
   color: var(--svp-text-muted);
@@ -713,7 +716,7 @@ onMounted(async () => {
 .venue-main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .venue-name-link {
@@ -721,7 +724,7 @@ onMounted(async () => {
   border: 0;
   background: transparent;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--svp-primary);
   text-align: left;
@@ -750,7 +753,7 @@ onMounted(async () => {
 }
 
 .target-summary {
-  padding: 12px 14px;
+  padding: 12px 16px;
   margin-bottom: 16px;
   border-radius: var(--svp-radius-md);
   background-color: var(--svp-bg-subtle);
@@ -763,6 +766,6 @@ onMounted(async () => {
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 </style>

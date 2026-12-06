@@ -361,8 +361,8 @@ onMounted(() => {
         show-icon
         :title="
           readonly
-            ? '该场馆尚未保存常规营业排期（以下为默认预览模板，未实际入库）。'
-            : '该场馆尚未保存常规营业排期，请确认下方各天营业时段后点击「保存整周排期」。'
+            ? '该场馆尚未保存常规营业排期（以下为默认预览模板，未实际入库）'
+            : '该场馆尚未保存常规营业排期，请确认下方各天营业时段后点击「保存整周排期」'
         "
       />
 
@@ -511,6 +511,10 @@ onMounted(() => {
             </div>
           </template>
         </el-table-column>
+
+        <template #empty>
+          <el-empty description="暂未设置特殊日期营业或闭馆规则" />
+        </template>
       </el-table>
     </section>
 
@@ -614,7 +618,7 @@ onMounted(() => {
 .schedule-panel-wrap {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .schedule-section {
@@ -641,7 +645,7 @@ onMounted(() => {
 
 .section-subtitle {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
@@ -662,8 +666,8 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 72px 136px 1fr 120px;
   align-items: center;
-  gap: 14px;
-  padding: 10px 14px;
+  gap: 16px;
+  padding: 12px 16px;
   border: 1px solid var(--svp-border);
   border-radius: var(--svp-radius-md);
   background: var(--svp-bg-card);
@@ -691,7 +695,7 @@ onMounted(() => {
 }
 
 .readonly-time {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--svp-text-primary);
 }
 
@@ -706,8 +710,8 @@ onMounted(() => {
 
 .slots-badge {
   font-size: 12px;
-  padding: 3px 9px;
-  border-radius: 999px;
+  padding: 4px 8px;
+  border-radius: var(--svp-radius-sm);
   background: var(--svp-bg-subtle);
   color: var(--svp-text-secondary);
 }
@@ -737,13 +741,13 @@ onMounted(() => {
 }
 
 .dialog-alert {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 
 @media (max-width: 720px) {

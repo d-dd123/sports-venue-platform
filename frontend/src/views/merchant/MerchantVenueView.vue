@@ -197,17 +197,15 @@ onMounted(() => {
             <div class="row-actions">
               <el-button
                 v-if="row.venueStatus === 'FORCED_OFFLINE' && !isMerchantDisabled"
+                link
                 type="warning"
-                size="small"
-                plain
                 @click="openVenueAppealDialog(row as VenueSummary)"
               >
                 整改申诉
               </el-button>
               <el-button
+                link
                 type="primary"
-                size="small"
-                plain
                 @click="goToVenueDetail(row as VenueSummary)"
               >
                 {{ isMerchantDisabled ? '查看详情' : '场馆管理' }}
@@ -215,9 +213,13 @@ onMounted(() => {
             </div>
           </template>
         </el-table-column>
+
+        <template #empty>
+          <el-empty description="暂未创建场馆，点击右上角「新增场馆」开始配置" />
+        </template>
       </el-table>
 
-      <div class="pagination-wrap">
+      <div v-if="total > 0" class="pagination-wrap">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="pageSize"
@@ -253,7 +255,7 @@ onMounted(() => {
 .merchant-venue-page {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 .toolbar-card {
@@ -267,10 +269,10 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--svp-ink);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .page-subheading {
@@ -282,37 +284,37 @@ onMounted(() => {
 .toolbar-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .row-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 12px;
 }
 
 .venue-governance-reason {
   margin-top: 4px;
   font-size: 12px;
-  color: #dc2626;
-  line-height: 1.45;
+  color: var(--svp-danger);
+  line-height: 1.5;
 }
 
 .venue-review-reason {
   margin-top: 4px;
   font-size: 12px;
-  color: #d97706;
-  line-height: 1.45;
+  color: var(--svp-warning);
+  line-height: 1.5;
 }
 
 .table-card {
-  padding: 16px 20px;
+  padding: 20px 24px;
 }
 
 .venue-main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .venue-name-link {

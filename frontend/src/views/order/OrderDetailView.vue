@@ -1011,7 +1011,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 860px;
+  max-width: 880px;
   margin: 0 auto;
 }
 
@@ -1031,7 +1031,7 @@ onBeforeUnmount(() => {
 .nav-right-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .order-content-wrap {
@@ -1045,69 +1045,69 @@ onBeforeUnmount(() => {
   padding: 40px 24px;
 }
 
-/* ===== 顶部状态英雄条 ===== */
+/* ===== 顶部状态横幅（建筑感左侧语义标线 + 纯净表面） ===== */
 .status-hero {
   border-radius: var(--svp-radius-lg);
-  padding: 22px 26px;
+  padding: 20px 24px;
+  background-color: var(--svp-bg-card);
+  border: 1px solid var(--svp-border);
+  border-left-width: 4px;
+  box-shadow: var(--svp-shadow-xs);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
+  gap: 20px;
   flex-wrap: wrap;
 }
 
 .status-hero.is-pending {
-  background: linear-gradient(120deg, #fff5ee 0%, #fffaf6 100%);
-  border: 1px solid var(--svp-energy-border);
+  border-left-color: var(--svp-energy);
 }
 
 .status-hero.is-confirming {
-  background: linear-gradient(120deg, #fff8eb 0%, #fffdf8 100%);
-  border: 1px solid #fde2b8;
+  border-left-color: var(--svp-warning);
 }
 
 .status-hero.is-confirmed {
-  background: linear-gradient(120deg, #e8faf3 0%, #f5fdf9 100%);
-  border: 1px solid var(--svp-primary-border);
+  border-left-color: var(--svp-primary);
 }
 
 .status-hero.is-closed {
-  background: var(--svp-bg-card);
-  border: 1px solid var(--svp-border);
+  border-left-color: var(--svp-border-strong);
 }
 
 .hero-left {
   display: flex;
   align-items: flex-start;
-  gap: 14px;
+  gap: 16px;
   flex: 1;
   min-width: 240px;
 }
 
 .hero-icon-badge {
-  width: 44px;
-  height: 44px;
-  border-radius: 999px;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--svp-radius-md);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 22px;
+  font-size: 20px;
   flex-shrink: 0;
 }
 
 .is-pending .hero-icon-badge {
-  background: var(--svp-energy);
-  color: #ffffff;
+  background: var(--svp-energy-soft);
+  color: var(--svp-energy);
 }
 
 .is-confirming .hero-icon-badge {
-  background: var(--svp-warning);
-  color: #ffffff;
+  background: var(--svp-warning-bg);
+  color: var(--svp-warning);
 }
 
 .is-confirmed .hero-icon-badge {
-  background: var(--svp-primary);
-  color: #ffffff;
+  background: var(--svp-primary-soft);
+  color: var(--svp-primary);
 }
 
 .is-closed .hero-icon-badge {
@@ -1124,7 +1124,7 @@ onBeforeUnmount(() => {
 .hero-title-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -1137,9 +1137,9 @@ onBeforeUnmount(() => {
 
 .hero-subtitle {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--svp-text-secondary);
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .countdown-box,
@@ -1147,7 +1147,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 2px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -1157,15 +1157,15 @@ onBeforeUnmount(() => {
 }
 
 .countdown-clock {
-  font-size: 26px;
-  font-weight: 800;
+  font-size: 24px;
+  font-weight: 700;
   color: var(--svp-energy);
   line-height: 1.1;
 }
 
 .hero-amount {
   font-size: 24px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--svp-ink);
 }
 
@@ -1174,13 +1174,13 @@ onBeforeUnmount(() => {
   padding: 20px 24px;
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
 .summary-thumb {
   width: 112px;
-  height: 82px;
+  height: 80px;
   border-radius: var(--svp-radius-md);
   object-fit: cover;
   flex-shrink: 0;
@@ -1201,36 +1201,36 @@ onBeforeUnmount(() => {
 }
 
 .sport-pill {
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   padding: 2px 8px;
-  border-radius: var(--svp-radius-sm);
+  border-radius: var(--svp-radius-xs);
   background: var(--svp-bg-subtle);
   color: var(--svp-text-secondary);
 }
 
 .summary-venue-name {
   margin: 0;
-  font-size: 18px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--svp-ink);
   cursor: pointer;
 }
 
 .summary-venue-name:hover {
-  color: var(--svp-primary-hover);
+  color: var(--svp-primary);
 }
 
 .summary-meta-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 18px;
+  gap: 16px;
 }
 
 .meta-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 13px;
 }
 
@@ -1248,14 +1248,14 @@ onBeforeUnmount(() => {
   padding: 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .section-title {
@@ -1263,13 +1263,13 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 15.5px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--svp-ink);
 }
 
 .section-tip {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
@@ -1298,19 +1298,19 @@ onBeforeUnmount(() => {
 }
 
 .slot-range-text {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--svp-ink);
 }
 
 .slot-price-cell {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--svp-ink);
 }
 
 .slot-total-row {
-  padding-top: 14px;
+  padding-top: 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1320,15 +1320,15 @@ onBeforeUnmount(() => {
 
 .total-price {
   font-size: 20px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--svp-ink);
 }
 
 .payment-summary-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  padding: 14px 16px;
+  gap: 16px;
+  padding: 16px;
   border-radius: var(--svp-radius-md);
   background: var(--svp-bg-subtle);
 }
@@ -1350,15 +1350,15 @@ onBeforeUnmount(() => {
 }
 
 .pay-ok {
-  color: var(--svp-success) !important;
+  color: var(--svp-success);
 }
 
 /* ===== 操作栏 ===== */
 .action-bar-card {
   background: var(--svp-ink);
-  color: #ffffff;
+  color: var(--svp-text-inverse);
   border-radius: var(--svp-radius-lg);
-  padding: 18px 24px;
+  padding: 16px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1377,33 +1377,33 @@ onBeforeUnmount(() => {
 .action-bar-left {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 12px;
 }
 
 .pay-hint-label {
   font-size: 13px;
-  color: rgba(248, 250, 252, 0.78);
+  color: rgba(244, 246, 245, 0.78);
 }
 
 .pay-hint-amount {
   font-size: 24px;
-  font-weight: 800;
-  color: #ffffff;
+  font-weight: 700;
+  color: var(--svp-text-inverse);
 }
 
 .action-bar-buttons {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .closed-action-tip {
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 .cancel-policy-card {
-  padding: 18px 24px;
+  padding: 20px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1416,7 +1416,7 @@ onBeforeUnmount(() => {
   min-width: 240px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .cancel-policy-head {
@@ -1427,18 +1427,18 @@ onBeforeUnmount(() => {
 }
 
 .cancel-policy-title {
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--svp-ink);
 }
 
 .refund-estimate {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--svp-primary-hover);
+  color: var(--svp-primary);
   background: var(--svp-primary-soft);
-  padding: 2px 10px;
-  border-radius: 999px;
+  padding: 2px 8px;
+  border-radius: var(--svp-radius-sm);
 }
 
 .cancel-policy-desc {
@@ -1459,7 +1459,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
   font-size: 12px;
   color: var(--svp-text-muted);
 }
@@ -1473,12 +1473,12 @@ onBeforeUnmount(() => {
 .copy-btn {
   border: 0;
   background: transparent;
-  color: var(--svp-primary-hover);
+  color: var(--svp-primary);
   font-family: inherit;
   font-size: 12px;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   cursor: pointer;
   padding: 0 4px;
 }
@@ -1490,7 +1490,7 @@ onBeforeUnmount(() => {
 
   .summary-thumb {
     width: 100%;
-    height: 150px;
+    height: 152px;
   }
 }
 </style>

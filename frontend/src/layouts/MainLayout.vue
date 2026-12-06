@@ -479,14 +479,13 @@ function handleMerchantAppealSubmitted(): void {
   position: sticky;
   top: 0;
   z-index: 40;
-  height: 64px;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(12px);
+  height: 60px;
+  background-color: var(--svp-bg-card);
   border-bottom: 1px solid var(--svp-border);
 }
 
 .consumer-header-inner {
-  max-width: 1240px;
+  max-width: 1280px;
   height: 100%;
   margin: 0 auto;
   padding: 0 24px;
@@ -499,7 +498,7 @@ function handleMerchantAppealSubmitted(): void {
 .header-left {
   display: flex;
   align-items: center;
-  gap: 28px;
+  gap: 32px;
 }
 
 .brand-link {
@@ -534,12 +533,15 @@ function handleMerchantAppealSubmitted(): void {
   background: transparent;
   color: var(--svp-text-secondary);
   font-family: inherit;
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 500;
-  padding: 8px 14px;
-  border-radius: 999px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--svp-radius-md);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--svp-duration-fast) var(--svp-ease),
+    color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .consumer-nav-item:hover {
@@ -548,10 +550,9 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .consumer-nav-item.is-active {
-  color: var(--svp-ink);
   font-weight: 600;
   background-color: var(--svp-primary-soft);
-  color: var(--svp-primary-hover);
+  color: var(--svp-primary);
 }
 
 .header-right {
@@ -569,28 +570,31 @@ function handleMerchantAppealSubmitted(): void {
 .workspace-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 34px;
+  gap: 8px;
+  height: 32px;
   padding: 0 12px;
-  border-radius: 999px;
+  border-radius: var(--svp-radius-md);
   border: 1px solid var(--svp-border);
   background-color: var(--svp-bg-card);
-  color: var(--svp-text-primary);
+  color: var(--svp-text-secondary);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    background-color var(--svp-duration-fast) var(--svp-ease),
+    color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .workspace-pill:hover {
-  border-color: var(--svp-primary);
-  color: var(--svp-primary-hover);
+  border-color: var(--svp-primary-border);
+  color: var(--svp-primary);
   background-color: var(--svp-primary-soft);
 }
 
 .workspace-pill.is-admin:hover {
-  border-color: var(--svp-ink);
+  border-color: var(--svp-border-strong);
   color: var(--svp-ink);
   background-color: var(--svp-bg-subtle);
 }
@@ -601,7 +605,7 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .consumer-container {
-  max-width: 1200px;
+  max-width: 1280px;
   margin: 0 auto;
 }
 
@@ -610,28 +614,31 @@ function handleMerchantAppealSubmitted(): void {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 10px 4px 4px;
-  border-radius: 999px;
+  height: 36px;
+  padding: 0 12px 0 4px;
+  border-radius: var(--svp-radius-md);
   border: 1px solid var(--svp-border);
   background: var(--svp-bg-card);
   cursor: pointer;
   font-family: inherit;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    background-color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .user-trigger:hover {
   border-color: var(--svp-border-strong);
-  background-color: var(--svp-bg-subtle);
+  background-color: var(--svp-bg-page);
 }
 
 .user-avatar {
   width: 28px;
   height: 28px;
-  border-radius: 999px;
+  border-radius: var(--svp-radius-sm);
   background-color: var(--svp-ink);
-  color: var(--svp-primary);
-  font-size: 12.5px;
-  font-weight: 700;
+  color: var(--svp-text-inverse);
+  font-size: 12px;
+  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -641,7 +648,7 @@ function handleMerchantAppealSubmitted(): void {
   font-size: 13px;
   font-weight: 500;
   color: var(--svp-text-primary);
-  max-width: 110px;
+  max-width: 112px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -657,11 +664,11 @@ function handleMerchantAppealSubmitted(): void {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  padding: 8px 4px;
+  padding: 4px 0;
 }
 
 .mobile-drawer-head {
-  padding-bottom: 14px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--svp-border);
 }
 
@@ -669,21 +676,22 @@ function handleMerchantAppealSubmitted(): void {
 .mobile-drawer-workspaces {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .mobile-section-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--svp-text-muted);
-  padding: 4px 10px;
+  padding: 8px 12px 4px;
 }
 
 .mobile-nav-btn {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 12px;
+  height: 40px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--svp-radius-md);
   background: transparent;
@@ -696,7 +704,7 @@ function handleMerchantAppealSubmitted(): void {
 
 .mobile-nav-btn.is-active {
   background: var(--svp-primary-soft);
-  color: var(--svp-primary-hover);
+  color: var(--svp-primary);
   font-weight: 600;
 }
 
@@ -704,12 +712,12 @@ function handleMerchantAppealSubmitted(): void {
 .workspace-shell {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 232px 1fr;
-  transition: grid-template-columns 0.18s ease;
+  grid-template-columns: 240px 1fr;
+  transition: grid-template-columns var(--svp-duration-base) var(--svp-ease);
 }
 
 .workspace-shell.is-collapsed {
-  grid-template-columns: 68px 1fr;
+  grid-template-columns: 64px 1fr;
 }
 
 .workspace-sidebar {
@@ -724,8 +732,8 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .sidebar-brand {
-  height: 64px;
-  padding: 0 18px;
+  height: 60px;
+  padding: 0 16px;
   display: flex;
   align-items: center;
   border-bottom: 1px solid var(--svp-sidebar-border);
@@ -737,24 +745,21 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .workspace-role-chip {
-  margin: 16px 14px 4px;
-  padding: 8px 12px;
-  border-radius: var(--svp-radius-md);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 20px 16px 8px;
+  padding: 0 8px;
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--svp-text-sidebar);
 }
 
 .role-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
-  background-color: var(--svp-primary);
+  background-color: #34d399;
 }
 
 .role-dot.is-admin {
@@ -764,27 +769,31 @@ function handleMerchantAppealSubmitted(): void {
 .sidebar-nav {
   flex: 1;
   overflow-y: auto;
-  padding: 14px 10px;
+  padding: 4px 12px 16px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
 .nav-item {
+  position: relative;
   width: 100%;
-  height: 40px;
+  height: 36px;
   padding: 0 12px;
   border: 0;
   border-radius: var(--svp-radius-md);
   background: transparent;
   color: var(--svp-text-sidebar);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
+  font-weight: 500;
   display: flex;
   align-items: center;
   gap: 10px;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color var(--svp-duration-fast) var(--svp-ease),
+    color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .is-collapsed .nav-item {
@@ -794,16 +803,33 @@ function handleMerchantAppealSubmitted(): void {
 
 .nav-item:hover {
   background-color: var(--svp-bg-sidebar-hover);
-  color: #ffffff;
+  color: var(--svp-text-inverse);
 }
 
 .nav-item.is-active {
-  background-color: var(--svp-primary);
-  color: #ffffff;
+  background-color: var(--svp-bg-sidebar-active);
+  color: var(--svp-text-inverse);
   font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.nav-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background-color: var(--svp-primary);
+}
+
+.is-collapsed .nav-item.is-active::before {
+  display: none;
 }
 
 .nav-icon {
+  width: 16px;
   font-size: 16px;
   flex-shrink: 0;
 }
@@ -817,18 +843,18 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .sidebar-bottom {
-  padding: 14px 10px;
+  padding: 12px;
   border-top: 1px solid var(--svp-sidebar-border);
 }
 
 .back-consumer-btn {
   width: 100%;
-  height: 38px;
+  height: 36px;
   padding: 0 12px;
   border-radius: var(--svp-radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
-  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--svp-text-sidebar);
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -837,12 +863,14 @@ function handleMerchantAppealSubmitted(): void {
   justify-content: center;
   gap: 8px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--svp-duration-fast) var(--svp-ease),
+    color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .back-consumer-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--svp-text-inverse);
 }
 
 .workspace-body {
@@ -853,7 +881,7 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .workspace-topbar {
-  height: 64px;
+  height: 60px;
   padding: 0 24px;
   background-color: var(--svp-bg-card);
   border-bottom: 1px solid var(--svp-border);
@@ -872,8 +900,8 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .collapse-btn {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--svp-radius-md);
   border: 1px solid var(--svp-border);
   background-color: var(--svp-bg-card);
@@ -882,7 +910,9 @@ function handleMerchantAppealSubmitted(): void {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
+  transition:
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .collapse-btn:hover {
@@ -897,8 +927,8 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .workspace-tag {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--svp-text-muted);
 }
 
@@ -907,7 +937,7 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .page-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--svp-text-primary);
 }
@@ -924,27 +954,27 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .workspace-inner {
-  max-width: 1200px;
+  max-width: 1440px;
   margin: 0 auto;
 }
 
 .merchant-disabled-banner {
   margin-bottom: 20px;
   padding: 16px 20px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #fff5f5 0%, #fffbeb 100%);
-  border: 1px solid #fecaca;
+  border-radius: var(--svp-radius-lg);
+  background-color: var(--svp-danger-bg);
+  border: 1px solid var(--svp-danger-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
 .disabled-banner-main {
   display: flex;
   align-items: flex-start;
-  gap: 14px;
+  gap: 12px;
   flex: 1;
   min-width: 260px;
 }
@@ -952,13 +982,14 @@ function handleMerchantAppealSubmitted(): void {
 .disabled-banner-icon {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  background: #fee2e2;
-  color: #dc2626;
+  border-radius: var(--svp-radius-md);
+  background: var(--svp-bg-card);
+  border: 1px solid var(--svp-danger-border);
+  color: var(--svp-danger);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 20px;
+  font-size: 18px;
   flex-shrink: 0;
 }
 
@@ -969,29 +1000,29 @@ function handleMerchantAppealSubmitted(): void {
 }
 
 .disabled-banner-title {
-  font-size: 15px;
-  font-weight: 700;
-  color: #991b1b;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--svp-danger-text);
 }
 
 .disabled-banner-reason {
   margin: 0;
   font-size: 13px;
-  font-weight: 600;
-  color: #b91c1c;
+  font-weight: 500;
+  color: var(--svp-danger);
 }
 
 .disabled-banner-desc {
   margin: 0;
   font-size: 12px;
-  color: #7f1d1d;
+  color: var(--svp-danger-text);
   line-height: 1.5;
 }
 
 .disabled-banner-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -1010,7 +1041,7 @@ function handleMerchantAppealSubmitted(): void {
   }
 
   .consumer-main {
-    padding: 18px 16px 36px;
+    padding: 20px 16px 36px;
   }
 
   .workspace-shell,

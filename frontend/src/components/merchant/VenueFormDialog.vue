@@ -178,7 +178,7 @@ async function handleSubmit(): Promise<void> {
       :closable="false"
       show-icon
       class="dialog-alert"
-      title="修改简介、联系电话或时区将保持已通过审核状态；若修改场馆名称、地址或运动类型，将自动重新提审（原营业状态不变）。"
+      title="修改简介、联系电话或时区将保持已通过审核状态；若修改场馆名称、地址或运动类型，将自动重新提审（原营业状态不变）"
     />
 
     <el-alert
@@ -187,7 +187,7 @@ async function handleSubmit(): Promise<void> {
       :closable="false"
       show-icon
       class="dialog-alert"
-      title="当前场馆处于已驳回状态，保存修改后将自动重新进入待审核状态。"
+      title="当前场馆处于已驳回状态，保存修改后将自动重新进入待审核状态"
     />
 
     <el-alert
@@ -297,7 +297,7 @@ async function handleSubmit(): Promise<void> {
 .two-cols {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  gap: 12px;
 }
 
 .three-cols {
@@ -309,7 +309,7 @@ async function handleSubmit(): Promise<void> {
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 
 @media (max-width: 640px) {

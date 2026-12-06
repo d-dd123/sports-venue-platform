@@ -104,7 +104,7 @@ async function handleSubmit(): Promise<void> {
     @update:model-value="(val: boolean) => emit('update:modelValue', val)"
   >
     <el-alert
-      title="更换登录手机号成功后，其他设备的登录状态将立即失效，当前设备将自动使用新手机号重新登录。"
+      title="更换登录手机号成功后，其他设备的登录状态将立即失效，当前设备将自动使用新手机号重新登录"
       type="warning"
       show-icon
       :closable="false"
@@ -178,6 +178,6 @@ async function handleSubmit(): Promise<void> {
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 </style>

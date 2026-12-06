@@ -14,22 +14,24 @@ withDefaults(
 <template>
   <div class="brand-logo" :class="[`is-${theme}`, { 'is-collapsed': collapsed }]">
     <div class="brand-mark" aria-hidden="true">
-      <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path
-          d="M6.5 4.5H21.5L24.5 9.5V18.5L21.5 23.5H6.5L3.5 18.5V9.5L6.5 4.5Z"
+      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect
+          x="2.5"
+          y="4.5"
+          width="19"
+          height="15"
+          rx="2.5"
           stroke="currentColor"
-          stroke-width="2"
-          stroke-linejoin="round"
+          stroke-width="1.8"
         />
-        <path
-          d="M14 7.8L15.7 12.3L20.2 14L15.7 15.7L14 20.2L12.3 15.7L7.8 14L12.3 12.3L14 7.8Z"
-          fill="currentColor"
-        />
+        <line x1="12" y1="4.5" x2="12" y2="19.5" stroke="currentColor" stroke-width="1.8" />
+        <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8" />
+        <path d="M2.5 9.2H5.5V14.8H2.5" stroke="currentColor" stroke-width="1.6" />
+        <path d="M21.5 9.2H18.5V14.8H21.5" stroke="currentColor" stroke-width="1.6" />
       </svg>
     </div>
     <div v-if="!collapsed" class="brand-text">
       <span class="brand-title">星动场</span>
-      <span class="brand-subtitle">XINGDONG SPORTS</span>
     </div>
   </div>
 </template>
@@ -38,13 +40,13 @@ withDefaults(
 .brand-logo {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   user-select: none;
 }
 
 .brand-mark {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--svp-radius-md);
   display: flex;
   align-items: center;
@@ -53,32 +55,25 @@ withDefaults(
 }
 
 .brand-mark svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
 
 .brand-text {
   display: flex;
-  flex-direction: column;
-  line-height: 1.15;
+  align-items: center;
+  line-height: 1;
 }
 
 .brand-title {
   font-size: 16px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.brand-subtitle {
-  font-size: 9.5px;
-  font-family: var(--svp-font-mono);
-  letter-spacing: 0.12em;
-  opacity: 0.72;
+  letter-spacing: 0.02em;
 }
 
 .is-dark .brand-mark {
   background-color: var(--svp-primary);
-  color: #ffffff;
+  color: var(--svp-text-inverse);
 }
 
 .is-dark .brand-text {
@@ -87,7 +82,7 @@ withDefaults(
 
 .is-light .brand-mark {
   background-color: var(--svp-ink);
-  color: var(--svp-primary);
+  color: var(--svp-text-inverse);
 }
 
 .is-light .brand-text {

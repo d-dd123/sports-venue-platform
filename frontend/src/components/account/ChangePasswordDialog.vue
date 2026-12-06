@@ -168,7 +168,7 @@ async function handleSubmit(): Promise<void> {
     @update:model-value="(val: boolean) => emit('update:modelValue', val)"
   >
     <el-alert
-      title="修改登录密码成功后，当前及其他设备的登录状态将立即失效，需要使用新密码重新登录。"
+      title="修改登录密码成功后，当前及其他设备的登录状态将立即失效，需要使用新密码重新登录"
       type="warning"
       show-icon
       :closable="false"
@@ -242,6 +242,6 @@ async function handleSubmit(): Promise<void> {
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 </style>

@@ -406,7 +406,7 @@ function handleCreateSpecialDate(): void {
 .detail-sections {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .detail-card {
@@ -438,14 +438,14 @@ function handleCreateSpecialDate(): void {
 
 .section-title {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--svp-text-primary);
 }
 
 .section-subtitle {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
@@ -459,22 +459,26 @@ function handleCreateSpecialDate(): void {
 
 .filter-pill {
   border: 1px solid var(--svp-border);
-  background: var(--svp-bg-subtle);
+  background: var(--svp-bg-page);
   color: var(--svp-text-secondary);
-  border-radius: 999px;
-  padding: 5px 13px;
-  font-size: 12.5px;
+  border-radius: var(--svp-radius-md);
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
   font-family: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  transition: all 0.15s ease;
+  gap: 8px;
+  transition:
+    background-color var(--svp-duration-fast) var(--svp-ease),
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .filter-pill:hover {
-  border-color: var(--svp-primary);
-  color: var(--svp-primary);
+  border-color: var(--svp-border-strong);
+  color: var(--svp-ink);
 }
 
 .filter-pill.is-unconfigured {
@@ -485,12 +489,12 @@ function handleCreateSpecialDate(): void {
 .filter-pill.is-active {
   background: var(--svp-primary);
   border-color: var(--svp-primary);
-  color: #ffffff;
-  font-weight: 500;
+  color: var(--svp-text-inverse);
+  font-weight: 600;
 }
 
 .pill-count {
-  font-size: 11.5px;
+  font-size: 12px;
   opacity: 0.85;
 }
 

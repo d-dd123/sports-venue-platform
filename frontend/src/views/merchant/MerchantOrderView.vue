@@ -117,7 +117,7 @@ onMounted(() => {
           </p>
         </div>
         <el-button :icon="Refresh" :loading="loading" @click="fetchOrders">
-          刷新列表
+          刷新
         </el-button>
       </div>
 
@@ -126,7 +126,7 @@ onMounted(() => {
           v-model="filters.status"
           clearable
           placeholder="全部状态"
-          style="width: 145px"
+          style="width: 144px"
         >
           <el-option
             v-for="opt in orderStatusOptions"
@@ -140,7 +140,7 @@ onMounted(() => {
           v-model="filters.venueId"
           clearable
           placeholder="场馆 ID（可选）"
-          style="width: 190px"
+          style="width: 192px"
           @keyup.enter="handleSearch"
         />
 
@@ -150,7 +150,7 @@ onMounted(() => {
           value-format="YYYY-MM-DD"
           clearable
           placeholder="预约日期（可选）"
-          style="width: 170px"
+          style="width: 168px"
         />
 
         <el-button type="primary" :icon="Search" @click="handleSearch">
@@ -298,7 +298,7 @@ onMounted(() => {
 
 .header-card,
 .table-card {
-  padding: 20px 22px;
+  padding: 20px 24px;
 }
 
 .header-row {
@@ -306,7 +306,7 @@ onMounted(() => {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
 }
 
 .filter-bar {
@@ -314,15 +314,15 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .page-heading {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--svp-ink);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .page-subheading {
@@ -345,8 +345,8 @@ onMounted(() => {
 .court-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 8px;
+  font-size: 12px;
   color: var(--svp-text-secondary);
 }
 
@@ -364,9 +364,5 @@ onMounted(() => {
   margin-top: 16px;
   display: flex;
   justify-content: flex-end;
-}
-
-.mono-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 </style>

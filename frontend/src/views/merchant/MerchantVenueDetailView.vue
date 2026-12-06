@@ -518,7 +518,7 @@ onMounted(() => {
               当前商家主体亦处于停用状态，需先提交并完成商家恢复申诉后，方可单独申诉该场馆。
             </template>
             <template v-else>
-              完成整改后请提交整改申诉；申诉通过后场馆将恢复为“未上架”，由您自行重新上架。
+              完成整改后请提交整改申诉；申诉通过后场馆将恢复为「未上架」，由您自行重新上架。
             </template>
           </p>
         </div>
@@ -550,25 +550,25 @@ onMounted(() => {
       type="warning"
       :closable="false"
       show-icon
-      :title="`场馆审核未通过原因：${venue.statusReason}。请点击右上角“编辑场馆信息”修改资料并重新提交审核。`"
+      :title="`场馆审核未通过原因：${venue.statusReason}，请点击右上角「编辑场馆信息」修改资料并重新提交审核`"
     />
 
     <section class="stats-grid">
-      <div class="svp-card stat-card">
+      <div class="svp-surface-card stat-card">
         <div class="stat-label">场地总数</div>
-        <div class="stat-value">{{ courts.length }}</div>
+        <div class="stat-value mono-text">{{ courts.length }}</div>
       </div>
-      <div class="svp-card stat-card">
+      <div class="svp-surface-card stat-card">
         <div class="stat-label">启用中</div>
-        <div class="stat-value is-success">{{ activeCourtCount }}</div>
+        <div class="stat-value mono-text is-success">{{ activeCourtCount }}</div>
       </div>
-      <div class="svp-card stat-card">
+      <div class="svp-surface-card stat-card">
         <div class="stat-label">已停用</div>
-        <div class="stat-value is-muted">{{ disabledCourtCount }}</div>
+        <div class="stat-value mono-text is-muted">{{ disabledCourtCount }}</div>
       </div>
-      <div class="svp-card stat-card">
+      <div class="svp-surface-card stat-card">
         <div class="stat-label">支持运动项目</div>
-        <div class="stat-value is-primary">{{ venue?.sportTypes.length ?? 0 }}</div>
+        <div class="stat-value mono-text is-primary">{{ venue?.sportTypes.length ?? 0 }}</div>
       </div>
     </section>
 
@@ -584,7 +584,7 @@ onMounted(() => {
         </div>
 
         <div class="panel-controls">
-          <el-select v-model="statusFilter" style="width: 126px">
+          <el-select v-model="statusFilter" style="width: 128px">
             <el-option label="全部状态" value="ALL" />
             <el-option label="启用中" value="ACTIVE" />
             <el-option label="已停用" value="DISABLED" />
@@ -834,7 +834,7 @@ onMounted(() => {
 .venue-workspace-page {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .top-nav-bar {
@@ -843,12 +843,12 @@ onMounted(() => {
 }
 
 .back-btn {
-  font-size: 13.5px;
+  font-size: 13px;
   padding: 0;
 }
 
 .venue-hero-card {
-  padding: 22px 24px;
+  padding: 20px 24px;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -861,7 +861,7 @@ onMounted(() => {
   min-width: 280px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .hero-title-row {
@@ -874,7 +874,7 @@ onMounted(() => {
 .venue-title {
   margin: 0;
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--svp-text-primary);
 }
 
@@ -895,11 +895,11 @@ onMounted(() => {
 .meta-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .venue-desc {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: 13px;
   line-height: 1.6;
   color: var(--svp-text-muted);
@@ -909,12 +909,11 @@ onMounted(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 2px;
+  gap: 8px;
 }
 
 .sports-prefix {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
@@ -928,30 +927,30 @@ onMounted(() => {
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .stat-card {
   padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .stat-label {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
 .stat-value {
   font-size: 24px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--svp-text-primary);
   line-height: 1.2;
 }
 
 .stat-value.is-success {
-  color: var(--el-color-success);
+  color: var(--svp-success);
 }
 
 .stat-value.is-muted {
@@ -966,7 +965,7 @@ onMounted(() => {
   padding: 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .panel-header {
@@ -986,7 +985,7 @@ onMounted(() => {
 
 .panel-subtitle {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
@@ -994,46 +993,50 @@ onMounted(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
 .sport-filter-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-bottom: 4px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--svp-border);
 }
 
 .filter-pill {
   border: 1px solid var(--svp-border);
-  background: var(--svp-bg-subtle);
+  background: var(--svp-bg-page);
   color: var(--svp-text-secondary);
-  border-radius: 999px;
-  padding: 6px 14px;
+  border-radius: var(--svp-radius-md);
+  height: 32px;
+  padding: 0 12px;
   font-size: 13px;
   font-family: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  transition: all 0.15s ease;
+  gap: 8px;
+  transition:
+    background-color var(--svp-duration-fast) var(--svp-ease),
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .filter-pill:hover {
-  border-color: var(--svp-primary);
-  color: var(--svp-primary);
+  border-color: var(--svp-border-strong);
+  color: var(--svp-ink);
 }
 
 .filter-pill.is-active {
   background: var(--svp-primary);
   border-color: var(--svp-primary);
-  color: #ffffff;
-  font-weight: 500;
+  color: var(--svp-text-inverse);
+  font-weight: 600;
 }
 
 .pill-count {
-  font-size: 11.5px;
+  font-size: 12px;
   opacity: 0.85;
 }
 
@@ -1043,8 +1046,8 @@ onMounted(() => {
 
 .courts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+  gap: 16px;
 }
 
 .court-card {
@@ -1054,13 +1057,15 @@ onMounted(() => {
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  gap: 12px;
+  transition:
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    box-shadow var(--svp-duration-fast) var(--svp-ease);
 }
 
 .court-card:hover {
-  border-color: var(--svp-primary);
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  border-color: var(--svp-border-strong);
+  box-shadow: var(--svp-shadow-sm);
 }
 
 .court-card.is-disabled {
@@ -1082,7 +1087,7 @@ onMounted(() => {
 }
 
 .court-code-badge {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--svp-text-primary);
   line-height: 1.1;
@@ -1095,13 +1100,13 @@ onMounted(() => {
 }
 
 .court-updated {
-  margin-top: 2px;
-  font-size: 11.5px;
+  margin-top: 4px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
 .court-card-actions {
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px dashed var(--svp-border);
   display: flex;
   align-items: center;
@@ -1109,20 +1114,20 @@ onMounted(() => {
 }
 
 .dialog-alert {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 
 .forced-offline-card {
   padding: 16px 20px;
-  border-radius: 14px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  border-radius: var(--svp-radius-lg);
+  background: var(--svp-danger-bg);
+  border: 1px solid var(--svp-danger-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1133,17 +1138,18 @@ onMounted(() => {
 .forced-offline-main {
   display: flex;
   align-items: flex-start;
-  gap: 14px;
+  gap: 12px;
   flex: 1;
   min-width: 260px;
 }
 
 .forced-offline-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: #fee2e2;
-  color: #dc2626;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--svp-radius-md);
+  background: var(--svp-bg-card);
+  border: 1px solid var(--svp-danger-border);
+  color: var(--svp-danger);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1158,29 +1164,29 @@ onMounted(() => {
 }
 
 .forced-offline-title {
-  font-size: 15px;
-  font-weight: 700;
-  color: #991b1b;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--svp-danger-text);
 }
 
 .forced-offline-reason {
   margin: 0;
   font-size: 13px;
-  font-weight: 600;
-  color: #b91c1c;
+  font-weight: 500;
+  color: var(--svp-danger);
 }
 
 .forced-offline-desc {
   margin: 0;
   font-size: 12px;
-  color: #7f1d1d;
+  color: var(--svp-danger-text);
   line-height: 1.5;
 }
 
 .forced-offline-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 

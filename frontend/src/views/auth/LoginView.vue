@@ -62,8 +62,8 @@ async function handleSubmit(): Promise<void> {
 
 <template>
   <AuthLayout
-    heading="欢迎回到星动场"
-    subheading="使用手机号和密码登录，继续预约心仪运动场馆"
+    heading="登录星动场"
+    subheading="输入手机号与密码进入账号"
   >
     <el-alert
       v-if="errorBanner"
@@ -113,7 +113,7 @@ async function handleSubmit(): Promise<void> {
           :loading="submitting"
           class="submit-btn"
         >
-          {{ submitting ? '正在登录...' : '立即登录' }}
+          {{ submitting ? '正在登录' : '登录' }}
         </el-button>
       </el-form-item>
     </el-form>
@@ -127,7 +127,7 @@ async function handleSubmit(): Promise<void> {
 
 <style scoped>
 .form-alert {
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .submit-item {
@@ -137,7 +137,7 @@ async function handleSubmit(): Promise<void> {
 
 .submit-btn {
   width: 100%;
-  height: 42px;
+  height: 40px;
   font-size: 14px;
 }
 
@@ -151,7 +151,7 @@ async function handleSubmit(): Promise<void> {
 }
 
 .switch-link {
-  margin-left: 6px;
+  margin-left: 8px;
   font-weight: 500;
 }
 </style>

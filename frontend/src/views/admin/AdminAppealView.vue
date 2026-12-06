@@ -144,7 +144,7 @@ onMounted(() => {
           v-model="targetTypeFilter"
           clearable
           placeholder="全部申诉类型"
-          style="width: 170px"
+          style="width: 168px"
           @change="handleFilterChange"
         >
           <el-option label="商家主体停用申诉" value="MERCHANT" />
@@ -155,7 +155,7 @@ onMounted(() => {
           v-model="statusFilter"
           clearable
           placeholder="全部申诉状态"
-          style="width: 150px"
+          style="width: 152px"
           @change="handleFilterChange"
         >
           <el-option label="待审核" value="PENDING" />
@@ -231,20 +231,19 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="170" align="right">
+        <el-table-column label="操作" width="160" align="right">
           <template #default="{ row }">
             <div v-if="row.appealStatus === 'PENDING'" class="row-actions">
               <el-button
-                type="success"
-                size="small"
+                link
+                type="primary"
                 @click="openReviewDialog(row as GovernanceAppealSummary, 'APPROVE')"
               >
                 通过
               </el-button>
               <el-button
+                link
                 type="danger"
-                size="small"
-                plain
                 @click="openReviewDialog(row as GovernanceAppealSummary, 'REJECT')"
               >
                 驳回
@@ -253,9 +252,13 @@ onMounted(() => {
             <span v-else class="sub-meta">已归档</span>
           </template>
         </el-table-column>
+
+        <template #empty>
+          <el-empty description="暂无治理申诉记录" />
+        </template>
       </el-table>
 
-      <div class="pagination-wrap">
+      <div v-if="total > 0" class="pagination-wrap">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="pageSize"
@@ -272,9 +275,10 @@ onMounted(() => {
       v-model="reviewDialogVisible"
       :title="reviewDialogTitle"
       width="520px"
-      :close-on-click-modal="!reviewSubmitting"
+      :close-on-click-modal="false"
       :close-on-press-escape="!reviewSubmitting"
       :show-close="!reviewSubmitting"
+      destroy-on-close
     >
       <div v-if="reviewTarget" class="review-context">
         <div class="context-line">
@@ -299,7 +303,13 @@ onMounted(() => {
         class="dialog-alert"
       />
 
-      <el-form ref="reviewFormRef" :model="reviewForm" :rules="reviewRules" label-position="top">
+      <el-form
+        ref="reviewFormRef"
+        :model="reviewForm"
+        :rules="reviewRules"
+        label-position="top"
+        require-asterisk-position="right"
+      >
         <el-form-item label="审核结论说明" prop="reason">
           <el-input
             v-model="reviewForm.reason"
@@ -332,7 +342,7 @@ onMounted(() => {
 .admin-appeal-page {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 .toolbar-card,
@@ -350,9 +360,10 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--svp-ink);
+  letter-spacing: -0.01em;
 }
 
 .page-subheading {
@@ -364,7 +375,7 @@ onMounted(() => {
 .toolbar-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -373,17 +384,17 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 5px;
+  gap: 4px;
 }
 
 .target-name {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--svp-text-primary);
 }
 
 .reason-snapshot {
   font-size: 12px;
-  color: #b91c1c;
+  color: var(--svp-danger-text);
 }
 
 .appeal-text,
@@ -401,20 +412,20 @@ onMounted(() => {
 .row-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 12px;
 }
 
 .pagination-wrap {
-  margin-top: 18px;
+  margin-top: 16px;
   display: flex;
   justify-content: flex-end;
 }
 
 .review-context {
-  margin-bottom: 14px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: #f8fafc;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: var(--svp-radius-md);
+  background: var(--svp-bg-subtle);
   border: 1px solid var(--svp-border);
   display: flex;
   flex-direction: column;
@@ -424,7 +435,7 @@ onMounted(() => {
 
 .context-line {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: flex-start;
 }
 
@@ -436,12 +447,12 @@ onMounted(() => {
 }
 
 .dialog-alert {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 </style>

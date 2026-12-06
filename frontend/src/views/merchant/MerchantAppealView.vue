@@ -191,7 +191,7 @@ onMounted(() => {
             商家主体停用或场馆被强制下架后，可在此核对治理原因并提交整改申诉
           </p>
         </div>
-        <el-button :loading="loading" :icon="Refresh" @click="refreshAll">刷新状态</el-button>
+        <el-button :loading="loading" :icon="Refresh" @click="refreshAll">刷新</el-button>
       </div>
 
       <div class="governance-cards">
@@ -208,7 +208,7 @@ onMounted(() => {
           <p v-if="isMerchantDisabled" class="gov-reason">
             停用原因：{{ merchantStore.disableReason || '平台治理停用' }}
           </p>
-          <p v-else class="gov-desc">商家主体状态正常，可直接针对名下强制下架场馆提交整改申诉。</p>
+          <p v-else class="gov-desc">商家主体状态正常，可直接针对名下强制下架场馆提交整改申诉</p>
           <div v-if="isMerchantDisabled" class="gov-actions">
             <el-tag v-if="hasPendingMerchantAppeal" type="warning" effect="light">
               商家恢复申诉审核中
@@ -265,7 +265,7 @@ onMounted(() => {
             v-model="targetTypeFilter"
             clearable
             placeholder="全部申诉类型"
-            style="width: 170px"
+            style="width: 168px"
             @change="handleFilterChange"
           >
             <el-option label="商家主体停用申诉" value="MERCHANT" />
@@ -334,21 +334,19 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="150" align="right">
+        <el-table-column label="操作" width="160" align="right">
           <template #default="{ row }">
             <div class="row-actions">
               <el-button
                 v-if="canResubmitRejected(row as GovernanceAppealSummary)"
+                link
                 type="primary"
-                size="small"
-                plain
                 @click="handleResubmitRejected(row as GovernanceAppealSummary)"
               >
                 重新申诉
               </el-button>
               <el-button
                 v-if="row.venueId"
-                size="small"
                 link
                 type="primary"
                 @click="router.push(`/merchant/venues/${row.venueId}`)"
@@ -358,9 +356,13 @@ onMounted(() => {
             </div>
           </template>
         </el-table-column>
+
+        <template #empty>
+          <el-empty description="暂无治理申诉记录" />
+        </template>
       </el-table>
 
-      <div class="pagination-wrap">
+      <div v-if="total > 0" class="pagination-wrap">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="pageSize"
@@ -390,7 +392,7 @@ onMounted(() => {
 .merchant-appeal-page {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 .overview-card,
@@ -408,9 +410,10 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--svp-ink);
+  letter-spacing: -0.01em;
 }
 
 .page-subheading {
@@ -423,22 +426,22 @@ onMounted(() => {
   margin-top: 16px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .gov-item {
-  padding: 14px 16px;
-  border-radius: 12px;
+  padding: 16px;
+  border-radius: var(--svp-radius-lg);
   border: 1px solid var(--svp-border);
-  background: #f8fafc;
+  background: var(--svp-bg-page);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 .gov-item.is-alert {
-  background: #fff5f5;
-  border-color: #fecaca;
+  background: var(--svp-danger-bg);
+  border-color: var(--svp-danger-border);
 }
 
 .gov-item-head {
@@ -455,21 +458,21 @@ onMounted(() => {
 }
 
 .gov-title {
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--svp-text-primary);
 }
 
 .gov-reason {
   margin: 0;
-  font-size: 12.5px;
-  color: #b91c1c;
+  font-size: 12px;
+  color: var(--svp-danger-text);
   line-height: 1.5;
 }
 
 .gov-desc {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-secondary);
   line-height: 1.5;
 }
@@ -479,7 +482,7 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .table-toolbar {
@@ -499,11 +502,11 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 8px;
 }
 
 .target-name {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--svp-text-primary);
 }
 
@@ -515,7 +518,7 @@ onMounted(() => {
 
 .reason-snapshot {
   font-size: 12px;
-  color: #b91c1c;
+  color: var(--svp-danger-text);
 }
 
 .appeal-text {
@@ -539,11 +542,11 @@ onMounted(() => {
 .row-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 12px;
 }
 
 .pagination-wrap {
-  margin-top: 18px;
+  margin-top: 16px;
   display: flex;
   justify-content: flex-end;
 }

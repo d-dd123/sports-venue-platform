@@ -88,8 +88,8 @@ async function handleSubmit(): Promise<void> {
 
 <template>
   <AuthLayout
-    heading="加入星动场"
-    subheading="使用手机号快速注册，开启您的运动预约之旅"
+    heading="创建星动场账号"
+    subheading="使用手机号注册，即刻查看城市场馆实时档期"
   >
     <el-alert
       v-if="errorBanner"
@@ -123,7 +123,7 @@ async function handleSubmit(): Promise<void> {
       <el-form-item label="昵称（选填）" prop="nickname">
         <el-input
           v-model.trim="form.nickname"
-          placeholder="取一个好听的运动昵称，留空将自动生成"
+          placeholder="选填，留空将自动生成"
           maxlength="32"
           clearable
           :prefix-icon="User"
@@ -160,7 +160,7 @@ async function handleSubmit(): Promise<void> {
           :loading="submitting"
           class="submit-btn"
         >
-          {{ submitting ? '正在创建账号...' : '注册并开始使用' }}
+          {{ submitting ? '正在创建账号' : '注册并登录' }}
         </el-button>
       </el-form-item>
     </el-form>
@@ -174,7 +174,7 @@ async function handleSubmit(): Promise<void> {
 
 <style scoped>
 .form-alert {
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .submit-item {
@@ -184,7 +184,7 @@ async function handleSubmit(): Promise<void> {
 
 .submit-btn {
   width: 100%;
-  height: 42px;
+  height: 40px;
   font-size: 14px;
 }
 
@@ -198,7 +198,7 @@ async function handleSubmit(): Promise<void> {
 }
 
 .switch-link {
-  margin-left: 6px;
+  margin-left: 8px;
   font-weight: 500;
 }
 </style>

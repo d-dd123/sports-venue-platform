@@ -344,7 +344,7 @@ onMounted(() => {
   <div class="pricing-panel-wrap">
     <!-- 一级总览：运动项目默认价 + 场地专属价 -->
     <template v-if="viewMode === 'overview'">
-      <section v-loading="loading" class="svp-card pricing-overview-card">
+      <section v-loading="loading" class="svp-surface-card pricing-overview-card">
         <div class="section-header">
           <div>
             <div class="title-row">
@@ -438,7 +438,7 @@ onMounted(() => {
         </div>
       </section>
 
-      <section v-loading="loading" class="svp-card pricing-overview-card">
+      <section v-loading="loading" class="svp-surface-card pricing-overview-card">
         <div class="section-header">
           <div>
             <div class="title-row">
@@ -583,7 +583,7 @@ onMounted(() => {
 
     <!-- 二级详情：运动项目默认价（常规星期 + 特殊日期） -->
     <template v-else-if="viewMode === 'sport' && activeSportCard">
-      <section class="svp-card detail-context-card">
+      <section class="svp-surface-card detail-context-card">
         <div class="context-top-bar">
           <el-button link :icon="ArrowLeft" class="back-overview-btn" @click="backToOverview">
             返回价格总览
@@ -655,7 +655,7 @@ onMounted(() => {
 
     <!-- 二级详情：具体场地专属价格（常规星期 + 特殊日期） -->
     <template v-else-if="viewMode === 'court' && activeCourtCard">
-      <section class="svp-card detail-context-card">
+      <section class="svp-surface-card detail-context-card">
         <div class="context-top-bar">
           <el-button link :icon="ArrowLeft" class="back-overview-btn" @click="backToOverview">
             返回价格总览
@@ -770,7 +770,7 @@ onMounted(() => {
 .pricing-panel-wrap {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .pricing-overview-card,
@@ -805,7 +805,7 @@ onMounted(() => {
 
 .section-subtitle {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
 }
 
@@ -826,63 +826,66 @@ onMounted(() => {
 
 .filter-pill {
   border: 1px solid var(--svp-border);
-  background: var(--svp-bg-subtle);
+  background: var(--svp-bg-page);
   color: var(--svp-text-secondary);
-  border-radius: 999px;
-  padding: 5px 13px;
-  font-size: 12.5px;
+  border-radius: var(--svp-radius-md);
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
   font-family: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  transition: all 0.15s ease;
+  gap: 8px;
+  transition:
+    background-color var(--svp-duration-fast) var(--svp-ease),
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .filter-pill:hover {
-  border-color: var(--svp-primary);
-  color: var(--svp-primary);
+  border-color: var(--svp-border-strong);
+  color: var(--svp-ink);
 }
 
 .filter-pill.is-active {
   background: var(--svp-primary);
   border-color: var(--svp-primary);
-  color: #ffffff;
-  font-weight: 500;
+  color: var(--svp-text-inverse);
+  font-weight: 600;
 }
 
 .pill-count {
-  font-size: 11.5px;
+  font-size: 12px;
   opacity: 0.85;
 }
 
 .sport-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
+  gap: 16px;
 }
 
 .court-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
+  gap: 16px;
 }
 
 .entry-card {
   border: 1px solid var(--svp-border);
   border-radius: var(--svp-radius-lg);
   background: var(--svp-bg-card);
-  padding: 16px 18px;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   cursor: pointer;
   transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease,
-    background-color 0.16s ease;
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    box-shadow var(--svp-duration-fast) var(--svp-ease),
+    background-color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .entry-card.is-unconfigured {
@@ -902,7 +905,6 @@ onMounted(() => {
   border-style: solid;
   background: var(--svp-bg-card);
   box-shadow: var(--svp-shadow-sm);
-  transform: translateY(-1px);
 }
 
 .entry-card-top {
@@ -915,7 +917,7 @@ onMounted(() => {
 .court-tag-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .entry-name {
@@ -933,11 +935,11 @@ onMounted(() => {
 .entry-card-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .entry-price-range {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--svp-primary);
   line-height: 1.3;
@@ -950,7 +952,7 @@ onMounted(() => {
 }
 
 .court-fallback-hint {
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--svp-text-muted);
 }
@@ -958,13 +960,13 @@ onMounted(() => {
 .entry-metrics {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   font-size: 12px;
   color: var(--svp-text-secondary);
 }
 
 .entry-card-footer {
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px solid var(--svp-border);
   display: flex;
   align-items: center;
@@ -981,7 +983,7 @@ onMounted(() => {
 .entry-link {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-weight: 500;
   color: var(--svp-primary);
 }
@@ -993,7 +995,7 @@ onMounted(() => {
 
 .back-overview-btn {
   padding: 0;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 .context-main-row {
@@ -1021,13 +1023,13 @@ onMounted(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: 16px;
   font-size: 13px;
   color: var(--svp-text-secondary);
 }
 
 .court-inheritance-banner {
-  padding: 10px 14px;
+  padding: 12px 16px;
   border-radius: var(--svp-radius-md);
   background: var(--svp-primary-soft);
   border: 1px solid var(--svp-primary-border);
@@ -1035,8 +1037,8 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
-  font-size: 12.5px;
+  gap: 12px;
+  font-size: 12px;
   color: var(--svp-text-secondary);
 }
 </style>

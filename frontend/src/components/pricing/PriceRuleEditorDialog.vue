@@ -256,7 +256,7 @@ async function submitForm(): Promise<void> {
   <el-dialog
     :model-value="modelValue"
     :title="dialogTitle"
-    width="490px"
+    width="496px"
     :close-on-click-modal="false"
     :close-on-press-escape="!submitting"
     :show-close="!submitting"
@@ -388,7 +388,7 @@ async function submitForm(): Promise<void> {
 
 <style scoped>
 .locked-context-box {
-  padding: 12px 14px;
+  padding: 12px 16px;
   margin-bottom: 16px;
   border-radius: var(--svp-radius-md);
   background: var(--svp-primary-soft);
@@ -421,7 +421,7 @@ async function submitForm(): Promise<void> {
 }
 
 .dialog-alert {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .two-cols {
@@ -431,7 +431,7 @@ async function submitForm(): Promise<void> {
 }
 
 .duration-hint {
-  margin: -8px 0 14px;
+  margin: -8px 0 16px;
   font-size: 12px;
   color: var(--svp-text-muted);
 }
@@ -439,6 +439,6 @@ async function submitForm(): Promise<void> {
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 </style>

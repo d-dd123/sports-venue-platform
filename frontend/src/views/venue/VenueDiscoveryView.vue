@@ -248,7 +248,8 @@ onMounted(() => {
                 class="cover-status-badge"
                 :class="venueStatusMeta[venue.venueStatus]?.isOpen ? 'is-open' : 'is-paused'"
               >
-                {{ venueStatusMeta[venue.venueStatus]?.label ?? venue.venueStatus }}
+                <span class="status-dot" />
+                <span>{{ venueStatusMeta[venue.venueStatus]?.label ?? venue.venueStatus }}</span>
               </span>
               <span class="cover-city-pill">
                 <el-icon><Location /></el-icon>
@@ -322,7 +323,7 @@ onMounted(() => {
 }
 
 .filter-card {
-  padding: 22px 26px;
+  padding: 20px 24px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -338,14 +339,14 @@ onMounted(() => {
 
 .page-heading {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--svp-ink);
 }
 
 .page-subheading {
   margin: 4px 0 0;
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--svp-text-muted);
 }
 
@@ -353,39 +354,43 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-bottom: 14px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--svp-border);
 }
 
 .filter-pill {
   border: 1px solid var(--svp-border);
-  background: var(--svp-bg-subtle);
+  background: var(--svp-bg-page);
   color: var(--svp-text-secondary);
-  border-radius: 999px;
-  padding: 6px 15px;
+  border-radius: var(--svp-radius-md);
+  height: 32px;
+  padding: 0 12px;
   font-size: 13px;
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--svp-duration-fast) var(--svp-ease),
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .filter-pill:hover {
-  border-color: var(--svp-primary);
-  color: var(--svp-primary-hover);
+  border-color: var(--svp-border-strong);
+  color: var(--svp-ink);
 }
 
 .filter-pill.is-active {
   background: var(--svp-ink);
   border-color: var(--svp-ink);
-  color: #ffffff;
+  color: var(--svp-text-inverse);
   font-weight: 600;
 }
 
 .search-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
 }
 
@@ -406,7 +411,7 @@ onMounted(() => {
 .results-section {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .results-summary-bar {
@@ -431,7 +436,7 @@ onMounted(() => {
 .venues-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
+  gap: 20px;
 }
 
 .venue-card {
@@ -440,9 +445,8 @@ onMounted(() => {
   flex-direction: column;
   cursor: pointer;
   transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    box-shadow var(--svp-duration-fast) var(--svp-ease);
 }
 
 .venue-card.is-paused {
@@ -452,9 +456,8 @@ onMounted(() => {
 .venue-card:hover,
 .venue-card:focus-visible {
   outline: none;
-  border-color: var(--svp-primary-border);
+  border-color: var(--svp-border-strong);
   box-shadow: var(--svp-shadow-md);
-  transform: translateY(-3px);
 }
 
 .venue-cover-wrap {
@@ -469,61 +472,63 @@ onMounted(() => {
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.3s ease;
-}
-
-.venue-card:hover .venue-cover-img {
-  transform: scale(1.03);
 }
 
 .cover-status-badge {
   position: absolute;
   top: 12px;
   right: 12px;
-  padding: 3px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--svp-radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  background: rgba(18, 21, 20, 0.84);
+  color: var(--svp-text-inverse);
+}
+
+.cover-status-badge .status-dot {
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  backdrop-filter: blur(8px);
 }
 
-.cover-status-badge.is-open {
-  background: rgba(0, 181, 120, 0.92);
-  color: #ffffff;
+.cover-status-badge.is-open .status-dot {
+  background-color: #34d399;
 }
 
-.cover-status-badge.is-paused {
-  background: rgba(17, 19, 24, 0.72);
-  color: #f1f5f9;
+.cover-status-badge.is-paused .status-dot {
+  background-color: var(--svp-text-muted);
 }
 
 .cover-city-pill {
   position: absolute;
   left: 12px;
-  bottom: 10px;
+  bottom: 12px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(17, 19, 24, 0.68);
-  backdrop-filter: blur(8px);
-  color: #f8fafc;
-  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: var(--svp-radius-sm);
+  background: rgba(18, 21, 20, 0.8);
+  color: var(--svp-text-inverse);
+  font-size: 12px;
 }
 
 .venue-card-body {
-  padding: 18px 20px;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   flex: 1;
 }
 
 .venue-name {
   margin: 0;
-  font-size: 17px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--svp-ink);
   line-height: 1.35;
 }
@@ -531,14 +536,14 @@ onMounted(() => {
 .venue-sports {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .sport-chip {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 8px;
-  border-radius: var(--svp-radius-sm);
+  border-radius: var(--svp-radius-xs);
   background: var(--svp-bg-subtle);
   color: var(--svp-text-secondary);
 }
@@ -546,15 +551,15 @@ onMounted(() => {
 .venue-meta-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
+  gap: 4px;
+  font-size: 12px;
   color: var(--svp-text-secondary);
 }
 
 .meta-line {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -566,8 +571,8 @@ onMounted(() => {
 
 .venue-desc {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.6;
   color: var(--svp-text-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -578,13 +583,13 @@ onMounted(() => {
 
 .venue-card-footer {
   margin-top: auto;
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px solid var(--svp-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .footer-status-tip {
@@ -594,9 +599,9 @@ onMounted(() => {
 .detail-link {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-weight: 600;
-  color: var(--svp-primary-hover);
+  color: var(--svp-primary);
 }
 
 .pagination-bar {

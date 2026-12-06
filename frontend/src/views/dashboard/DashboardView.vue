@@ -141,17 +141,14 @@ onMounted(() => {
   <div class="home-page">
     <!-- 1. 运动视觉 Hero 与快捷检索 -->
     <section class="hero-banner">
-      <img :src="HERO_ARENA_IMAGE" alt="" class="hero-bg-img" aria-hidden="true" />
+      <img :src="HERO_ARENA_IMAGE" alt="现代室内运动场馆" class="hero-bg-img" />
       <div class="hero-overlay" aria-hidden="true" />
 
       <div class="hero-content">
-        <div class="hero-kicker">
-          <span class="kicker-dot" />
-          <span>欢迎回来，{{ authStore.user?.nickname || '运动伙伴' }}</span>
-        </div>
+        <div class="hero-kicker">城市运动场馆实时档期</div>
         <h1 class="hero-title">选一座好场，即刻开练</h1>
         <p class="hero-subtitle">
-          实时查看附近运动场馆空位与价格，按小时在线锁场，让每一次上场都更专注。
+          实时查看城市运动场馆空位与分时报价，按小时在线锁场，让每一次上场更专注。
         </p>
 
         <div class="hero-search-row">
@@ -159,7 +156,7 @@ onMounted(() => {
             v-model="searchKeyword"
             size="large"
             clearable
-            placeholder="搜索你想去的场馆名称，例如：奥体、羽毛球馆..."
+            placeholder="搜索场馆名称或区域"
             :prefix-icon="Search"
             class="hero-search-input"
             @keyup.enter="goSearchVenues()"
@@ -281,7 +278,8 @@ onMounted(() => {
                 class="cover-status-badge"
                 :class="venue.venueStatus === 'OPEN' ? 'is-open' : 'is-paused'"
               >
-                {{ venue.venueStatus === 'OPEN' ? '营业中' : '暂停营业' }}
+                <span class="status-dot" />
+                <span>{{ venue.venueStatus === 'OPEN' ? '营业中' : '暂停营业' }}</span>
               </span>
               <span class="cover-city-pill">
                 <el-icon><Location /></el-icon>
@@ -320,7 +318,7 @@ onMounted(() => {
     <section class="quick-bar-section">
       <div class="quick-links-grid">
         <button type="button" class="svp-surface-card quick-entry" @click="router.push({ name: 'bookings' })">
-          <span class="entry-icon is-green"><el-icon><Calendar /></el-icon></span>
+          <span class="entry-icon"><el-icon><Calendar /></el-icon></span>
           <span class="entry-text">
             <strong>我的预约</strong>
             <span>查看待支付及已确认场次安排</span>
@@ -329,7 +327,7 @@ onMounted(() => {
         </button>
 
         <button type="button" class="svp-surface-card quick-entry" @click="router.push({ name: 'orders' })">
-          <span class="entry-icon is-dark"><el-icon><Tickets /></el-icon></span>
+          <span class="entry-icon"><el-icon><Tickets /></el-icon></span>
           <span class="entry-text">
             <strong>我的订单</strong>
             <span>管理待支付订单与历史消费账单</span>
@@ -343,7 +341,7 @@ onMounted(() => {
           class="svp-surface-card quick-entry"
           @click="merchantDialogVisible = true"
         >
-          <span class="entry-icon is-energy"><el-icon><Shop /></el-icon></span>
+          <span class="entry-icon"><el-icon><Shop /></el-icon></span>
           <span class="entry-text">
             <strong>
               {{
@@ -369,7 +367,7 @@ onMounted(() => {
           class="svp-surface-card quick-entry"
           @click="router.push(useMerchantStore().isDisabled ? '/merchant/appeals' : { name: 'merchant' })"
         >
-          <span class="entry-icon is-energy"><el-icon><Shop /></el-icon></span>
+          <span class="entry-icon"><el-icon><Shop /></el-icon></span>
           <span class="entry-text">
             <strong>
               {{ useMerchantStore().isDisabled ? '商家主体已停用（查看与申诉）' : '进入商家工作台' }}
@@ -391,7 +389,7 @@ onMounted(() => {
           class="svp-surface-card quick-entry"
           @click="router.push({ name: 'admin' })"
         >
-          <span class="entry-icon is-energy"><el-icon><Setting /></el-icon></span>
+          <span class="entry-icon"><el-icon><Setting /></el-icon></span>
           <span class="entry-text">
             <strong>进入平台管理后台</strong>
             <span>商家与场馆审核、账号管控与订单查看</span>
@@ -413,7 +411,7 @@ onMounted(() => {
 .home-page {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 32px;
 }
 
 /* ===== Hero ===== */
@@ -422,8 +420,8 @@ onMounted(() => {
   overflow: hidden;
   border-radius: var(--svp-radius-xl);
   background-color: var(--svp-ink);
-  min-height: 310px;
-  padding: 36px 38px;
+  min-height: 320px;
+  padding: 40px;
   display: flex;
   align-items: center;
   box-shadow: var(--svp-shadow-md);
@@ -443,58 +441,48 @@ onMounted(() => {
   inset: 0;
   background: linear-gradient(
     95deg,
-    rgba(17, 19, 24, 0.94) 0%,
-    rgba(17, 19, 24, 0.78) 55%,
-    rgba(17, 19, 24, 0.45) 100%
+    rgba(18, 21, 20, 0.94) 0%,
+    rgba(18, 21, 20, 0.78) 56%,
+    rgba(18, 21, 20, 0.42) 100%
   );
 }
 
 .hero-content {
   position: relative;
   z-index: 2;
-  max-width: 660px;
+  max-width: 640px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .hero-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   font-size: 13px;
   font-weight: 500;
-  color: rgba(248, 250, 252, 0.86);
-}
-
-.kicker-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background-color: var(--svp-primary);
+  color: #6ee7b7;
 }
 
 .hero-title {
   margin: 0;
-  font-size: 34px;
-  font-weight: 800;
+  font-size: 32px;
+  font-weight: 700;
   line-height: 1.2;
-  letter-spacing: -0.01em;
-  color: #ffffff;
+  letter-spacing: -0.02em;
+  color: var(--svp-text-inverse);
 }
 
 .hero-subtitle {
   margin: 0;
-  font-size: 14.5px;
+  font-size: 14px;
   line-height: 1.65;
-  color: rgba(248, 250, 252, 0.78);
+  color: rgba(244, 246, 245, 0.78);
 }
 
 .hero-search-row {
-  margin-top: 4px;
+  margin-top: 8px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -504,7 +492,7 @@ onMounted(() => {
 
 .hero-search-btn {
   height: 40px;
-  padding: 0 22px;
+  padding: 0 24px;
   font-weight: 600;
 }
 
@@ -512,27 +500,28 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .hero-sport-pill {
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(6px);
-  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 21, 20, 0.56);
+  color: var(--svp-text-inverse);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
-  padding: 5px 14px;
-  border-radius: 999px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--svp-radius-sm);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--svp-duration-fast) var(--svp-ease),
+    border-color var(--svp-duration-fast) var(--svp-ease);
 }
 
 .hero-sport-pill:hover {
   background: var(--svp-primary);
   border-color: var(--svp-primary);
-  color: #ffffff;
 }
 
 /* ===== Section Header ===== */
@@ -541,14 +530,14 @@ onMounted(() => {
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .section-title-group {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }
 
 .section-title {
@@ -567,18 +556,18 @@ onMounted(() => {
 .trip-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .trip-card {
-  padding: 14px 16px;
+  padding: 16px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
 }
 
 .trip-thumb {
-  width: 68px;
+  width: 72px;
   height: 52px;
   border-radius: var(--svp-radius-md);
   object-fit: cover;
@@ -605,7 +594,7 @@ onMounted(() => {
 }
 
 .trip-venue {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--svp-ink);
   white-space: nowrap;
@@ -614,7 +603,7 @@ onMounted(() => {
 }
 
 .trip-court {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-secondary);
 }
 
@@ -630,7 +619,7 @@ onMounted(() => {
 .venues-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
+  gap: 20px;
 }
 
 .venue-card {
@@ -638,15 +627,16 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   cursor: pointer;
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  transition:
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    box-shadow var(--svp-duration-fast) var(--svp-ease);
 }
 
 .venue-card:hover,
 .venue-card:focus-visible {
   outline: none;
-  transform: translateY(-3px);
   box-shadow: var(--svp-shadow-md);
-  border-color: var(--svp-primary-border);
+  border-color: var(--svp-border-strong);
 }
 
 .venue-cover-wrap {
@@ -661,61 +651,63 @@ onMounted(() => {
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.3s ease;
-}
-
-.venue-card:hover .venue-cover-img {
-  transform: scale(1.03);
 }
 
 .cover-status-badge {
   position: absolute;
   top: 12px;
   right: 12px;
-  padding: 3px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--svp-radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  background: rgba(18, 21, 20, 0.84);
+  color: var(--svp-text-inverse);
+}
+
+.cover-status-badge .status-dot {
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  backdrop-filter: blur(8px);
 }
 
-.cover-status-badge.is-open {
-  background: rgba(0, 181, 120, 0.9);
-  color: #ffffff;
+.cover-status-badge.is-open .status-dot {
+  background-color: #34d399;
 }
 
-.cover-status-badge.is-paused {
-  background: rgba(17, 19, 24, 0.72);
-  color: #f1f5f9;
+.cover-status-badge.is-paused .status-dot {
+  background-color: var(--svp-text-muted);
 }
 
 .cover-city-pill {
   position: absolute;
   left: 12px;
-  bottom: 10px;
+  bottom: 12px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(17, 19, 24, 0.68);
-  backdrop-filter: blur(8px);
-  color: #f8fafc;
-  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: var(--svp-radius-sm);
+  background: rgba(18, 21, 20, 0.8);
+  color: var(--svp-text-inverse);
+  font-size: 12px;
 }
 
 .venue-card-body {
-  padding: 16px 18px;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   flex: 1;
 }
 
 .venue-name {
   margin: 0;
-  font-size: 16.5px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--svp-ink);
   white-space: nowrap;
   overflow: hidden;
@@ -725,21 +717,21 @@ onMounted(() => {
 .venue-sports-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .sport-chip {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 8px;
-  border-radius: var(--svp-radius-sm);
+  border-radius: var(--svp-radius-xs);
   background: var(--svp-bg-subtle);
   color: var(--svp-text-secondary);
 }
 
 .venue-address {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--svp-text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -748,12 +740,12 @@ onMounted(() => {
 
 .venue-card-foot {
   margin-top: auto;
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px solid var(--svp-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .foot-hint {
@@ -763,60 +755,48 @@ onMounted(() => {
 .foot-cta {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-weight: 600;
-  color: var(--svp-primary-hover);
+  color: var(--svp-primary);
 }
 
 /* ===== 快捷功能入口 ===== */
 .quick-links-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .quick-entry {
   border: 1px solid var(--svp-border);
-  padding: 16px 18px;
+  padding: 16px 20px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   text-align: left;
   font-family: inherit;
   cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color var(--svp-duration-fast) var(--svp-ease),
+    box-shadow var(--svp-duration-fast) var(--svp-ease);
 }
 
 .quick-entry:hover {
-  border-color: var(--svp-primary);
-  transform: translateY(-2px);
+  border-color: var(--svp-border-strong);
   box-shadow: var(--svp-shadow-sm);
 }
 
 .entry-icon {
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
   border-radius: var(--svp-radius-md);
+  background: var(--svp-bg-subtle);
+  color: var(--svp-text-secondary);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 19px;
+  font-size: 18px;
   flex-shrink: 0;
-}
-
-.entry-icon.is-green {
-  background: var(--svp-primary-soft);
-  color: var(--svp-primary-hover);
-}
-
-.entry-icon.is-dark {
-  background: var(--svp-bg-subtle);
-  color: var(--svp-ink);
-}
-
-.entry-icon.is-energy {
-  background: var(--svp-energy-soft);
-  color: var(--svp-energy);
 }
 
 .entry-text {
@@ -824,11 +804,11 @@ onMounted(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .entry-text strong {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--svp-ink);
 }
@@ -854,11 +834,11 @@ onMounted(() => {
 
 @media (max-width: 680px) {
   .hero-banner {
-    padding: 26px 22px;
+    padding: 28px 24px;
   }
 
   .hero-title {
-    font-size: 26px;
+    font-size: 24px;
   }
 
   .venues-grid,

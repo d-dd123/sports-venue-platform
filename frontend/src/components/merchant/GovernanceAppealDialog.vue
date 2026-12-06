@@ -110,9 +110,10 @@ async function handleSubmit(): Promise<void> {
     :model-value="modelValue"
     :title="dialogTitle"
     width="560px"
-    :close-on-click-modal="!submitting"
+    :close-on-click-modal="false"
     :close-on-press-escape="!submitting"
     :show-close="!submitting"
+    destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="appeal-context-box">
@@ -137,7 +138,13 @@ async function handleSubmit(): Promise<void> {
       class="dialog-alert"
     />
 
-    <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
+    <el-form
+      ref="formRef"
+      :model="form"
+      :rules="rules"
+      label-position="top"
+      require-asterisk-position="right"
+    >
       <el-form-item label="整改措施与申诉说明" prop="appealContent">
         <el-input
           v-model="form.appealContent"
@@ -163,7 +170,7 @@ async function handleSubmit(): Promise<void> {
       {{
         targetType === 'MERCHANT'
           ? '申诉通过后，商家主体将自动恢复为启用状态；若名下存在被单独强制下架的场馆，需待商家恢复后再逐一整改申诉。'
-          : '申诉通过后，该场馆将恢复为“已下架”，确认无误后您可自行重新上架营业。'
+          : '申诉通过后，该场馆将恢复为「未上架」，确认无误后您可自行重新上架营业。'
       }}
     </div>
 
@@ -181,10 +188,10 @@ async function handleSubmit(): Promise<void> {
 <style scoped>
 .appeal-context-box {
   margin-bottom: 16px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
+  padding: 12px 16px;
+  border-radius: var(--svp-radius-md);
+  background: var(--svp-warning-bg);
+  border: 1px solid var(--svp-warning-border);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -199,7 +206,7 @@ async function handleSubmit(): Promise<void> {
 
 .context-label {
   flex-shrink: 0;
-  color: #9a3412;
+  color: var(--svp-warning-text);
   font-weight: 600;
   min-width: 84px;
 }
@@ -209,13 +216,13 @@ async function handleSubmit(): Promise<void> {
 }
 
 .context-reason {
-  color: #7c2d12;
+  color: var(--svp-warning-text);
   line-height: 1.5;
   white-space: pre-wrap;
 }
 
 .dialog-alert {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .contact-grid {
@@ -226,9 +233,9 @@ async function handleSubmit(): Promise<void> {
 
 .appeal-hint {
   margin-top: 4px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #f8fafc;
+  padding: 12px;
+  border-radius: var(--svp-radius-md);
+  background: var(--svp-bg-subtle);
   color: var(--svp-text-secondary);
   font-size: 12px;
   line-height: 1.5;
@@ -237,7 +244,7 @@ async function handleSubmit(): Promise<void> {
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 
 @media (max-width: 600px) {
