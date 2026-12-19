@@ -1,368 +1,310 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus';
-import { Refresh, Search, View } from '@element-plus/icons-vue';
-import { orderApi } from '@/api/order';
-import OrderReadonlyDetailDrawer from '@/components/order/OrderReadonlyDetailDrawer.vue';
-import { isApiRequestError } from '@/types/api';
+import { Eye, RefreshCw } from 'lucide-vue-next';
+import {
+  AppButton,
+  AppDataTable,
+  AppDatePicker,
+  AppFilterBar,
+  AppPageHeader,
+  AppSelect,
+  StatusBadge,
+  type DataTableColumn,
+} from '@/components/ui';
+import { OrderReadonlyDrawerV2 } from '@/components/v2';
+import {
+  MERCHANT_ORDER_STATUS_OPTIONS,
+  useMerchantOrders,
+} from '@/composables/useMerchantOrders';
+import {
+  ORDER_CLOSE_REASON_TEXT,
+  resolveOrderCompositeStatusSpec,
+} from '@/domain/statusRegistry';
 import { formatUtcDateTimeInZone } from '@/types/booking';
 import { formatCourtDisplayName } from '@/types/court';
-import {
-  ORDER_CLOSE_REASON_LABEL,
-  ORDER_STATUS_META,
-  type OrderDetail,
-  type OrderStatus,
-  type OrderSummary,
-} from '@/types/order';
+import type { OrderSummary } from '@/types/order';
 import { SPORT_TYPE_LABEL_MAP } from '@/types/venue';
-import { formatConsumerPrice } from '@/utils/venueBookingView';
+import { formatCurrency } from '@/utils/formatters';
 
-const loading = ref(false);
-const items = ref<OrderSummary[]>([]);
-const page = ref(1);
-const pageSize = ref(20);
-const total = ref(0);
+const {
+  loading,
+  errorMessage,
+  items,
+  page,
+  pageSize,
+  total,
+  venueOptions,
+  filters,
+  todayStr,
+  tomorrowStr,
+  hasActiveFilters,
+  drawerOpen,
+  loadingDetail,
+  detailError,
+  currentDetail,
+  fetchOrders,
+  handleSearch,
+  handleReset,
+  setQuickDate,
+  handlePageChange,
+  openDetail,
+  retryDetail,
+} = useMerchantOrders();
 
-const filters = reactive<{
-  status: OrderStatus | '';
-  venueId: string;
-  businessDate: string;
-}>({
-  status: '',
-  venueId: '',
-  businessDate: '',
-});
-
-const drawerVisible = ref(false);
-const loadingDetail = ref(false);
-const currentDetail = ref<OrderDetail | null>(null);
-
-const orderStatusOptions: Array<{ value: OrderStatus; label: string }> = [
-  { value: 'PENDING_PAYMENT', label: '待支付' },
-  { value: 'PAID', label: '已支付' },
-  { value: 'CLOSED', label: '已关闭' },
+const columns: DataTableColumn[] = [
+  { key: 'orderNo', label: '订单编号 / 下单用户', minWidth: '220px', fixed: 'left' },
+  { key: 'venue', label: '场馆与场地', minWidth: '240px' },
+  { key: 'schedule', label: '预约日期与时长', width: '165px', numeric: true },
+  { key: 'totalAmount', label: '订单总额', width: '125px', align: 'right', numeric: true },
+  { key: 'status', label: '订单与退款状态', width: '165px' },
+  { key: 'createdAt', label: '创建时间', minWidth: '175px', numeric: true },
+  { key: 'actions', label: '操作', width: '104px', fixed: 'right', align: 'right' },
 ];
-
-async function fetchOrders(): Promise<void> {
-  loading.value = true;
-  try {
-    const result = await orderApi.listMerchantOrders({
-      page: page.value,
-      pageSize: pageSize.value,
-      status: filters.status,
-      venueId: filters.venueId,
-      businessDate: filters.businessDate,
-    });
-    items.value = result.items;
-    total.value = result.total;
-    page.value = result.page;
-    pageSize.value = result.pageSize;
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '加载商家订单列表失败');
-  } finally {
-    loading.value = false;
-  }
-}
-
-function handleSearch(): void {
-  page.value = 1;
-  void fetchOrders();
-}
-
-function handleReset(): void {
-  filters.status = '';
-  filters.venueId = '';
-  filters.businessDate = '';
-  page.value = 1;
-  void fetchOrders();
-}
-
-function handlePageChange(nextPage: number): void {
-  page.value = nextPage;
-  void fetchOrders();
-}
-
-function handlePageSizeChange(nextSize: number): void {
-  pageSize.value = nextSize;
-  page.value = 1;
-  void fetchOrders();
-}
-
-async function openDetail(orderId: string): Promise<void> {
-  drawerVisible.value = true;
-  loadingDetail.value = true;
-  currentDetail.value = null;
-  try {
-    currentDetail.value = await orderApi.getMerchantOrderDetail(orderId);
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '加载订单详情失败');
-  } finally {
-    loadingDetail.value = false;
-  }
-}
-
-onMounted(() => {
-  void fetchOrders();
-});
 </script>
 
 <template>
-  <div class="merchant-orders-page">
-    <section class="svp-surface-card header-card">
-      <div class="header-row">
-        <div>
-          <h1 class="page-heading">商家订单</h1>
-          <p class="page-subheading">
-            查看名下场馆的全部实时与历史预约订单
-          </p>
-        </div>
-        <el-button :icon="Refresh" :loading="loading" @click="fetchOrders">
+  <div class="space-y-5">
+    <AppPageHeader
+      title="商家订单"
+      subtitle="按场馆、状态与预约日期检索归属本商家的全部实时与历史预约账目（只读查阅）"
+    >
+      <template #badge>
+        <StatusBadge label="只读账目" tone="neutral" :show-dot="false" compact />
+      </template>
+      <template #actions>
+        <AppButton variant="secondary" size="md" :loading="loading" @click="fetchOrders">
+          <template #icon>
+            <RefreshCw class="h-4 w-4" :stroke-width="1.5" aria-hidden="true" />
+          </template>
           刷新
-        </el-button>
+        </AppButton>
+      </template>
+    </AppPageHeader>
+
+    <!-- Compact Multi-Filter Bar with Merchant Venue Dropdown & Date Quick Switch -->
+    <AppFilterBar
+      :loading="loading"
+      :show-reset="hasActiveFilters"
+      @search="handleSearch"
+      @reset="handleReset"
+    >
+      <div class="w-[240px]">
+        <AppSelect
+          :model-value="filters.venueId"
+          :options="venueOptions"
+          placeholder="选择归属场馆"
+          size="sm"
+          searchable
+          clearable
+          @update:model-value="(v) => { filters.venueId = String(v || ''); handleSearch(); }"
+        />
       </div>
 
-      <div class="filter-bar">
-        <el-select
-          v-model="filters.status"
+      <div class="w-[156px]">
+        <AppSelect
+          :model-value="filters.status"
+          :options="MERCHANT_ORDER_STATUS_OPTIONS"
+          placeholder="订单状态"
+          size="sm"
           clearable
-          placeholder="全部状态"
-          style="width: 144px"
+          @update:model-value="(v) => { filters.status = (v || '') as typeof filters.status; handleSearch(); }"
+        />
+      </div>
+
+      <!-- Quick Date Presets -->
+      <div
+        class="inline-flex h-7 items-center rounded-control border border-border-default bg-surface-subtle p-0.5 text-xs"
+        role="group"
+        aria-label="快捷预约日期"
+      >
+        <button
+          type="button"
+          :class="[
+            'h-6 rounded-[4px] px-2.5 font-medium transition-colors',
+            filters.businessDate === ''
+              ? 'bg-surface text-ink font-semibold'
+              : 'text-ink-secondary hover:text-ink',
+          ]"
+          @click="setQuickDate('')"
         >
-          <el-option
-            v-for="opt in orderStatusOptions"
-            :key="opt.value"
-            :label="opt.label"
-            :value="opt.value"
-          />
-        </el-select>
-
-        <el-input
-          v-model="filters.venueId"
-          clearable
-          placeholder="场馆 ID（可选）"
-          style="width: 192px"
-          @keyup.enter="handleSearch"
-        />
-
-        <el-date-picker
-          v-model="filters.businessDate"
-          type="date"
-          value-format="YYYY-MM-DD"
-          clearable
-          placeholder="预约日期（可选）"
-          style="width: 168px"
-        />
-
-        <el-button type="primary" :icon="Search" @click="handleSearch">
-          查询
-        </el-button>
-        <el-button @click="handleReset">重置</el-button>
+          全部日期
+        </button>
+        <button
+          type="button"
+          :class="[
+            'h-6 rounded-[4px] px-2.5 font-medium transition-colors',
+            filters.businessDate === todayStr
+              ? 'bg-surface text-ink font-semibold'
+              : 'text-ink-secondary hover:text-ink',
+          ]"
+          @click="setQuickDate(todayStr)"
+        >
+          今日
+        </button>
+        <button
+          type="button"
+          :class="[
+            'h-6 rounded-[4px] px-2.5 font-medium transition-colors',
+            filters.businessDate === tomorrowStr
+              ? 'bg-surface text-ink font-semibold'
+              : 'text-ink-secondary hover:text-ink',
+          ]"
+          @click="setQuickDate(tomorrowStr)"
+        >
+          明日
+        </button>
       </div>
-    </section>
 
-    <section class="svp-surface-card table-card">
-      <el-table v-loading="loading" :data="items" stripe style="width: 100%">
-        <el-table-column label="订单编号" min-width="200">
-          <template #default="{ row }">
-            <div class="mono-text order-no-text">{{ (row as OrderSummary).orderNo }}</div>
-            <div class="sub-muted">
-              用户：{{
-                (row as OrderSummary).userNickname || `用户 ${(row as OrderSummary).userId}`
+      <div class="w-[160px]">
+        <AppDatePicker
+          :model-value="filters.businessDate"
+          mode="date"
+          size="sm"
+          placeholder="指定预约日期"
+          clearable
+          @update:model-value="(v) => { filters.businessDate = typeof v === 'string' ? v : ''; handleSearch(); }"
+        />
+      </div>
+    </AppFilterBar>
+
+    <!-- High-Density Readonly Orders DataTable -->
+    <AppDataTable
+      :columns="columns"
+      :rows="items"
+      row-key="orderId"
+      :loading="loading"
+      :error="errorMessage"
+      error-title="加载商家订单失败"
+      :empty-title="hasActiveFilters ? '无符合筛选条件的订单' : '暂无商家订单记录'"
+      :empty-description="
+        hasActiveFilters
+          ? '尝试清空场馆、状态或预约日期条件查看全部归属订单。'
+          : '用户预约并生成本商家场馆订单后，会实时同步展示在此列表。'
+      "
+      min-table-width="1100px"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      :page-size-options="[10, 20, 50]"
+      @retry="fetchOrders"
+      @page-change="handlePageChange"
+    >
+      <template #cell-orderNo="{ row }">
+        <div class="space-y-0.5">
+          <div class="font-mono-code text-xs font-semibold text-ink">
+            {{ (row as OrderSummary).orderNo }}
+          </div>
+          <div class="text-xs text-ink-muted truncate max-w-[200px]">
+            用户：{{ (row as OrderSummary).userNickname || '运动会员' }}
+          </div>
+        </div>
+      </template>
+
+      <template #cell-venue="{ row }">
+        <div class="space-y-1">
+          <div
+            class="text-[13px] font-medium text-ink truncate max-w-[240px]"
+            :title="(row as OrderSummary).venueNameSnapshot"
+          >
+            {{ (row as OrderSummary).venueNameSnapshot }}
+          </div>
+          <div class="flex items-center gap-1.5 text-xs text-ink-secondary">
+            <span class="rounded-badge border border-border-subtle bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary">
+              {{
+                SPORT_TYPE_LABEL_MAP[(row as OrderSummary).sportTypeSnapshot] ??
+                (row as OrderSummary).sportTypeSnapshot
               }}
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="场馆与场地" min-width="220">
-          <template #default="{ row }">
-            <div class="venue-name-text">{{ (row as OrderSummary).venueNameSnapshot }}</div>
-            <div class="court-meta">
-              <el-tag size="small" effect="plain">
-                {{
-                  SPORT_TYPE_LABEL_MAP[(row as OrderSummary).sportTypeSnapshot] ??
-                  (row as OrderSummary).sportTypeSnapshot
-                }}
-              </el-tag>
-              <span>
-                {{
-                  formatCourtDisplayName(
-                    (row as OrderSummary).sportTypeSnapshot,
-                    (row as OrderSummary).courtCodeSnapshot,
-                  )
-                }}
-              </span>
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="预约日期 / 时长" width="150">
-          <template #default="{ row }">
-            <div class="mono-text">{{ (row as OrderSummary).businessDate }}</div>
-            <div class="sub-muted">共 {{ (row as OrderSummary).slotCount }} 小时</div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="订单总额" width="120" align="right">
-          <template #default="{ row }">
-            <span class="amount-text mono-text">
-              {{ formatConsumerPrice((row as OrderSummary).totalAmount) }}
             </span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="状态" width="160">
-          <template #default="{ row }">
-            <el-tag
-              size="small"
-              :type="
-                (row as OrderSummary).refundStatus === 'REFUNDED'
-                  ? 'info'
-                  : (ORDER_STATUS_META[(row as OrderSummary).orderStatus]?.type ?? 'info')
-              "
-            >
+            <span>
               {{
-                (row as OrderSummary).refundStatus === 'REFUNDED'
-                  ? '已全额退款'
-                  : (ORDER_STATUS_META[(row as OrderSummary).orderStatus]?.label ??
-                    (row as OrderSummary).orderStatus)
-              }}
-            </el-tag>
-            <div v-if="(row as OrderSummary).closeReason" class="sub-muted">
-              {{
-                ORDER_CLOSE_REASON_LABEL[(row as OrderSummary).closeReason!] ??
-                (row as OrderSummary).closeReason
-              }}
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="创建时间" min-width="175">
-          <template #default="{ row }">
-            <span class="mono-text sub-muted">
-              {{
-                formatUtcDateTimeInZone(
-                  (row as OrderSummary).createdAt,
-                  (row as OrderSummary).venueZoneId,
+                formatCourtDisplayName(
+                  (row as OrderSummary).sportTypeSnapshot,
+                  (row as OrderSummary).courtCodeSnapshot,
                 )
               }}
             </span>
+          </div>
+        </div>
+      </template>
+
+      <template #cell-schedule="{ row }">
+        <div class="space-y-0.5">
+          <div class="text-[13px] font-medium text-ink num-tabular">
+            {{ (row as OrderSummary).businessDate }}
+          </div>
+          <div class="text-xs text-ink-muted num-tabular">
+            共 {{ (row as OrderSummary).slotCount }} 小时 · 详看抽屉
+          </div>
+        </div>
+      </template>
+
+      <template #cell-totalAmount="{ row }">
+        <span class="text-[13px] font-semibold text-ink num-tabular">
+          {{ formatCurrency((row as OrderSummary).totalAmount) }}
+        </span>
+      </template>
+
+      <template #cell-status="{ row }">
+        <div class="space-y-1">
+          <StatusBadge
+            :spec="
+              resolveOrderCompositeStatusSpec(
+                (row as OrderSummary).orderStatus,
+                (row as OrderSummary).closeReason,
+                (row as OrderSummary).refundStatus,
+              )
+            "
+            compact
+          />
+          <div
+            v-if="(row as OrderSummary).closeReason"
+            class="text-[11px] text-ink-muted truncate max-w-[150px]"
+          >
+            {{
+              ORDER_CLOSE_REASON_TEXT[(row as OrderSummary).closeReason!] ??
+              (row as OrderSummary).closeReason
+            }}
+          </div>
+        </div>
+      </template>
+
+      <template #cell-createdAt="{ row }">
+        <span class="text-xs text-ink-secondary num-tabular">
+          {{
+            formatUtcDateTimeInZone(
+              (row as OrderSummary).createdAt,
+              (row as OrderSummary).venueZoneId,
+            )
+          }}
+        </span>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <AppButton
+          size="sm"
+          variant="ghost"
+          @click="openDetail((row as OrderSummary).orderId)"
+        >
+          <template #icon>
+            <Eye class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
           </template>
-        </el-table-column>
+          详情
+        </AppButton>
+      </template>
 
-        <el-table-column label="操作" width="110" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              link
-              type="primary"
-              :icon="View"
-              @click="openDetail((row as OrderSummary).orderId)"
-            >
-              查看详情
-            </el-button>
-          </template>
-        </el-table-column>
+      <template v-if="hasActiveFilters" #empty>
+        <AppButton size="sm" variant="secondary" @click="handleReset">清空筛选条件</AppButton>
+      </template>
+    </AppDataTable>
 
-        <template #empty>
-          <el-empty description="暂无符合条件的商家订单" />
-        </template>
-      </el-table>
-
-      <div v-if="total > 0" class="pagination-bar">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          @current-change="handlePageChange"
-          @size-change="handlePageSizeChange"
-        />
-      </div>
-    </section>
-
-    <OrderReadonlyDetailDrawer
-      v-model:visible="drawerVisible"
+    <!-- Readonly Order Detail Drawer (strictly showUserId = false) -->
+    <OrderReadonlyDrawerV2
+      v-model:open="drawerOpen"
       :loading="loadingDetail"
+      :error="detailError"
       :detail="currentDetail"
       title="商家订单详情（只读）"
+      :show-user-id="false"
+      @retry="retryDetail"
     />
   </div>
 </template>
-
-<style scoped>
-.merchant-orders-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.header-card,
-.table-card {
-  padding: 20px 24px;
-}
-
-.header-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-}
-
-.filter-bar {
-  margin-top: 16px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-
-.page-heading {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--svp-ink);
-  letter-spacing: -0.01em;
-}
-
-.page-subheading {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--svp-text-muted);
-}
-
-.order-no-text {
-  font-weight: 600;
-  color: var(--svp-text-primary);
-}
-
-.venue-name-text {
-  font-weight: 600;
-  color: var(--svp-text-primary);
-  margin-bottom: 4px;
-}
-
-.court-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--svp-text-secondary);
-}
-
-.amount-text {
-  font-weight: 600;
-  color: var(--svp-text-primary);
-}
-
-.sub-muted {
-  font-size: 12px;
-  color: var(--svp-text-muted);
-}
-
-.pagination-bar {
-  margin-top: 16px;
-  display: flex;
-  justify-content: flex-end;
-}
-</style>

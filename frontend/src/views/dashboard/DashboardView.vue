@@ -1,849 +1,376 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
 import {
-  ArrowRight,
   Calendar,
-  Location,
+  ChevronRight,
+  Clock,
+  ReceiptText,
   Search,
-  Setting,
-  Shop,
-  Tickets,
-} from '@element-plus/icons-vue';
-import { bookingApi } from '@/api/booking';
-import { merchantApi } from '@/api/merchant';
-import { venueApi } from '@/api/venue';
+  ShieldCheck,
+  Store,
+} from 'lucide-vue-next';
+import { HERO_DAYLIGHT_PHOTO } from '@/domain/venueMedia';
 import MerchantApplicationDialog from '@/components/merchant/MerchantApplicationDialog.vue';
-import { useAuthStore } from '@/stores/auth';
-import { useMerchantStore } from '@/stores/merchant';
-import { isApiRequestError } from '@/types/api';
 import {
-  BOOKING_STATUS_META,
-  type BookingSummary,
-} from '@/types/booking';
+  AppButton,
+  AppEmptyState,
+  AppErrorState,
+  AppInput,
+  AppSkeleton,
+  StatusBadge,
+} from '@/components/ui';
+import { VenueCard, VenueMediaFrame } from '@/components/v2';
+import { useConsumerDashboard } from '@/composables/useConsumerDashboard';
+import { BOOKING_STATUS_SPEC } from '@/domain/statusRegistry';
 import { formatCourtDisplayName } from '@/types/court';
-import type { MerchantApplication } from '@/types/merchant';
-import {
-  SPORT_TYPE_LABEL_MAP,
-  SPORT_TYPE_OPTIONS,
-  type SportType,
-  type VenueSummary,
-} from '@/types/venue';
-import { HERO_ARENA_IMAGE, getVenueCoverImage } from '@/utils/sportMedia';
-import { formatConsumerPrice } from '@/utils/venueBookingView';
+import { SPORT_TYPE_OPTIONS } from '@/types/venue';
+import { formatCountdown, formatCurrency } from '@/utils/formatters';
 
 const router = useRouter();
-const authStore = useAuthStore();
-
-const searchKeyword = ref('');
-const loadingVenues = ref(false);
-const featuredVenues = ref<VenueSummary[]>([]);
-const upcomingBookings = ref<BookingSummary[]>([]);
-
-const merchantDialogVisible = ref(false);
-const myMerchantApplication = ref<MerchantApplication | null>(null);
-
-const isMerchant = computed(() => authStore.hasRole(['MERCHANT']));
-const isAdmin = computed(() => authStore.hasRole(['PLATFORM_ADMIN']));
-const canShowMerchantEntry = computed(
-  () => Boolean(authStore.user) && !isMerchant.value && !isAdmin.value,
-);
-
-const activeBookings = computed(() =>
-  upcomingBookings.value
-    .filter((item) =>
-      ['PENDING_PAYMENT', 'ORDER_PENDING', 'CONFIRMING', 'CONFIRMED'].includes(item.bookingStatus),
-    )
-    .slice(0, 2),
-);
-
-function formatLocation(venue: VenueSummary): string {
-  return [venue.city, venue.district].filter(Boolean).join(' · ') || venue.province;
-}
-
-function goSearchVenues(sportType?: SportType): void {
-  const query: Record<string, string> = {};
-  if (searchKeyword.value.trim()) {
-    query.keyword = searchKeyword.value.trim();
-  }
-  if (sportType) {
-    query.sportType = sportType;
-  }
-  void router.push({ name: 'venues', query });
-}
-
-function goToVenueDetail(venueId: string): void {
-  void router.push({ name: 'venue-detail', params: { venueId } });
-}
-
-function goToBookingAction(booking: BookingSummary): void {
-  if (booking.bookingStatus === 'PENDING_PAYMENT' && booking.orderId) {
-    void router.push({ name: 'order-detail', params: { orderId: booking.orderId } });
-    return;
-  }
-  void router.push({ name: 'bookings' });
-}
-
-async function loadHomeData(): Promise<void> {
-  loadingVenues.value = true;
-  try {
-    const [venueRes, bookingRes] = await Promise.allSettled([
-      venueApi.listPublicVenues({ page: 1, pageSize: 6 }),
-      bookingApi.listMyBookings({ page: 1, pageSize: 5 }),
-    ]);
-
-    if (venueRes.status === 'fulfilled') {
-      featuredVenues.value = venueRes.value.items;
-    } else {
-      ElMessage.error(
-        isApiRequestError(venueRes.reason) ? venueRes.reason.message : '加载推荐场馆失败',
-      );
-    }
-
-    if (bookingRes.status === 'fulfilled') {
-      upcomingBookings.value = bookingRes.value.items;
-    }
-  } finally {
-    loadingVenues.value = false;
-  }
-}
-
-async function loadMyMerchantApplication(): Promise<void> {
-  if (isMerchant.value) {
-    await useMerchantStore().fetchMyMerchant();
-    return;
-  }
-  if (!canShowMerchantEntry.value) {
-    return;
-  }
-  try {
-    myMerchantApplication.value = await merchantApi.getMyApplication();
-  } catch (error) {
-    if (isApiRequestError(error) && error.status === 404) {
-      myMerchantApplication.value = null;
-    }
-  }
-}
-
-function handleMerchantApplicationSuccess(application: MerchantApplication): void {
-  myMerchantApplication.value = application;
-  ElMessage.success('入驻申请已提交，请等待平台审核');
-}
-
-onMounted(() => {
-  void loadHomeData();
-  void loadMyMerchantApplication();
-});
+const {
+  searchKeyword,
+  loadingVenues,
+  venuesError,
+  featuredVenues,
+  activeBookings,
+  merchantDrawerOpen,
+  myMerchantApplication,
+  merchantStore,
+  isMerchant,
+  isAdmin,
+  canShowMerchantEntry,
+  getRemainingMs,
+  goSearchVenues,
+  goToBookingAction,
+  loadHomeData,
+  handleMerchantApplicationSuccess,
+} = useConsumerDashboard();
 </script>
 
 <template>
-  <div class="home-page">
-    <!-- 1. 运动视觉 Hero 与快捷检索 -->
-    <section class="hero-banner">
-      <img :src="HERO_ARENA_IMAGE" alt="现代室内运动场馆" class="hero-bg-img" />
-      <div class="hero-overlay" aria-hidden="true" />
-
-      <div class="hero-content">
-        <div class="hero-kicker">城市运动场馆实时档期</div>
-        <h1 class="hero-title">选一座好场，即刻开练</h1>
-        <p class="hero-subtitle">
-          实时查看城市运动场馆空位与分时报价，按小时在线锁场，让每一次上场更专注。
-        </p>
-
-        <div class="hero-search-row">
-          <el-input
-            v-model="searchKeyword"
-            size="large"
-            clearable
-            placeholder="搜索场馆名称或区域"
-            :prefix-icon="Search"
-            class="hero-search-input"
-            @keyup.enter="goSearchVenues()"
-          />
-          <el-button
-            type="primary"
-            size="large"
-            class="hero-search-btn"
-            @click="goSearchVenues()"
-          >
-            寻找场馆
-          </el-button>
+  <div class="space-y-12">
+    <!-- 1. Daylight Architectural Hero & Instant Venue Discovery (12 cols, zero dark overlay) -->
+    <section class="grid grid-cols-12 items-center gap-10" aria-label="快捷检索场馆">
+      <div class="col-span-6 space-y-6">
+        <div class="space-y-3">
+          <h1 class="text-[32px] font-semibold tracking-[-0.02em] leading-[1.25] text-ink">
+            选一座好场，按小时开练
+          </h1>
+          <p class="max-w-[52ch] text-[15px] leading-[1.6] text-ink-secondary">
+            实时浏览城市场馆今起 30 天营业排期与逐小时分时报价，支持提前 7 天在线连续锁场，无需电话反复确认空位。
+          </p>
         </div>
 
-        <div class="hero-sport-pills">
-          <button
-            v-for="opt in SPORT_TYPE_OPTIONS"
-            :key="opt.value"
-            type="button"
-            class="hero-sport-pill"
-            @click="goSearchVenues(opt.value)"
-          >
-            {{ opt.label }}
-          </button>
+        <!-- Search Input Row -->
+        <form class="flex items-center gap-3" @submit.prevent="goSearchVenues()">
+          <div class="flex-1 min-w-0">
+            <AppInput
+              v-model="searchKeyword"
+              size="lg"
+              placeholder="输入场馆名称（如：星跃羽球中心）"
+              clearable
+              @enter="goSearchVenues()"
+            >
+              <template #prefix>
+                <Search class="h-4 w-4" :stroke-width="1.5" aria-hidden="true" />
+              </template>
+            </AppInput>
+          </div>
+          <AppButton type="submit" variant="primary" size="lg">
+            寻找场馆
+          </AppButton>
+        </form>
+
+        <!-- 8 Sport Type Quick Pills -->
+        <div class="space-y-2">
+          <div class="text-xs font-medium text-ink-muted">按运动项目快速浏览</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              v-for="opt in SPORT_TYPE_OPTIONS"
+              :key="opt.value"
+              type="button"
+              class="inline-flex h-8 items-center rounded-control border border-border-default bg-surface px-3 text-xs font-medium text-ink-secondary transition-colors duration-120 hover:border-brand hover:bg-brand-soft hover:text-brand"
+              @click="goSearchVenues(opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-span-6">
+        <div class="overflow-hidden rounded-overlay border border-border-subtle bg-surface">
+          <img
+            :src="HERO_DAYLIGHT_PHOTO"
+            alt="自然采光现代室内综合运动场馆实景"
+            class="aspect-[16/9] w-full object-cover object-center"
+          />
         </div>
       </div>
     </section>
 
-    <!-- 2. 近期行程提醒（仅在有真实待支付/已确认预约时展示） -->
-    <section v-if="activeBookings.length > 0" class="trip-section">
-      <div class="section-head">
-        <div class="section-title-group">
-          <h2 class="section-title">近期运动行程</h2>
-          <span class="section-sub">及时确认待支付预约，到场即可开练</span>
+    <!-- 2. Upcoming Active Trips (Conditional — only when real active bookings exist) -->
+    <section v-if="activeBookings.length > 0" class="space-y-4" aria-label="近期运动行程">
+      <div class="flex items-end justify-between gap-4">
+        <div>
+          <h2 class="text-[20px] font-semibold tracking-[-0.015em] text-ink">近期运动行程</h2>
+          <p class="mt-0.5 text-[13px] text-ink-muted">
+            及时完成待支付场次结算，或随时查看已确认预约明细
+          </p>
         </div>
-        <el-button link type="primary" @click="router.push({ name: 'bookings' })">
-          全部预约
-          <el-icon><ArrowRight /></el-icon>
-        </el-button>
+        <router-link
+          to="/bookings"
+          class="inline-flex items-center gap-1 text-[13px] font-medium text-brand hover:underline underline-offset-4"
+        >
+          <span>查看全部预约</span>
+          <ChevronRight class="h-4 w-4" :stroke-width="1.5" aria-hidden="true" />
+        </router-link>
       </div>
 
-      <div class="trip-grid">
-        <div
+      <div class="grid grid-cols-2 gap-4">
+        <article
           v-for="item in activeBookings"
           :key="item.bookingId"
-          class="svp-surface-card trip-card"
+          class="flex items-center gap-4 rounded-card border border-border-subtle bg-surface p-4"
         >
-          <img
-            :src="getVenueCoverImage([item.sportTypeSnapshot])"
-            alt=""
-            class="trip-thumb"
-          />
-          <div class="trip-info">
-            <div class="trip-top">
-              <el-tag
-                size="small"
-                :type="BOOKING_STATUS_META[item.bookingStatus]?.type ?? 'info'"
+          <div class="w-24 shrink-0">
+            <VenueMediaFrame
+              :venue-id="item.venueId"
+              :sport-type="item.sportTypeSnapshot"
+              :alt="item.venueNameSnapshot"
+              aspect="4/3"
+              rounded="control"
+            />
+          </div>
+
+          <div class="min-w-0 flex-1 space-y-1.5">
+            <div class="flex items-center gap-2">
+              <StatusBadge :spec="BOOKING_STATUS_SPEC[item.bookingStatus]" compact />
+              <span
+                v-if="item.bookingStatus === 'PENDING_PAYMENT' && getRemainingMs(item.holdExpiresAt) > 0"
+                class="inline-flex items-center gap-1 text-xs font-medium text-status-warning-text num-tabular"
               >
-                {{ BOOKING_STATUS_META[item.bookingStatus]?.label ?? item.bookingStatus }}
-              </el-tag>
-              <span class="trip-date mono-text">
+                <Clock class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+                <span>剩余 {{ formatCountdown(getRemainingMs(item.holdExpiresAt)) }}</span>
+              </span>
+              <span v-else class="text-xs text-ink-muted num-tabular">
                 {{ item.businessDate }} · {{ item.slotCount }} 小时
               </span>
             </div>
-            <div class="trip-venue">{{ item.venueNameSnapshot }}</div>
-            <div class="trip-court">
-              {{ formatCourtDisplayName(item.sportTypeSnapshot, item.courtCodeSnapshot) }} ·
-              <span class="mono-text">{{ formatConsumerPrice(item.quotedTotalAmount) }}</span>
+
+            <div class="text-[15px] font-semibold text-ink truncate" :title="item.venueNameSnapshot">
+              {{ item.venueNameSnapshot }}
+            </div>
+
+            <div class="flex items-center gap-3 text-xs text-ink-secondary">
+              <span class="truncate">
+                {{ formatCourtDisplayName(item.sportTypeSnapshot, item.courtCodeSnapshot) }}
+              </span>
+              <span class="num-tabular font-semibold text-ink">
+                {{ formatCurrency(item.quotedTotalAmount) }}
+              </span>
             </div>
           </div>
-          <el-button
-            :type="item.bookingStatus === 'PENDING_PAYMENT' ? 'primary' : 'default'"
-            size="small"
-            class="trip-action-btn"
+
+          <AppButton
+            :variant="item.bookingStatus === 'PENDING_PAYMENT' ? 'primary' : 'secondary'"
+            size="sm"
             @click="goToBookingAction(item)"
           >
             {{ item.bookingStatus === 'PENDING_PAYMENT' ? '立即支付' : '查看行程' }}
-          </el-button>
-        </div>
+          </AppButton>
+        </article>
       </div>
     </section>
 
-    <!-- 3. 精选运动场馆（真实接口数据） -->
-    <section class="venues-section">
-      <div class="section-head">
-        <div class="section-title-group">
-          <h2 class="section-title">精选运动场馆</h2>
-          <span class="section-sub">挑选心仪运动空间，查看实时空闲时段</span>
+    <!-- 3. Featured Venues Gallery (3-col grid with real Loading / Error / Empty states) -->
+    <section class="space-y-4" aria-label="精选运动场馆">
+      <div class="flex items-end justify-between gap-4">
+        <div>
+          <h2 class="text-[20px] font-semibold tracking-[-0.015em] text-ink">精选运动场馆</h2>
+          <p class="mt-0.5 text-[13px] text-ink-muted">
+            营业中场馆优先展示，点击直接进入二维时段矩阵选场
+          </p>
         </div>
-        <el-button link type="primary" @click="goSearchVenues()">
-          浏览全部场馆
-          <el-icon><ArrowRight /></el-icon>
-        </el-button>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 text-[13px] font-medium text-brand hover:underline underline-offset-4"
+          @click="goSearchVenues()"
+        >
+          <span>浏览全部场馆</span>
+          <ChevronRight class="h-4 w-4" :stroke-width="1.5" aria-hidden="true" />
+        </button>
       </div>
 
-      <div v-loading="loadingVenues" class="venues-grid-wrap">
-        <el-empty
-          v-if="!loadingVenues && featuredVenues.length === 0"
-          description="暂无已开放的场馆，请稍后再来看看"
+      <!-- Loading Skeleton (6 equal-ratio cards) -->
+      <div v-if="loadingVenues" class="grid grid-cols-3 gap-6">
+        <div
+          v-for="idx in 6"
+          :key="idx"
+          class="overflow-hidden rounded-card border border-border-subtle bg-surface"
+        >
+          <AppSkeleton height="210px" rounded="sm" />
+          <div class="space-y-3 p-4">
+            <AppSkeleton width="65%" height="18px" />
+            <AppSkeleton width="85%" height="14px" />
+            <div class="flex gap-2">
+              <AppSkeleton width="56px" height="22px" />
+              <AppSkeleton width="56px" height="22px" />
+            </div>
+            <AppSkeleton width="100%" height="32px" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Error State with Retry -->
+      <AppErrorState
+        v-else-if="venuesError"
+        variant="card"
+        title="精选场馆加载失败"
+        :description="venuesError"
+        retry-text="重新加载场馆"
+        @retry="loadHomeData"
+      />
+
+      <!-- Empty State -->
+      <AppEmptyState
+        v-else-if="featuredVenues.length === 0"
+        title="暂无可浏览的运动场馆"
+        description="平台场馆陆续接入中，您也可以进入找场馆页刷新查看最新开放列表。"
+      >
+        <template #actions>
+          <AppButton variant="secondary" @click="loadHomeData">刷新列表</AppButton>
+        </template>
+      </AppEmptyState>
+
+      <!-- Real Venue Cards -->
+      <div v-else class="grid grid-cols-3 gap-6">
+        <VenueCard
+          v-for="venue in featuredVenues"
+          :key="venue.venueId"
+          :venue="venue"
         />
-
-        <div v-else class="venues-grid">
-          <article
-            v-for="venue in featuredVenues"
-            :key="venue.venueId"
-            class="svp-surface-card venue-card"
-            role="button"
-            tabindex="0"
-            @click="goToVenueDetail(venue.venueId)"
-            @keydown.enter.prevent="goToVenueDetail(venue.venueId)"
-          >
-            <div class="venue-cover-wrap">
-              <img
-                :src="getVenueCoverImage(venue.sportTypes)"
-                :alt="venue.venueName"
-                class="venue-cover-img"
-              />
-              <span
-                class="cover-status-badge"
-                :class="venue.venueStatus === 'OPEN' ? 'is-open' : 'is-paused'"
-              >
-                <span class="status-dot" />
-                <span>{{ venue.venueStatus === 'OPEN' ? '营业中' : '暂停营业' }}</span>
-              </span>
-              <span class="cover-city-pill">
-                <el-icon><Location /></el-icon>
-                <span>{{ formatLocation(venue) }}</span>
-              </span>
-            </div>
-
-            <div class="venue-card-body">
-              <h3 class="venue-name">{{ venue.venueName }}</h3>
-              <div class="venue-sports-row">
-                <span
-                  v-for="sport in venue.sportTypes.slice(0, 3)"
-                  :key="sport"
-                  class="sport-chip"
-                >
-                  {{ SPORT_TYPE_LABEL_MAP[sport] ?? sport }}
-                </span>
-              </div>
-              <p class="venue-address">{{ venue.address }}</p>
-              <div class="venue-card-foot">
-                <span class="foot-hint">
-                  {{ venue.venueStatus === 'OPEN' ? '支持线上选场预约' : '暂不开放线上预约' }}
-                </span>
-                <span class="foot-cta">
-                  <span>{{ venue.venueStatus === 'OPEN' ? '立即预约' : '查看场馆' }}</span>
-                  <el-icon><ArrowRight /></el-icon>
-                </span>
-              </div>
-            </div>
-          </article>
-        </div>
       </div>
     </section>
 
-    <!-- 4. 快捷服务与合作入驻条 -->
-    <section class="quick-bar-section">
-      <div class="quick-links-grid">
-        <button type="button" class="svp-surface-card quick-entry" @click="router.push({ name: 'bookings' })">
-          <span class="entry-icon"><el-icon><Calendar /></el-icon></span>
-          <span class="entry-text">
-            <strong>我的预约</strong>
-            <span>查看待支付及已确认场次安排</span>
+    <!-- 4. Quiet Service & Portal Entry Strip (3 cols, crisp 1px border, zero bloat) -->
+    <section class="border-t border-border-subtle pt-8" aria-label="快捷服务入口">
+      <div class="grid grid-cols-3 gap-4">
+        <router-link
+          to="/bookings"
+          class="group flex items-center gap-4 rounded-card border border-border-subtle bg-surface p-5 transition-colors duration-120 hover:border-border-strong hover:bg-surface-subtle"
+        >
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-border-subtle bg-surface-subtle text-ink-secondary group-hover:text-brand">
+            <Calendar class="h-5 w-5" :stroke-width="1.5" aria-hidden="true" />
           </span>
-          <el-icon class="entry-arrow"><ArrowRight /></el-icon>
-        </button>
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-semibold text-ink">我的预约</div>
+            <div class="mt-0.5 text-xs text-ink-muted truncate">查看全部待支付与已确认场次</div>
+          </div>
+          <ChevronRight class="h-4 w-4 shrink-0 text-ink-muted group-hover:text-ink" :stroke-width="1.5" aria-hidden="true" />
+        </router-link>
 
-        <button type="button" class="svp-surface-card quick-entry" @click="router.push({ name: 'orders' })">
-          <span class="entry-icon"><el-icon><Tickets /></el-icon></span>
-          <span class="entry-text">
-            <strong>我的订单</strong>
-            <span>管理待支付订单与历史消费账单</span>
+        <router-link
+          to="/orders"
+          class="group flex items-center gap-4 rounded-card border border-border-subtle bg-surface p-5 transition-colors duration-120 hover:border-border-strong hover:bg-surface-subtle"
+        >
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-border-subtle bg-surface-subtle text-ink-secondary group-hover:text-brand">
+            <ReceiptText class="h-5 w-5" :stroke-width="1.5" aria-hidden="true" />
           </span>
-          <el-icon class="entry-arrow"><ArrowRight /></el-icon>
-        </button>
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-semibold text-ink">我的订单</div>
+            <div class="mt-0.5 text-xs text-ink-muted truncate">跟踪支付状态、账单快照与全额退款</div>
+          </div>
+          <ChevronRight class="h-4 w-4 shrink-0 text-ink-muted group-hover:text-ink" :stroke-width="1.5" aria-hidden="true" />
+        </router-link>
 
+        <!-- Dynamic Role / Merchant Onboarding Entry -->
         <button
           v-if="canShowMerchantEntry"
           type="button"
-          class="svp-surface-card quick-entry"
-          @click="merchantDialogVisible = true"
+          class="group flex items-center gap-4 rounded-card border border-border-subtle bg-surface p-5 text-left transition-colors duration-120 hover:border-border-strong hover:bg-surface-subtle"
+          @click="merchantDrawerOpen = true"
         >
-          <span class="entry-icon"><el-icon><Shop /></el-icon></span>
-          <span class="entry-text">
-            <strong>
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-border-subtle bg-surface-subtle text-ink-secondary group-hover:text-brand">
+            <Store class="h-5 w-5" :stroke-width="1.5" aria-hidden="true" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-semibold text-ink truncate">
               {{
                 !myMerchantApplication
                   ? '场馆合作入驻'
                   : myMerchantApplication.merchantStatus === 'PENDING'
-                    ? '入驻审核中'
+                    ? '商家入驻审核中'
                     : myMerchantApplication.merchantStatus === 'REJECTED'
-                      ? '入驻申请已驳回'
+                      ? '入驻申请已驳回（点击重申）'
                       : myMerchantApplication.merchantStatus === 'ACTIVE'
                         ? '已开通商家资格（请重登）'
                         : '商家合作状态'
               }}
-            </strong>
-            <span>拥有运动场馆？申请入驻星动场开启线上经营</span>
-          </span>
-          <el-icon class="entry-arrow"><ArrowRight /></el-icon>
+            </div>
+            <div class="mt-0.5 text-xs text-ink-muted truncate">
+              拥有运动场馆？提交入驻申请即可上线排期与定价
+            </div>
+          </div>
+          <ChevronRight class="h-4 w-4 shrink-0 text-ink-muted group-hover:text-ink" :stroke-width="1.5" aria-hidden="true" />
         </button>
 
         <button
           v-else-if="isMerchant"
           type="button"
-          class="svp-surface-card quick-entry"
-          @click="router.push(useMerchantStore().isDisabled ? '/merchant/appeals' : { name: 'merchant' })"
+          class="group flex items-center gap-4 rounded-card border border-border-subtle bg-surface p-5 text-left transition-colors duration-120 hover:border-border-strong hover:bg-surface-subtle"
+          @click="router.push(merchantStore.isDisabled ? '/merchant/appeals' : { name: 'merchant' })"
         >
-          <span class="entry-icon"><el-icon><Shop /></el-icon></span>
-          <span class="entry-text">
-            <strong>
-              {{ useMerchantStore().isDisabled ? '商家主体已停用（查看与申诉）' : '进入商家工作台' }}
-            </strong>
-            <span>
-              {{
-                useMerchantStore().isDisabled
-                  ? `停用原因：${useMerchantStore().disableReason || '可点击查看详情并提交恢复申诉'}`
-                  : '管理场馆、场地排期、分时价格与商家订单'
-              }}
-            </span>
+          <span
+            :class="[
+              'flex h-10 w-10 shrink-0 items-center justify-center rounded-control border',
+              merchantStore.isDisabled
+                ? 'border-status-danger-border bg-status-danger-bg text-status-danger-text'
+                : 'border-border-subtle bg-surface-subtle text-ink-secondary group-hover:text-brand',
+            ]"
+          >
+            <Store class="h-5 w-5" :stroke-width="1.5" aria-hidden="true" />
           </span>
-          <el-icon class="entry-arrow"><ArrowRight /></el-icon>
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-semibold text-ink truncate">
+              {{ merchantStore.isDisabled ? '商家主体已停用（查看与申诉）' : '进入商家工作台' }}
+            </div>
+            <div class="mt-0.5 text-xs text-ink-muted truncate">
+              {{
+                merchantStore.isDisabled
+                  ? `停用原因：${merchantStore.disableReason || '点击查看详情并提交恢复申诉'}`
+                  : '管理名下场馆、场地排期、分时价格与商家订单'
+              }}
+            </div>
+          </div>
+          <ChevronRight class="h-4 w-4 shrink-0 text-ink-muted group-hover:text-ink" :stroke-width="1.5" aria-hidden="true" />
         </button>
 
         <button
           v-else-if="isAdmin"
           type="button"
-          class="svp-surface-card quick-entry"
+          class="group flex items-center gap-4 rounded-card border border-border-subtle bg-surface p-5 text-left transition-colors duration-120 hover:border-border-strong hover:bg-surface-subtle"
           @click="router.push({ name: 'admin' })"
         >
-          <span class="entry-icon"><el-icon><Setting /></el-icon></span>
-          <span class="entry-text">
-            <strong>进入平台管理后台</strong>
-            <span>商家与场馆审核、账号管控与订单查看</span>
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-border-subtle bg-surface-subtle text-ink-secondary group-hover:text-brand">
+            <ShieldCheck class="h-5 w-5" :stroke-width="1.5" aria-hidden="true" />
           </span>
-          <el-icon class="entry-arrow"><ArrowRight /></el-icon>
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-semibold text-ink">进入平台管理台</div>
+            <div class="mt-0.5 text-xs text-ink-muted truncate">
+              商家与场馆审核、治理申诉仲裁、用户与平台订单监控
+            </div>
+          </div>
+          <ChevronRight class="h-4 w-4 shrink-0 text-ink-muted group-hover:text-ink" :stroke-width="1.5" aria-hidden="true" />
         </button>
       </div>
     </section>
 
+    <!-- Merchant Application Right Drawer -->
     <MerchantApplicationDialog
-      v-model="merchantDialogVisible"
+      v-model="merchantDrawerOpen"
       :application="myMerchantApplication"
       @success="handleMerchantApplicationSuccess"
     />
   </div>
 </template>
-
-<style scoped>
-.home-page {
-  display: flex;
-  flex-direction: column;
-  gap: 32px;
-}
-
-/* ===== Hero ===== */
-.hero-banner {
-  position: relative;
-  overflow: hidden;
-  border-radius: var(--svp-radius-xl);
-  background-color: var(--svp-ink);
-  min-height: 320px;
-  padding: 40px;
-  display: flex;
-  align-items: center;
-  box-shadow: var(--svp-shadow-md);
-}
-
-.hero-bg-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0.48;
-}
-
-.hero-overlay {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    95deg,
-    rgba(18, 21, 20, 0.94) 0%,
-    rgba(18, 21, 20, 0.78) 56%,
-    rgba(18, 21, 20, 0.42) 100%
-  );
-}
-
-.hero-content {
-  position: relative;
-  z-index: 2;
-  max-width: 640px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.hero-kicker {
-  font-size: 13px;
-  font-weight: 500;
-  color: #6ee7b7;
-}
-
-.hero-title {
-  margin: 0;
-  font-size: 32px;
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-  color: var(--svp-text-inverse);
-}
-
-.hero-subtitle {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.65;
-  color: rgba(244, 246, 245, 0.78);
-}
-
-.hero-search-row {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.hero-search-input {
-  flex: 1 1 320px;
-}
-
-.hero-search-btn {
-  height: 40px;
-  padding: 0 24px;
-  font-weight: 600;
-}
-
-.hero-sport-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.hero-sport-pill {
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(18, 21, 20, 0.56);
-  color: var(--svp-text-inverse);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: var(--svp-radius-sm);
-  cursor: pointer;
-  transition:
-    background-color var(--svp-duration-fast) var(--svp-ease),
-    border-color var(--svp-duration-fast) var(--svp-ease);
-}
-
-.hero-sport-pill:hover {
-  background: var(--svp-primary);
-  border-color: var(--svp-primary);
-}
-
-/* ===== Section Header ===== */
-.section-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.section-title-group {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.section-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--svp-ink);
-}
-
-.section-sub {
-  font-size: 13px;
-  color: var(--svp-text-muted);
-}
-
-/* ===== 近期行程 ===== */
-.trip-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 16px;
-}
-
-.trip-card {
-  padding: 16px;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.trip-thumb {
-  width: 72px;
-  height: 52px;
-  border-radius: var(--svp-radius-md);
-  object-fit: cover;
-  flex-shrink: 0;
-}
-
-.trip-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.trip-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.trip-date {
-  font-size: 12px;
-  color: var(--svp-text-muted);
-}
-
-.trip-venue {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--svp-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.trip-court {
-  font-size: 12px;
-  color: var(--svp-text-secondary);
-}
-
-.trip-action-btn {
-  flex-shrink: 0;
-}
-
-/* ===== 精选场馆卡片 ===== */
-.venues-grid-wrap {
-  min-height: 200px;
-}
-
-.venues-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
-}
-
-.venue-card {
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  cursor: pointer;
-  transition:
-    border-color var(--svp-duration-fast) var(--svp-ease),
-    box-shadow var(--svp-duration-fast) var(--svp-ease);
-}
-
-.venue-card:hover,
-.venue-card:focus-visible {
-  outline: none;
-  box-shadow: var(--svp-shadow-md);
-  border-color: var(--svp-border-strong);
-}
-
-.venue-cover-wrap {
-  position: relative;
-  aspect-ratio: 16 / 10;
-  overflow: hidden;
-  background-color: var(--svp-ink);
-}
-
-.venue-cover-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.cover-status-badge {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-radius: var(--svp-radius-sm);
-  font-size: 12px;
-  font-weight: 500;
-  background: rgba(18, 21, 20, 0.84);
-  color: var(--svp-text-inverse);
-}
-
-.cover-status-badge .status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-}
-
-.cover-status-badge.is-open .status-dot {
-  background-color: #34d399;
-}
-
-.cover-status-badge.is-paused .status-dot {
-  background-color: var(--svp-text-muted);
-}
-
-.cover-city-pill {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: var(--svp-radius-sm);
-  background: rgba(18, 21, 20, 0.8);
-  color: var(--svp-text-inverse);
-  font-size: 12px;
-}
-
-.venue-card-body {
-  padding: 16px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex: 1;
-}
-
-.venue-name {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--svp-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.venue-sports-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.sport-chip {
-  font-size: 12px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: var(--svp-radius-xs);
-  background: var(--svp-bg-subtle);
-  color: var(--svp-text-secondary);
-}
-
-.venue-address {
-  margin: 0;
-  font-size: 12px;
-  color: var(--svp-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.venue-card-foot {
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--svp-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-}
-
-.foot-hint {
-  color: var(--svp-text-muted);
-}
-
-.foot-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 600;
-  color: var(--svp-primary);
-}
-
-/* ===== 快捷功能入口 ===== */
-.quick-links-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.quick-entry {
-  border: 1px solid var(--svp-border);
-  padding: 16px 20px;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  text-align: left;
-  font-family: inherit;
-  cursor: pointer;
-  transition:
-    border-color var(--svp-duration-fast) var(--svp-ease),
-    box-shadow var(--svp-duration-fast) var(--svp-ease);
-}
-
-.quick-entry:hover {
-  border-color: var(--svp-border-strong);
-  box-shadow: var(--svp-shadow-sm);
-}
-
-.entry-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--svp-radius-md);
-  background: var(--svp-bg-subtle);
-  color: var(--svp-text-secondary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  flex-shrink: 0;
-}
-
-.entry-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.entry-text strong {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--svp-ink);
-}
-
-.entry-text span {
-  font-size: 12px;
-  color: var(--svp-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.entry-arrow {
-  color: var(--svp-text-muted);
-}
-
-@media (max-width: 1024px) {
-  .venues-grid,
-  .quick-links-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 680px) {
-  .hero-banner {
-    padding: 28px 24px;
-  }
-
-  .hero-title {
-    font-size: 24px;
-  }
-
-  .venues-grid,
-  .quick-links-grid {
-    grid-template-columns: 1fr;
-  }
-}
-</style>

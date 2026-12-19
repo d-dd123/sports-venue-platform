@@ -1,8 +1,33 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
-import { Check, Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue';
+import {
+  CalendarClock,
+  Check,
+  Copy,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+} from 'lucide-vue-next';
 import { scheduleApi } from '@/api/schedule';
+import {
+  AppButton,
+  AppConfirmModal,
+  AppDataTable,
+  AppDatePicker,
+  AppEmptyState,
+  AppErrorState,
+  AppInlineAlert,
+  AppInput,
+  AppModal,
+  AppSelect,
+  AppSkeleton,
+  StatusBadge,
+  type DataTableColumn,
+  type SelectOption,
+} from '@/components/ui';
+import { useAppToast, usePortalTheme } from '@/domain/portalTheme';
 import { isApiRequestError } from '@/types/api';
 import {
   HOURLY_CLOSE_OPTIONS,
@@ -13,6 +38,7 @@ import {
   type SpecialDateRuleItem,
 } from '@/types/schedule';
 import type { VenueSummary } from '@/types/venue';
+import { getVenueNowParts } from '@/utils/venueBookingView';
 
 interface EditableWeekdayRow {
   weekday: number;
@@ -31,20 +57,53 @@ const props = withDefaults(
   },
 );
 
+const emit = defineEmits<{
+  (e: 'updated'): void;
+}>();
+
+const toast = useAppToast();
+const injectedPortal = usePortalTheme();
+
+const effectivePortal = computed(() =>
+  injectedPortal.value === 'merchant' || injectedPortal.value === 'admin'
+    ? injectedPortal.value
+    : props.readonly
+      ? 'admin'
+      : 'merchant',
+);
+
+const isForcedOffline = computed(() => props.venue.venueStatus === 'FORCED_OFFLINE');
+const canWrite = computed(() => !props.readonly && !isForcedOffline.value);
+
+// Venue timezone today (Fixes D-04: never rely on browser local timezone)
+const venueToday = computed(
+  () => getVenueNowParts(props.venue.zoneId || 'Asia/Shanghai').dateStr,
+);
+
+// Weekly schedules state (Fixes D-07: explicit load error protection)
 const loadingSchedules = ref(false);
+const schedulesLoaded = ref(false);
+const schedulesError = ref('');
 const savingSchedules = ref(false);
 const hasConfiguredWeekly = ref(false);
-const weeklyRows = ref<EditableWeekdayRow[]>(createDefaultWeeklyRows());
+const weeklyRows = ref<EditableWeekdayRow[]>([]);
+const savedSnapshot = ref('');
 
+// Special dates state
 const loadingSpecialDates = ref(false);
+const specialDatesError = ref('');
 const specialDates = ref<SpecialDateRuleItem[]>([]);
-const deletingDate = ref<string | null>(null);
 
-const specialDialogVisible = ref(false);
+// Special date modal state
+const specialModalOpen = ref(false);
 const specialSubmitting = ref(false);
 const specialEditingMode = ref(false);
 const specialError = ref('');
-const specialFormRef = ref<FormInstance>();
+const specialFieldErrors = reactive<{ businessDate: string; time: string; remark: string }>({
+  businessDate: '',
+  time: '',
+  remark: '',
+});
 const specialForm = reactive<{
   businessDate: string;
   isOpen: boolean;
@@ -59,13 +118,28 @@ const specialForm = reactive<{
   remark: '',
 });
 
-const specialRules: FormRules<typeof specialForm> = {
-  businessDate: [{ required: true, message: '请选择日期', trigger: 'change' }],
-  remark: [{ max: 120, message: '说明长度不能超过 120 个字符', trigger: 'blur' }],
-};
+// Delete special date confirm modal
+const deleteConfirmOpen = ref(false);
+const pendingDeleteSpecial = ref<SpecialDateRuleItem | null>(null);
+const deletingDate = ref<string | null>(null);
 
-const isForcedOffline = computed(() => props.venue.venueStatus === 'FORCED_OFFLINE');
-const canWrite = computed(() => !props.readonly && !isForcedOffline.value);
+const openTimeOptions: SelectOption<string>[] = HOURLY_OPEN_OPTIONS.map((t) => ({
+  label: t,
+  value: t,
+}));
+
+const specialColumns = computed<DataTableColumn[]>(() => {
+  const cols: DataTableColumn[] = [
+    { key: 'businessDate', label: '适用日期', width: '190px', numeric: true },
+    { key: 'status', label: '当天状态', width: '130px' },
+    { key: 'hours', label: '营业时段', width: '175px', numeric: true },
+    { key: 'remark', label: '备注说明', minWidth: '220px' },
+  ];
+  if (!props.readonly) {
+    cols.push({ key: 'actions', label: '操作', width: '132px', align: 'right' });
+  }
+  return cols;
+});
 
 function createDefaultWeeklyRows(): EditableWeekdayRow[] {
   return Array.from({ length: 7 }, (_, index) => ({
@@ -76,22 +150,48 @@ function createDefaultWeeklyRows(): EditableWeekdayRow[] {
   }));
 }
 
-function getCloseOptions(openTime: string): string[] {
-  return HOURLY_CLOSE_OPTIONS.filter((t) => t > openTime);
+function serializeRows(rows: EditableWeekdayRow[]): string {
+  return JSON.stringify(
+    rows.map((r) => ({
+      w: r.weekday,
+      o: r.isOpen,
+      s: r.isOpen ? r.openTime : '',
+      e: r.isOpen ? r.closeTime : '',
+    })),
+  );
 }
 
-function handleRowOpenTimeChange(row: EditableWeekdayRow): void {
+const hasUnsavedChanges = computed(
+  () =>
+    canWrite.value &&
+    schedulesLoaded.value &&
+    !schedulesError.value &&
+    weeklyRows.value.length === 7 &&
+    serializeRows(weeklyRows.value) !== savedSnapshot.value,
+);
+
+function getCloseOptions(openTime: string): SelectOption<string>[] {
+  return HOURLY_CLOSE_OPTIONS.filter((t) => t > openTime).map((t) => ({
+    label: t,
+    value: t,
+  }));
+}
+
+function handleRowOpenTimeChange(row: EditableWeekdayRow, nextOpen: string): void {
+  row.openTime = nextOpen;
   if (row.closeTime <= row.openTime) {
-    const nextClose = getCloseOptions(row.openTime)[0];
+    const nextClose = HOURLY_CLOSE_OPTIONS.find((t) => t > row.openTime);
     if (nextClose) {
       row.closeTime = nextClose;
     }
   }
 }
 
-function handleSpecialOpenTimeChange(): void {
+function handleSpecialOpenTimeChange(nextOpen: string): void {
+  specialForm.openTime = nextOpen;
+  specialFieldErrors.time = '';
   if (specialForm.closeTime <= specialForm.openTime) {
-    const nextClose = getCloseOptions(specialForm.openTime)[0];
+    const nextClose = HOURLY_CLOSE_OPTIONS.find((t) => t > specialForm.openTime);
     if (nextClose) {
       specialForm.closeTime = nextClose;
     }
@@ -100,22 +200,80 @@ function handleSpecialOpenTimeChange(): void {
 
 function applyMondayToAll(): void {
   const monday = weeklyRows.value[0];
-  if (!monday) {
-    return;
-  }
+  if (!monday || !canWrite.value) return;
   weeklyRows.value = weeklyRows.value.map((row) => ({
     ...row,
     isOpen: monday.isOpen,
     openTime: monday.openTime,
     closeTime: monday.closeTime,
   }));
-  ElMessage.info('已将周一营业时段复制到全周，请点击「保存整周排期」生效');
+  toast.info('已将周一时段复制到全周，请点击「保存整周排期」生效');
 }
 
-function disablePastDates(time: Date): boolean {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return time.getTime() < today.getTime();
+function applyMondayToWeekdays(): void {
+  const monday = weeklyRows.value[0];
+  if (!monday || !canWrite.value) return;
+  weeklyRows.value = weeklyRows.value.map((row) =>
+    row.weekday <= 5
+      ? {
+          ...row,
+          isOpen: monday.isOpen,
+          openTime: monday.openTime,
+          closeTime: monday.closeTime,
+        }
+      : row,
+  );
+  toast.info('已将周一时段复制到工作日（周一至周五）');
+}
+
+function applySaturdayToWeekend(): void {
+  const saturday = weeklyRows.value[5];
+  if (!saturday || !canWrite.value) return;
+  weeklyRows.value = weeklyRows.value.map((row) =>
+    row.weekday >= 6
+      ? {
+          ...row,
+          isOpen: saturday.isOpen,
+          openTime: saturday.openTime,
+          closeTime: saturday.closeTime,
+        }
+      : row,
+  );
+  toast.info('已将周六时段同步至周日');
+}
+
+function discardChanges(): void {
+  if (!savedSnapshot.value) return;
+  try {
+    const parsed = JSON.parse(savedSnapshot.value) as Array<{
+      w: number;
+      o: boolean;
+      s: string;
+      e: string;
+    }>;
+    weeklyRows.value = parsed.map((item) => ({
+      weekday: item.w,
+      isOpen: item.o,
+      openTime: item.s || '09:00',
+      closeTime: item.e || '22:00',
+    }));
+  } catch {
+    void fetchSchedules();
+  }
+}
+
+function parseHour(hhmm: string): number {
+  const parsed = Number.parseInt(hhmm.slice(0, 2), 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function barStyle(row: EditableWeekdayRow): { left: string; width: string } {
+  const start = Math.max(0, Math.min(23, parseHour(row.openTime)));
+  const end = Math.max(start, Math.min(24, parseHour(row.closeTime)));
+  return {
+    left: `${(start / 24) * 100}%`,
+    width: `${((end - start) / 24) * 100}%`,
+  };
 }
 
 function formatDateWeekday(dateStr: string): string {
@@ -139,12 +297,7 @@ function mapServerSchedulesToRows(items: ScheduleRuleItem[]): EditableWeekdayRow
     const weekday = index + 1;
     const found = byWeekday.get(weekday);
     if (!found) {
-      return {
-        weekday,
-        isOpen: true,
-        openTime: '09:00',
-        closeTime: '22:00',
-      };
+      return { weekday, isOpen: true, openTime: '09:00', closeTime: '22:00' };
     }
     return {
       weekday,
@@ -157,24 +310,34 @@ function mapServerSchedulesToRows(items: ScheduleRuleItem[]): EditableWeekdayRow
 
 async function fetchSchedules(): Promise<void> {
   loadingSchedules.value = true;
+  schedulesError.value = '';
   try {
     const list = await scheduleApi.listVenueSchedules(props.venue.venueId);
     hasConfiguredWeekly.value = list.length === 7;
-    weeklyRows.value = list.length > 0 ? mapServerSchedulesToRows(list) : createDefaultWeeklyRows();
+    const rows = list.length > 0 ? mapServerSchedulesToRows(list) : createDefaultWeeklyRows();
+    weeklyRows.value = rows;
+    savedSnapshot.value = serializeRows(rows);
+    schedulesLoaded.value = true;
   } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '加载常规营业排期失败');
+    // D-07 fix: NEVER fall back to default 09:00-22:00 template on load error
+    schedulesLoaded.value = false;
+    weeklyRows.value = [];
+    savedSnapshot.value = '';
+    schedulesError.value = isApiRequestError(error)
+      ? error.message
+      : '无法加载常规营业排期，为防止误覆盖线上配置已禁用保存，请重试。';
   } finally {
     loadingSchedules.value = false;
   }
 }
 
 async function saveWeeklySchedules(): Promise<void> {
-  if (!canWrite.value || savingSchedules.value) {
+  if (!canWrite.value || savingSchedules.value || !schedulesLoaded.value || schedulesError.value) {
     return;
   }
   for (const row of weeklyRows.value) {
     if (row.isOpen && (!row.openTime || !row.closeTime || row.openTime >= row.closeTime)) {
-      ElMessage.warning(`${WEEKDAY_LABEL_MAP[row.weekday]} 的结束时间必须晚于开始时间`);
+      toast.warning(`${WEEKDAY_LABEL_MAP[row.weekday]} 的结束时间必须晚于开始时间`);
       return;
     }
   }
@@ -190,10 +353,13 @@ async function saveWeeklySchedules(): Promise<void> {
       })),
     });
     hasConfiguredWeekly.value = true;
-    weeklyRows.value = mapServerSchedulesToRows(saved);
-    ElMessage.success('整周常规营业排期已保存');
+    const rows = mapServerSchedulesToRows(saved);
+    weeklyRows.value = rows;
+    savedSnapshot.value = serializeRows(rows);
+    toast.success('整周常规营业排期已保存');
+    emit('updated');
   } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '保存营业排期失败');
+    toast.error(isApiRequestError(error) ? error.message : '保存常规营业排期失败');
   } finally {
     savingSchedules.value = false;
   }
@@ -201,59 +367,70 @@ async function saveWeeklySchedules(): Promise<void> {
 
 async function fetchSpecialDates(): Promise<void> {
   loadingSpecialDates.value = true;
+  specialDatesError.value = '';
   try {
     specialDates.value = await scheduleApi.listVenueSpecialDates(props.venue.venueId);
   } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '加载特殊日期规则失败');
+    specialDatesError.value = isApiRequestError(error)
+      ? error.message
+      : '加载特殊日期规则失败，请重试';
   } finally {
     loadingSpecialDates.value = false;
   }
 }
 
-function openCreateSpecialDialog(): void {
-  if (!canWrite.value) {
-    return;
-  }
-  specialEditingMode.value = false;
+function clearSpecialErrors(): void {
   specialError.value = '';
+  specialFieldErrors.businessDate = '';
+  specialFieldErrors.time = '';
+  specialFieldErrors.remark = '';
+}
+
+function openCreateSpecialModal(): void {
+  if (!canWrite.value) return;
+  clearSpecialErrors();
+  specialEditingMode.value = false;
   specialForm.businessDate = '';
   specialForm.isOpen = false;
   specialForm.openTime = '09:00';
   specialForm.closeTime = '22:00';
   specialForm.remark = '';
-  specialDialogVisible.value = true;
-  specialFormRef.value?.clearValidate();
+  specialModalOpen.value = true;
 }
 
-function openEditSpecialDialog(row: SpecialDateRuleItem): void {
-  if (!canWrite.value) {
-    return;
-  }
+function openEditSpecialModal(row: SpecialDateRuleItem): void {
+  if (!canWrite.value) return;
+  clearSpecialErrors();
   specialEditingMode.value = true;
-  specialError.value = '';
   specialForm.businessDate = row.businessDate;
   specialForm.isOpen = row.isOpen;
   specialForm.openTime = row.openTime || '09:00';
   specialForm.closeTime = row.closeTime || '22:00';
   specialForm.remark = row.remark || '';
-  specialDialogVisible.value = true;
-  specialFormRef.value?.clearValidate();
+  specialModalOpen.value = true;
 }
 
 async function submitSpecialDate(): Promise<void> {
-  if (specialSubmitting.value || !specialFormRef.value || !canWrite.value) {
+  if (specialSubmitting.value || !canWrite.value) return;
+  clearSpecialErrors();
+
+  if (!specialForm.businessDate) {
+    specialFieldErrors.businessDate = '请选择适用日期';
     return;
   }
-  specialError.value = '';
-  const valid = await specialFormRef.value.validate().catch(() => false);
-  if (!valid) {
+  if (!specialEditingMode.value && specialForm.businessDate < venueToday.value) {
+    specialFieldErrors.businessDate = `日期不可早于场馆当前日期（${venueToday.value}）`;
     return;
   }
   if (
     specialForm.isOpen &&
     (!specialForm.openTime || !specialForm.closeTime || specialForm.openTime >= specialForm.closeTime)
   ) {
-    specialError.value = '营业结束时间必须晚于开始时间';
+    specialFieldErrors.time = '营业结束时间必须晚于开始时间';
+    return;
+  }
+  if (specialForm.remark.trim().length > 120) {
+    specialFieldErrors.remark = '备注说明长度不能超过 120 个字符';
     return;
   }
 
@@ -265,9 +442,10 @@ async function submitSpecialDate(): Promise<void> {
       closeTime: specialForm.isOpen ? specialForm.closeTime : undefined,
       remark: specialForm.remark.trim(),
     });
-    ElMessage.success('特殊日期规则已保存');
-    specialDialogVisible.value = false;
+    toast.success('特殊日期规则已保存');
+    specialModalOpen.value = false;
     await fetchSpecialDates();
+    emit('updated');
   } catch (error) {
     specialError.value = isApiRequestError(error) ? error.message : '保存特殊日期规则失败';
   } finally {
@@ -275,31 +453,25 @@ async function submitSpecialDate(): Promise<void> {
   }
 }
 
-async function handleDeleteSpecialDate(row: SpecialDateRuleItem): Promise<void> {
-  if (!canWrite.value) {
-    return;
-  }
-  try {
-    await ElMessageBox.confirm(
-      `确认删除 ${row.businessDate} 的特殊营业规则吗？删除后该日期将恢复按常规星期排期生效。`,
-      '确认删除',
-      {
-        confirmButtonText: '确认删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-      },
-    );
-  } catch {
-    return;
-  }
+function requestDeleteSpecialDate(row: SpecialDateRuleItem): void {
+  if (!canWrite.value) return;
+  pendingDeleteSpecial.value = row;
+  deleteConfirmOpen.value = true;
+}
 
-  deletingDate.value = row.businessDate;
+async function confirmDeleteSpecialDate(): Promise<void> {
+  if (!canWrite.value || !pendingDeleteSpecial.value || deletingDate.value) return;
+  const target = pendingDeleteSpecial.value;
+  deletingDate.value = target.businessDate;
   try {
-    await scheduleApi.deleteSpecialDateRule(props.venue.venueId, row.businessDate);
-    ElMessage.success('已删除该特殊日期规则');
+    await scheduleApi.deleteSpecialDateRule(props.venue.venueId, target.businessDate);
+    deleteConfirmOpen.value = false;
+    pendingDeleteSpecial.value = null;
+    toast.success(`已删除 ${target.businessDate} 的特殊日期规则`);
     await fetchSpecialDates();
+    emit('updated');
   } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '删除特殊日期规则失败');
+    toast.error(isApiRequestError(error) ? error.message : '删除特殊日期规则失败');
   } finally {
     deletingDate.value = null;
   }
@@ -319,445 +491,551 @@ watch(
 onMounted(() => {
   void refreshAll();
 });
+
+defineExpose({
+  hasUnsavedChanges,
+  discardChanges,
+});
 </script>
 
 <template>
-  <div class="schedule-panel-wrap">
-    <section class="svp-surface-card schedule-section">
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">常规星期营业排期</h2>
-          <p class="section-subtitle">
-            按整点小时配置营业时段，当前场馆时区：
-            <span class="mono-text">{{ venue.zoneId }}</span>
+  <div class="ui-v2 bg-transparent space-y-5" :data-portal="effectivePortal">
+    <!-- Section 1: Weekly Recurring Schedule -->
+    <section class="rounded-card border border-border-subtle bg-surface">
+      <div
+        class="flex items-center justify-between gap-4 border-b border-border-subtle px-5 py-4 rounded-t-card"
+      >
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h2 class="text-[15px] font-semibold text-ink">常规星期营业排期</h2>
+            <span
+              class="rounded-badge border border-border-subtle bg-surface-subtle px-2 py-0.5 text-[11px] text-ink-secondary font-mono-code"
+            >
+              {{ venue.zoneId }}
+            </span>
+            <StatusBadge
+              v-if="hasUnsavedChanges"
+              label="有未保存修改"
+              tone="warning"
+              compact
+            />
+          </div>
+          <p class="mt-0.5 text-xs text-ink-muted">
+            按整点小时配置周一至周日常规营业窗口（最晚至 23:00），支持一键同步工作日与全周
           </p>
         </div>
 
-        <div class="section-actions">
-          <el-button :loading="loadingSchedules" :icon="Refresh" @click="fetchSchedules">
+        <div class="flex items-center gap-2 shrink-0">
+          <AppButton
+            variant="ghost"
+            size="sm"
+            :loading="loadingSchedules"
+            @click="fetchSchedules"
+          >
+            <template #icon>
+              <RefreshCw class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+            </template>
             刷新
-          </el-button>
+          </AppButton>
+
           <template v-if="!readonly">
-            <el-button :disabled="!canWrite" @click="applyMondayToAll">
-              周一配置同步全周
-            </el-button>
-            <el-button
-              type="primary"
-              :icon="Check"
+            <AppButton
+              v-if="hasUnsavedChanges"
+              variant="ghost"
+              size="sm"
+              :disabled="savingSchedules"
+              @click="discardChanges"
+            >
+              <template #icon>
+                <RotateCcw class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+              </template>
+              还原
+            </AppButton>
+            <AppButton
+              variant="secondary"
+              size="sm"
+              :disabled="!canWrite || !schedulesLoaded || Boolean(schedulesError)"
+              @click="applyMondayToWeekdays"
+            >
+              周一同步工作日
+            </AppButton>
+            <AppButton
+              variant="secondary"
+              size="sm"
+              :disabled="!canWrite || !schedulesLoaded || Boolean(schedulesError)"
+              @click="applySaturdayToWeekend"
+            >
+              周六同步周末
+            </AppButton>
+            <AppButton
+              variant="secondary"
+              size="sm"
+              :disabled="!canWrite || !schedulesLoaded || Boolean(schedulesError)"
+              @click="applyMondayToAll"
+            >
+              <template #icon>
+                <Copy class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+              </template>
+              周一同步全周
+            </AppButton>
+            <AppButton
+              variant="primary"
+              size="sm"
               :loading="savingSchedules"
-              :disabled="!canWrite"
+              :disabled="!canWrite || !schedulesLoaded || Boolean(schedulesError)"
               @click="saveWeeklySchedules"
             >
+              <template #icon>
+                <Check class="h-3.5 w-3.5" :stroke-width="1.75" aria-hidden="true" />
+              </template>
               保存整周排期
-            </el-button>
+            </AppButton>
           </template>
         </div>
       </div>
 
-      <el-alert
-        v-if="!loadingSchedules && !hasConfiguredWeekly"
-        type="warning"
-        :closable="false"
-        show-icon
-        :title="
-          readonly
-            ? '该场馆尚未保存常规营业排期（以下为默认预览模板，未实际入库）'
-            : '该场馆尚未保存常规营业排期，请确认下方各天营业时段后点击「保存整周排期」'
-        "
-      />
+      <!-- Load Error Gate (D-07 Protection) -->
+      <div v-if="schedulesError" class="p-5">
+        <AppErrorState
+          title="加载常规营业排期失败"
+          :description="schedulesError"
+          @retry="fetchSchedules"
+        />
+      </div>
 
-      <div v-loading="loadingSchedules" class="weekly-grid">
+      <!-- Loading Skeleton -->
+      <div v-else-if="loadingSchedules && !schedulesLoaded" class="p-5 space-y-2.5">
         <div
-          v-for="row in weeklyRows"
-          :key="row.weekday"
-          class="weekday-row"
-          :class="{ 'is-rest': !row.isOpen }"
+          v-for="idx in 7"
+          :key="idx"
+          class="flex items-center gap-4 rounded-control border border-border-subtle px-4 py-3"
         >
-          <div class="weekday-label">{{ WEEKDAY_LABEL_MAP[row.weekday] }}</div>
-
-          <div class="weekday-status">
-            <el-switch
-              v-if="canWrite"
-              v-model="row.isOpen"
-              active-text="营业"
-              inactive-text="休息"
-            />
-            <el-tag v-else size="small" :type="row.isOpen ? 'success' : 'info'" effect="light">
-              {{ row.isOpen ? '营业' : '休息' }}
-            </el-tag>
-          </div>
-
-          <div class="weekday-times">
-            <template v-if="row.isOpen">
-              <template v-if="canWrite">
-                <el-select
-                  v-model="row.openTime"
-                  style="width: 108px"
-                  @change="handleRowOpenTimeChange(row)"
-                >
-                  <el-option
-                    v-for="opt in HOURLY_OPEN_OPTIONS"
-                    :key="opt"
-                    :label="opt"
-                    :value="opt"
-                  />
-                </el-select>
-                <span class="time-sep">至</span>
-                <el-select v-model="row.closeTime" style="width: 108px">
-                  <el-option
-                    v-for="opt in getCloseOptions(row.openTime)"
-                    :key="opt"
-                    :label="opt"
-                    :value="opt"
-                  />
-                </el-select>
-              </template>
-              <span v-else class="readonly-time mono-text">
-                {{ row.openTime }} - {{ row.closeTime }}
-              </span>
-            </template>
-            <span v-else class="rest-text">当日休息，不开放预约</span>
-          </div>
-
-          <div class="weekday-slots">
-            <span v-if="row.isOpen" class="slots-badge">
-              {{ calculateHourlySlots(row.openTime, row.closeTime) }} 个时段
-            </span>
-          </div>
+          <AppSkeleton width="56px" height="16px" />
+          <AppSkeleton width="104px" height="28px" />
+          <AppSkeleton width="220px" height="28px" />
+          <AppSkeleton class="flex-1" height="12px" />
+          <AppSkeleton width="64px" height="16px" />
         </div>
       </div>
+
+      <!-- Weekly Schedule Table -->
+      <template v-else>
+        <div v-if="!hasConfiguredWeekly" class="px-5 pt-4">
+          <AppInlineAlert
+            tone="warning"
+            compact
+            :description="
+              readonly
+                ? '该场馆尚未保存常规营业排期（以下为系统默认参考预览，未实际入库）。'
+                : '该场馆尚未保存常规营业排期，请确认下方各天营业时段后点击「保存整周排期」使其生效。'
+            "
+          />
+        </div>
+
+        <div class="divide-y divide-border-subtle">
+          <div
+            v-for="row in weeklyRows"
+            :key="row.weekday"
+            :class="[
+              'grid grid-cols-[92px_132px_268px_minmax(180px,1fr)_88px] items-center gap-4 px-5 py-3 transition-colors',
+              row.isOpen ? 'bg-surface hover:bg-surface-hover/50' : 'bg-surface-subtle/80',
+            ]"
+          >
+            <!-- Weekday label -->
+            <div class="flex items-center gap-2">
+              <span class="text-[13px] font-semibold text-ink">
+                {{ WEEKDAY_LABEL_MAP[row.weekday] }}
+              </span>
+              <span
+                v-if="row.weekday >= 6"
+                class="rounded px-1.5 py-0.5 text-[10px] font-medium bg-surface-muted text-ink-muted"
+              >
+                周末
+              </span>
+            </div>
+
+            <!-- Open/Rest toggle -->
+            <div>
+              <div
+                v-if="canWrite"
+                class="inline-flex rounded-control border border-border-default bg-surface-subtle p-0.5"
+                role="group"
+                :aria-label="`${WEEKDAY_LABEL_MAP[row.weekday]}营业状态`"
+              >
+                <button
+                  type="button"
+                  :aria-pressed="row.isOpen"
+                  :class="[
+                    'h-6 rounded-[4px] px-2.5 text-xs font-medium transition-colors',
+                    row.isOpen
+                      ? 'bg-surface text-brand shadow-xs font-semibold'
+                      : 'text-ink-muted hover:text-ink',
+                  ]"
+                  @click="row.isOpen = true"
+                >
+                  营业
+                </button>
+                <button
+                  type="button"
+                  :aria-pressed="!row.isOpen"
+                  :class="[
+                    'h-6 rounded-[4px] px-2.5 text-xs font-medium transition-colors',
+                    !row.isOpen
+                      ? 'bg-surface text-ink shadow-xs font-semibold'
+                      : 'text-ink-muted hover:text-ink',
+                  ]"
+                  @click="row.isOpen = false"
+                >
+                  休息
+                </button>
+              </div>
+              <StatusBadge
+                v-else
+                :label="row.isOpen ? '营业' : '休息'"
+                :tone="row.isOpen ? 'success' : 'neutral'"
+                compact
+              />
+            </div>
+
+            <!-- Time range controls -->
+            <div class="flex items-center gap-2">
+              <template v-if="row.isOpen">
+                <template v-if="canWrite">
+                  <div class="w-[108px]">
+                    <AppSelect
+                      :model-value="row.openTime"
+                      :options="openTimeOptions"
+                      size="sm"
+                      @update:model-value="(val) => handleRowOpenTimeChange(row, String(val))"
+                    />
+                  </div>
+                  <span class="text-xs text-ink-muted">至</span>
+                  <div class="w-[108px]">
+                    <AppSelect
+                      :model-value="row.closeTime"
+                      :options="getCloseOptions(row.openTime)"
+                      size="sm"
+                      @update:model-value="(val) => { row.closeTime = String(val); }"
+                    />
+                  </div>
+                </template>
+                <span v-else class="text-[13px] font-medium text-ink num-tabular">
+                  {{ row.openTime }} – {{ row.closeTime }}
+                </span>
+              </template>
+              <span v-else class="text-xs text-ink-muted">当日休息，不开放预约</span>
+            </div>
+
+            <!-- 24h mini visual timeline strip -->
+            <div class="flex flex-col gap-1">
+              <div
+                class="relative h-3 w-full rounded-full bg-surface-muted overflow-hidden border border-border-subtle"
+              >
+                <div
+                  v-if="row.isOpen"
+                  class="absolute top-0 bottom-0 rounded-full bg-brand-soft border border-brand-border"
+                  :style="barStyle(row)"
+                />
+              </div>
+              <div
+                v-if="row.weekday === 1"
+                class="flex justify-between text-[10px] text-ink-disabled num-tabular leading-none"
+              >
+                <span>00:00</span>
+                <span>06:00</span>
+                <span>12:00</span>
+                <span>18:00</span>
+                <span>24:00</span>
+              </div>
+            </div>
+
+            <!-- Hourly slot count -->
+            <div class="text-right">
+              <span
+                v-if="row.isOpen"
+                class="inline-flex items-center rounded-badge bg-surface-muted px-2 py-0.5 text-xs font-medium text-ink-secondary num-tabular"
+              >
+                {{ calculateHourlySlots(row.openTime, row.closeTime) }} 时段
+              </span>
+              <span v-else class="text-xs text-ink-disabled">—</span>
+            </div>
+          </div>
+        </div>
+      </template>
     </section>
 
-    <section class="svp-surface-card schedule-section">
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">特殊日期规则</h2>
-          <p class="section-subtitle">
-            针对节假日延长营业或临时闭馆单独覆盖生效，优先级高于常规星期排期
+    <!-- Section 2: Special Date Overrides -->
+    <section class="rounded-card border border-border-subtle bg-surface overflow-hidden">
+      <div
+        class="flex items-center justify-between gap-4 border-b border-border-subtle px-5 py-4"
+      >
+        <div class="min-w-0">
+          <h2 class="text-[15px] font-semibold text-ink">特殊日期覆盖规则</h2>
+          <p class="mt-0.5 text-xs text-ink-muted">
+            针对节假日延长营业或临时闭馆单独生效，优先级高于常规星期排期（按场馆时区 {{ venue.zoneId }} 校验日期）
           </p>
         </div>
 
-        <div class="section-actions">
-          <el-button :loading="loadingSpecialDates" :icon="Refresh" @click="fetchSpecialDates">
-            刷新
-          </el-button>
-          <el-button
-            v-if="!readonly"
-            type="primary"
-            :icon="Plus"
-            :disabled="!canWrite"
-            @click="openCreateSpecialDialog"
+        <div class="flex items-center gap-2 shrink-0">
+          <AppButton
+            variant="ghost"
+            size="sm"
+            :loading="loadingSpecialDates"
+            @click="fetchSpecialDates"
           >
+            <template #icon>
+              <RefreshCw class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+            </template>
+            刷新
+          </AppButton>
+          <AppButton
+            v-if="!readonly"
+            variant="primary"
+            size="sm"
+            :disabled="!canWrite"
+            @click="openCreateSpecialModal"
+          >
+            <template #icon>
+              <Plus class="h-3.5 w-3.5" :stroke-width="1.75" aria-hidden="true" />
+            </template>
             新增特殊日期
-          </el-button>
+          </AppButton>
         </div>
       </div>
 
-      <el-table v-loading="loadingSpecialDates" :data="specialDates" stripe style="width: 100%">
-        <el-table-column label="日期" width="175">
-          <template #default="{ row }">
-            <div class="date-cell">
-              <span class="mono-text">{{ row.businessDate }}</span>
-              <span class="date-weekday">{{ formatDateWeekday(row.businessDate) }}</span>
+      <div class="p-0">
+        <AppDataTable
+          :columns="specialColumns"
+          :rows="specialDates"
+          :loading="loadingSpecialDates"
+          :error="specialDatesError"
+          row-key="specialRuleId"
+          min-table-width="720px"
+          @retry="fetchSpecialDates"
+        >
+          <template #cell-businessDate="{ row }">
+            <div class="flex items-center gap-2">
+              <span class="font-medium text-ink num-tabular">
+                {{ (row as SpecialDateRuleItem).businessDate }}
+              </span>
+              <span class="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-ink-muted">
+                {{ formatDateWeekday((row as SpecialDateRuleItem).businessDate) }}
+              </span>
             </div>
           </template>
-        </el-table-column>
 
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.isOpen ? 'success' : 'danger'" effect="light">
-              {{ row.isOpen ? '特殊营业' : '临时闭馆' }}
-            </el-tag>
+          <template #cell-status="{ row }">
+            <StatusBadge
+              :label="(row as SpecialDateRuleItem).isOpen ? '特殊营业' : '临时闭馆'"
+              :tone="(row as SpecialDateRuleItem).isOpen ? 'success' : 'danger'"
+              compact
+            />
           </template>
-        </el-table-column>
 
-        <el-table-column label="营业时段" width="160">
-          <template #default="{ row }">
-            <span v-if="row.isOpen" class="mono-text">
-              {{ row.openTime }} - {{ row.closeTime }}
+          <template #cell-hours="{ row }">
+            <span
+              v-if="(row as SpecialDateRuleItem).isOpen"
+              class="text-ink num-tabular font-medium"
+            >
+              {{ (row as SpecialDateRuleItem).openTime }} – {{ (row as SpecialDateRuleItem).closeTime }}
+              <span class="ml-1 text-xs font-normal text-ink-muted">
+                ({{
+                  calculateHourlySlots(
+                    (row as SpecialDateRuleItem).openTime,
+                    (row as SpecialDateRuleItem).closeTime,
+                  )
+                }}h)
+              </span>
             </span>
-            <span v-else class="rest-text">全天闭馆</span>
+            <span v-else class="text-xs text-ink-muted">全天闭馆</span>
           </template>
-        </el-table-column>
 
-        <el-table-column label="说明" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span>{{ row.remark || '-' }}</span>
+          <template #cell-remark="{ row }">
+            <span class="text-ink-secondary">
+              {{ (row as SpecialDateRuleItem).remark || '—' }}
+            </span>
           </template>
-        </el-table-column>
 
-        <el-table-column v-if="!readonly" label="操作" width="130" align="right">
-          <template #default="{ row }">
-            <div class="row-actions">
-              <el-button
-                link
-                type="primary"
-                :icon="Edit"
+          <template #cell-actions="{ row }">
+            <div class="flex items-center justify-end gap-1">
+              <AppButton
+                variant="ghost"
+                size="sm"
                 :disabled="!canWrite"
-                @click="openEditSpecialDialog(row as SpecialDateRuleItem)"
+                @click="openEditSpecialModal(row as SpecialDateRuleItem)"
               >
+                <template #icon>
+                  <Pencil class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+                </template>
                 编辑
-              </el-button>
-              <el-button
-                link
-                type="danger"
-                :icon="Delete"
+              </AppButton>
+              <AppButton
+                variant="ghost"
+                size="sm"
                 :disabled="!canWrite"
-                :loading="deletingDate === row.businessDate"
-                @click="handleDeleteSpecialDate(row as SpecialDateRuleItem)"
+                :loading="deletingDate === (row as SpecialDateRuleItem).businessDate"
+                @click="requestDeleteSpecialDate(row as SpecialDateRuleItem)"
               >
-                删除
-              </el-button>
+                <template #icon>
+                  <Trash2
+                    class="h-3.5 w-3.5 text-status-danger-text"
+                    :stroke-width="1.5"
+                    aria-hidden="true"
+                  />
+                </template>
+                <span class="text-status-danger-text">删除</span>
+              </AppButton>
             </div>
           </template>
-        </el-table-column>
 
-        <template #empty>
-          <el-empty description="暂未设置特殊日期营业或闭馆规则" />
-        </template>
-      </el-table>
+          <template #empty>
+            <AppEmptyState
+              title="暂未设置特殊日期规则"
+              description="常规营业按上方周一至周日排期执行；遇到节假日调休或检修闭馆时可在此添加单日覆盖。"
+              compact
+            >
+              <template #icon>
+                <CalendarClock class="h-5 w-5" :stroke-width="1.5" aria-hidden="true" />
+              </template>
+              <template v-if="!readonly && canWrite" #actions>
+                <AppButton variant="secondary" size="sm" @click="openCreateSpecialModal">
+                  新增特殊日期规则
+                </AppButton>
+              </template>
+            </AppEmptyState>
+          </template>
+        </AppDataTable>
+      </div>
     </section>
 
-    <el-dialog
-      v-model="specialDialogVisible"
+    <!-- Create / Edit Special Date Modal -->
+    <AppModal
+      v-model:open="specialModalOpen"
       :title="specialEditingMode ? '编辑特殊日期规则' : '新增特殊日期规则'"
-      width="440px"
-      :close-on-click-modal="false"
-      :close-on-press-escape="!specialSubmitting"
-      :show-close="!specialSubmitting"
-      destroy-on-close
+      :subtitle="`场馆时区：${venue.zoneId}（今日：${venueToday}）`"
+      width="sm"
+      :busy="specialSubmitting"
     >
-      <el-alert
-        v-if="specialError"
-        type="error"
-        :title="specialError"
-        show-icon
-        :closable="false"
-        class="dialog-alert"
-      />
+      <form id="special-date-form" class="space-y-4" novalidate @submit.prevent="submitSpecialDate">
+        <AppInlineAlert v-if="specialError" tone="danger" compact :description="specialError" />
 
-      <el-form
-        ref="specialFormRef"
-        :model="specialForm"
-        :rules="specialRules"
-        label-position="top"
-        require-asterisk-position="right"
-      >
-        <el-form-item label="适用日期" prop="businessDate">
-          <el-date-picker
-            v-model="specialForm.businessDate"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="请选择日期"
-            :disabled="specialEditingMode"
-            :disabled-date="disablePastDates"
-            style="width: 100%"
-          />
-        </el-form-item>
+        <AppDatePicker
+          id="sd-business-date"
+          :model-value="specialForm.businessDate"
+          label="适用日期"
+          placeholder="请选择覆盖日期"
+          :min="specialEditingMode ? undefined : venueToday"
+          :disabled="specialEditingMode"
+          :error="specialFieldErrors.businessDate"
+          required
+          @update:model-value="(val) => {
+            specialForm.businessDate = String(val || '');
+            specialFieldErrors.businessDate = '';
+          }"
+        />
 
-        <el-form-item label="当天状态">
-          <el-radio-group v-model="specialForm.isOpen">
-            <el-radio-button :value="false">临时闭馆</el-radio-button>
-            <el-radio-button :value="true">特殊营业</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-
-        <div v-if="specialForm.isOpen" class="special-times-row">
-          <el-form-item label="开始时间（整点）" class="time-col">
-            <el-select
-              v-model="specialForm.openTime"
-              style="width: 100%"
-              @change="handleSpecialOpenTimeChange"
+        <div>
+          <span class="mb-1.5 block text-xs font-medium text-ink">
+            当天营业状态 <span class="text-status-danger-text">*</span>
+          </span>
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              :aria-pressed="!specialForm.isOpen"
+              :class="[
+                'h-9 rounded-control border text-xs font-medium transition-colors',
+                !specialForm.isOpen
+                  ? 'border-status-danger-border bg-status-danger-bg text-status-danger-text font-semibold'
+                  : 'border-border-default bg-surface text-ink-secondary hover:bg-surface-hover',
+              ]"
+              @click="specialForm.isOpen = false; specialFieldErrors.time = ''"
             >
-              <el-option
-                v-for="opt in HOURLY_OPEN_OPTIONS"
-                :key="opt"
-                :label="opt"
-                :value="opt"
-              />
-            </el-select>
-          </el-form-item>
-
-          <el-form-item label="结束时间（整点）" class="time-col">
-            <el-select v-model="specialForm.closeTime" style="width: 100%">
-              <el-option
-                v-for="opt in getCloseOptions(specialForm.openTime)"
-                :key="opt"
-                :label="opt"
-                :value="opt"
-              />
-            </el-select>
-          </el-form-item>
+              临时闭馆（全天不可约）
+            </button>
+            <button
+              type="button"
+              :aria-pressed="specialForm.isOpen"
+              :class="[
+                'h-9 rounded-control border text-xs font-medium transition-colors',
+                specialForm.isOpen
+                  ? 'border-brand bg-brand-soft text-brand font-semibold'
+                  : 'border-border-default bg-surface text-ink-secondary hover:bg-surface-hover',
+              ]"
+              @click="specialForm.isOpen = true"
+            >
+              特殊营业（自定义整点）
+            </button>
+          </div>
         </div>
 
-        <el-form-item label="备注说明（选填）" prop="remark">
-          <el-input
-            v-model="specialForm.remark"
-            maxlength="120"
-            show-word-limit
-            placeholder="例如：春节闭馆、节假日延长营业"
-          />
-        </el-form-item>
-      </el-form>
+        <div v-if="specialForm.isOpen" class="space-y-2">
+          <div class="grid grid-cols-2 gap-3">
+            <AppSelect
+              id="sd-open-time"
+              :model-value="specialForm.openTime"
+              label="开始时间（整点）"
+              :options="openTimeOptions"
+              required
+              @update:model-value="(val) => handleSpecialOpenTimeChange(String(val))"
+            />
+            <AppSelect
+              id="sd-close-time"
+              :model-value="specialForm.closeTime"
+              label="结束时间（整点）"
+              :options="getCloseOptions(specialForm.openTime)"
+              required
+              @update:model-value="(val) => {
+                specialForm.closeTime = String(val);
+                specialFieldErrors.time = '';
+              }"
+            />
+          </div>
+          <p v-if="specialFieldErrors.time" class="text-xs text-status-danger-text">
+            {{ specialFieldErrors.time }}
+          </p>
+        </div>
+
+        <AppInput
+          id="sd-remark"
+          v-model="specialForm.remark"
+          label="备注说明（选填）"
+          placeholder="例如：春节假期闭馆、国庆节延长营业至 23:00"
+          :maxlength="120"
+          :error="specialFieldErrors.remark"
+          @update:model-value="specialFieldErrors.remark = ''"
+        />
+      </form>
 
       <template #footer>
-        <div class="dialog-footer">
-          <el-button :disabled="specialSubmitting" @click="specialDialogVisible = false">
-            取消
-          </el-button>
-          <el-button type="primary" :loading="specialSubmitting" @click="submitSpecialDate">
-            保存规则
-          </el-button>
-        </div>
+        <AppButton variant="ghost" :disabled="specialSubmitting" @click="specialModalOpen = false">
+          取消
+        </AppButton>
+        <AppButton
+          type="submit"
+          form="special-date-form"
+          variant="primary"
+          :loading="specialSubmitting"
+        >
+          保存规则
+        </AppButton>
       </template>
-    </el-dialog>
+    </AppModal>
+
+    <!-- Delete Special Date Confirm Modal -->
+    <AppConfirmModal
+      v-model:open="deleteConfirmOpen"
+      title="确认删除特殊日期规则"
+      :subtitle="pendingDeleteSpecial?.businessDate"
+      :description="
+        pendingDeleteSpecial
+          ? `确定删除 ${pendingDeleteSpecial.businessDate} 的特殊日期覆盖规则吗？`
+          : ''
+      "
+      impact-warning="删除后该日期将自动恢复按常规星期排期执行，不影响已确认的历史预约。"
+      tone="danger"
+      confirm-text="确认删除"
+      :busy="Boolean(deletingDate)"
+      @confirm="confirmDeleteSpecialDate"
+    />
   </div>
 </template>
-
-<style scoped>
-.schedule-panel-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.schedule-section {
-  padding: 20px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.section-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
-}
-
-.section-subtitle {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--svp-text-muted);
-}
-
-.section-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.weekly-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.weekday-row {
-  display: grid;
-  grid-template-columns: 72px 136px 1fr 120px;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 16px;
-  border: 1px solid var(--svp-border);
-  border-radius: var(--svp-radius-md);
-  background: var(--svp-bg-card);
-}
-
-.weekday-row.is-rest {
-  background: var(--svp-bg-subtle);
-}
-
-.weekday-label {
-  font-weight: 600;
-  font-size: 14px;
-  color: var(--svp-text-primary);
-}
-
-.weekday-times {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.time-sep {
-  font-size: 13px;
-  color: var(--svp-text-muted);
-}
-
-.readonly-time {
-  font-size: 13px;
-  color: var(--svp-text-primary);
-}
-
-.rest-text {
-  font-size: 13px;
-  color: var(--svp-text-muted);
-}
-
-.weekday-slots {
-  text-align: right;
-}
-
-.slots-badge {
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: var(--svp-radius-sm);
-  background: var(--svp-bg-subtle);
-  color: var(--svp-text-secondary);
-}
-
-.date-cell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.date-weekday {
-  font-size: 12px;
-  color: var(--svp-text-muted);
-}
-
-.row-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.special-times-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.dialog-alert {
-  margin-bottom: 16px;
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-}
-
-@media (max-width: 720px) {
-  .weekday-row {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-
-  .weekday-slots {
-    text-align: left;
-  }
-}
-</style>

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { nextTick, reactive, ref, watch } from 'vue';
-import type { FormInstance, FormRules } from 'element-plus';
+import { reactive, ref, watch } from 'vue';
 import {
-  countCodePoints,
-  currentPasswordRules,
   formatFieldErrors,
-  getUtf8ByteLength,
+  mapApiFieldErrors,
+  validateConfirmPasswordValue,
+  validatePasswordValue,
 } from '@/auth/validation';
+import { AppButton, AppInlineAlert, AppInput, AppModal } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth';
 import { isApiRequestError } from '@/types/api';
 
@@ -21,7 +21,6 @@ const emit = defineEmits<{
 
 const authStore = useAuthStore();
 
-const formRef = ref<FormInstance>();
 const submitting = ref(false);
 const errorBanner = ref('');
 
@@ -31,108 +30,88 @@ const form = reactive({
   confirmPassword: '',
 });
 
-const rules: FormRules<typeof form> = {
-  currentPassword: currentPasswordRules,
-  newPassword: [
-    {
-      required: true,
-      validator: (_rule, value: string, callback) => {
-        const raw = value ?? '';
-        if (!raw) {
-          callback(new Error('请输入新密码'));
-          return;
-        }
-        if (countCodePoints(raw) < 8) {
-          callback(new Error('新密码至少需要 8 个字符'));
-          return;
-        }
-        if (getUtf8ByteLength(raw) > 72) {
-          callback(new Error('新密码不能超过 72 个 UTF-8 字节'));
-          return;
-        }
-        if (form.currentPassword && raw === form.currentPassword) {
-          callback(new Error('新密码不能与当前密码相同'));
-          return;
-        }
-        callback();
-      },
-      trigger: ['blur', 'change'],
-    },
-  ],
-  confirmPassword: [
-    {
-      required: true,
-      validator: (_rule, value: string, callback) => {
-        const raw = value ?? '';
-        if (!raw) {
-          callback(new Error('请再次输入新密码'));
-          return;
-        }
-        if (raw !== form.newPassword) {
-          callback(new Error('两次输入的新密码不一致'));
-          return;
-        }
-        callback();
-      },
-      trigger: ['blur', 'change'],
-    },
-  ],
-};
+const fieldErrors = reactive({
+  currentPassword: '',
+  newPassword: '',
+  confirmPassword: '',
+});
 
-function clearPasswords(): void {
+function clearAll(): void {
   form.currentPassword = '';
   form.newPassword = '';
   form.confirmPassword = '';
+  errorBanner.value = '';
+  fieldErrors.currentPassword = '';
+  fieldErrors.newPassword = '';
+  fieldErrors.confirmPassword = '';
 }
 
 watch(
   () => props.modelValue,
-  async (visible) => {
-    clearPasswords();
-    errorBanner.value = '';
-    if (!visible) {
-      return;
-    }
-    await nextTick();
-    formRef.value?.clearValidate();
+  () => {
+    clearAll();
   },
 );
 
-watch(
-  () => form.currentPassword,
-  () => {
-    if (form.newPassword) {
-      formRef.value?.validateField('newPassword').catch(() => undefined);
-    }
-  },
-);
+function validateCurrentPassword(): boolean {
+  fieldErrors.currentPassword = validatePasswordValue(form.currentPassword, '请输入当前密码');
+  return !fieldErrors.currentPassword;
+}
 
-watch(
-  () => form.newPassword,
-  () => {
-    if (form.confirmPassword) {
-      formRef.value?.validateField('confirmPassword').catch(() => undefined);
-    }
-  },
-);
+function validateNewPassword(): boolean {
+  const baseErr = validatePasswordValue(form.newPassword, '请输入新密码');
+  if (baseErr) {
+    fieldErrors.newPassword = baseErr;
+    return false;
+  }
+  if (form.currentPassword && form.newPassword === form.currentPassword) {
+    fieldErrors.newPassword = '新密码不能与当前密码相同';
+    return false;
+  }
+  fieldErrors.newPassword = '';
+  return true;
+}
+
+function validateConfirmPassword(): boolean {
+  fieldErrors.confirmPassword = validateConfirmPasswordValue(
+    form.newPassword,
+    form.confirmPassword,
+  );
+  return !fieldErrors.confirmPassword;
+}
+
+function handleCurrentPasswordInput(value: string): void {
+  form.currentPassword = value;
+  errorBanner.value = '';
+  if (fieldErrors.currentPassword) validateCurrentPassword();
+  if (form.newPassword || fieldErrors.newPassword) validateNewPassword();
+}
+
+function handleNewPasswordInput(value: string): void {
+  form.newPassword = value;
+  errorBanner.value = '';
+  if (fieldErrors.newPassword) validateNewPassword();
+  if (form.confirmPassword || fieldErrors.confirmPassword) validateConfirmPassword();
+}
+
+function handleConfirmPasswordInput(value: string): void {
+  form.confirmPassword = value;
+  errorBanner.value = '';
+  if (fieldErrors.confirmPassword) validateConfirmPassword();
+}
 
 function handleClose(): void {
-  if (submitting.value) {
-    return;
-  }
+  if (submitting.value) return;
   emit('update:modelValue', false);
 }
 
 async function handleSubmit(): Promise<void> {
-  if (submitting.value || !formRef.value) {
-    return;
-  }
-
+  if (submitting.value) return;
   errorBanner.value = '';
-  const valid = await formRef.value.validate().catch(() => false);
-  if (!valid) {
-    return;
-  }
+  const ok1 = validateCurrentPassword();
+  const ok2 = validateNewPassword();
+  const ok3 = validateConfirmPassword();
+  if (!ok1 || !ok2 || !ok3) return;
 
   submitting.value = true;
   try {
@@ -140,11 +119,14 @@ async function handleSubmit(): Promise<void> {
       currentPassword: form.currentPassword,
       newPassword: form.newPassword,
     });
-    clearPasswords();
+    clearAll();
     emit('success');
     emit('update:modelValue', false);
   } catch (error) {
     if (isApiRequestError(error)) {
+      const mapped = mapApiFieldErrors(error.details);
+      if (mapped.currentPassword) fieldErrors.currentPassword = mapped.currentPassword;
+      if (mapped.newPassword) fieldErrors.newPassword = mapped.newPassword;
       const detailText = formatFieldErrors(error.details);
       errorBanner.value = detailText ? `${error.message}：${detailText}` : error.message;
     } else {
@@ -157,91 +139,74 @@ async function handleSubmit(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
+  <AppModal
+    :open="modelValue"
     title="修改登录密码"
-    width="460px"
-    :close-on-click-modal="false"
-    :close-on-press-escape="!submitting"
-    :show-close="!submitting"
-    destroy-on-close
-    @update:model-value="(val: boolean) => emit('update:modelValue', val)"
+    subtitle="定期更换强密码以保障个人预约与资金安全。"
+    width="md"
+    :busy="submitting"
+    @update:open="(val) => emit('update:modelValue', val)"
   >
-    <el-alert
-      title="修改登录密码成功后，当前及其他设备的登录状态将立即失效，需要使用新密码重新登录"
-      type="warning"
-      show-icon
-      :closable="false"
-      class="dialog-alert"
-    />
+    <div class="space-y-4">
+      <AppInlineAlert
+        tone="warning"
+        title="全端会话失效提醒"
+        description="修改密码成功后，当前设备及其他已登录设备的会话将立即失效，需要使用新密码重新登录。"
+        compact
+      />
 
-    <el-alert
-      v-if="errorBanner"
-      :title="errorBanner"
-      type="error"
-      show-icon
-      :closable="false"
-      class="dialog-alert"
-    />
+      <AppInlineAlert v-if="errorBanner" tone="danger" :title="errorBanner" compact />
 
-    <el-form
-      ref="formRef"
-      :model="form"
-      :rules="rules"
-      label-position="top"
-      require-asterisk-position="right"
-      @submit.prevent="handleSubmit"
-    >
-      <el-form-item label="当前密码" prop="currentPassword">
-        <el-input
-          v-model="form.currentPassword"
+      <form class="space-y-4" novalidate @submit.prevent="handleSubmit">
+        <AppInput
+          :model-value="form.currentPassword"
+          label="当前密码"
           type="password"
           placeholder="请输入当前登录密码"
-          show-password
           autocomplete="current-password"
+          required
+          :error="fieldErrors.currentPassword"
+          :disabled="submitting"
+          @update:model-value="handleCurrentPasswordInput"
+          @blur="validateCurrentPassword"
         />
-      </el-form-item>
 
-      <el-form-item label="新密码" prop="newPassword">
-        <el-input
-          v-model="form.newPassword"
+        <AppInput
+          :model-value="form.newPassword"
+          label="新密码"
           type="password"
-          placeholder="请输入新密码（至少 8 个字符，不超过 72 字节）"
-          show-password
+          placeholder="请输入新密码"
+          hint="至少 8 个字符，且不超过 72 个 UTF-8 字节，不能与当前密码相同"
           autocomplete="new-password"
+          required
+          :error="fieldErrors.newPassword"
+          :disabled="submitting"
+          @update:model-value="handleNewPasswordInput"
+          @blur="validateNewPassword"
         />
-      </el-form-item>
 
-      <el-form-item label="确认新密码" prop="confirmPassword">
-        <el-input
-          v-model="form.confirmPassword"
+        <AppInput
+          :model-value="form.confirmPassword"
+          label="确认新密码"
           type="password"
           placeholder="请再次输入新密码"
-          show-password
           autocomplete="new-password"
+          required
+          :error="fieldErrors.confirmPassword"
+          :disabled="submitting"
+          @update:model-value="handleConfirmPasswordInput"
+          @blur="validateConfirmPassword"
         />
-      </el-form-item>
-    </el-form>
+      </form>
+    </div>
 
     <template #footer>
-      <div class="dialog-footer">
-        <el-button :disabled="submitting" @click="handleClose">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleSubmit">
-          确认修改
-        </el-button>
+      <div class="flex items-center justify-end gap-2.5">
+        <AppButton variant="secondary" :disabled="submitting" @click="handleClose">取消</AppButton>
+        <AppButton variant="primary" :loading="submitting" @click="handleSubmit">
+          确认修改密码
+        </AppButton>
       </div>
     </template>
-  </el-dialog>
+  </AppModal>
 </template>
-
-<style scoped>
-.dialog-alert {
-  margin-bottom: 16px;
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-}
-</style>

@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { nextTick, reactive, ref, watch } from 'vue';
-import type { FormInstance, FormRules } from 'element-plus';
-import { formatFieldErrors, requiredNicknameRules } from '@/auth/validation';
+import { reactive, ref, watch } from 'vue';
+import {
+  formatFieldErrors,
+  mapApiFieldErrors,
+  validateNicknameValue,
+} from '@/auth/validation';
+import { AppButton, AppInlineAlert, AppInput, AppModal } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth';
 import { isApiRequestError } from '@/types/api';
 import type { UserProfile } from '@/types/auth';
@@ -18,7 +22,6 @@ const emit = defineEmits<{
 
 const authStore = useAuthStore();
 
-const formRef = ref<FormInstance>();
 const submitting = ref(false);
 const errorBanner = ref('');
 
@@ -26,51 +29,47 @@ const form = reactive({
   nickname: '',
 });
 
-const rules: FormRules<typeof form> = {
-  nickname: requiredNicknameRules,
-};
+const fieldErrors = reactive({
+  nickname: '',
+});
 
 watch(
   () => props.modelValue,
-  async (visible) => {
-    if (!visible) {
-      errorBanner.value = '';
-      return;
-    }
-    form.nickname = props.currentNickname;
+  (visible) => {
     errorBanner.value = '';
-    await nextTick();
-    formRef.value?.clearValidate();
+    fieldErrors.nickname = '';
+    if (visible) {
+      form.nickname = props.currentNickname;
+    }
   },
 );
 
+function validateNickname(): boolean {
+  fieldErrors.nickname = validateNicknameValue(form.nickname, true);
+  return !fieldErrors.nickname;
+}
+
 function handleClose(): void {
-  if (submitting.value) {
-    return;
-  }
+  if (submitting.value) return;
   emit('update:modelValue', false);
 }
 
 async function handleSubmit(): Promise<void> {
-  if (submitting.value || !formRef.value) {
-    return;
-  }
-
+  if (submitting.value) return;
   errorBanner.value = '';
-  const valid = await formRef.value.validate().catch(() => false);
-  if (!valid) {
-    return;
-  }
+  if (!validateNickname()) return;
 
   submitting.value = true;
   try {
     const profile = await authStore.updateNickname({
-      nickname: form.nickname,
+      nickname: form.nickname.trim(),
     });
     emit('success', profile);
     emit('update:modelValue', false);
   } catch (error) {
     if (isApiRequestError(error)) {
+      const mapped = mapApiFieldErrors(error.details);
+      if (mapped.nickname) fieldErrors.nickname = mapped.nickname;
       const detailText = formatFieldErrors(error.details);
       errorBanner.value = detailText ? `${error.message}：${detailText}` : error.message;
     } else {
@@ -83,73 +82,41 @@ async function handleSubmit(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
+  <AppModal
+    :open="modelValue"
     title="修改用户昵称"
-    width="440px"
-    :close-on-click-modal="false"
-    :close-on-press-escape="!submitting"
-    :show-close="!submitting"
-    destroy-on-close
-    @update:model-value="(val: boolean) => emit('update:modelValue', val)"
+    subtitle="修改昵称不影响当前登录会话，立即在全站同步显示。"
+    width="sm"
+    :busy="submitting"
+    @update:open="(val) => emit('update:modelValue', val)"
   >
-    <el-alert
-      v-if="errorBanner"
-      :title="errorBanner"
-      type="error"
-      show-icon
-      :closable="false"
-      class="dialog-alert"
-    />
+    <div class="space-y-4">
+      <AppInlineAlert v-if="errorBanner" tone="danger" :title="errorBanner" compact />
 
-    <el-form
-      ref="formRef"
-      :model="form"
-      :rules="rules"
-      label-position="top"
-      require-asterisk-position="right"
-      @submit.prevent="handleSubmit"
-    >
-      <el-form-item label="用户昵称" prop="nickname">
-        <el-input
-          v-model.trim="form.nickname"
-          placeholder="请输入新的昵称"
-          maxlength="32"
-          show-word-limit
+      <form novalidate @submit.prevent="handleSubmit">
+        <AppInput
+          :model-value="form.nickname"
+          label="新昵称"
+          placeholder="请输入新的用户昵称"
+          hint="2 至 32 个字符，支持字母、数字、下划线或连字符"
+          :maxlength="32"
+          required
           clearable
+          :error="fieldErrors.nickname"
+          :disabled="submitting"
+          @update:model-value="(v) => { form.nickname = v; if (fieldErrors.nickname) validateNickname(); }"
+          @blur="validateNickname"
         />
-        <div class="field-hint">
-          2–32 个字符，支持中英文、数字、下划线和连字符
-        </div>
-      </el-form-item>
-    </el-form>
+      </form>
+    </div>
 
     <template #footer>
-      <div class="dialog-footer">
-        <el-button :disabled="submitting" @click="handleClose">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleSubmit">
+      <div class="flex items-center justify-end gap-2.5">
+        <AppButton variant="secondary" :disabled="submitting" @click="handleClose">取消</AppButton>
+        <AppButton variant="primary" :loading="submitting" @click="handleSubmit">
           保存修改
-        </el-button>
+        </AppButton>
       </div>
     </template>
-  </el-dialog>
+  </AppModal>
 </template>
-
-<style scoped>
-.dialog-alert {
-  margin-bottom: 16px;
-}
-
-.field-hint {
-  margin-top: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--svp-text-muted);
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-}
-</style>

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { nextTick, reactive, ref, watch } from 'vue';
-import type { FormInstance, FormRules } from 'element-plus';
+import { reactive, ref, watch } from 'vue';
 import {
-  currentPasswordRules,
   formatFieldErrors,
-  phoneRules,
+  mapApiFieldErrors,
+  validatePasswordValue,
+  validatePhoneValue,
 } from '@/auth/validation';
+import { AppButton, AppInlineAlert, AppInput, AppModal } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth';
 import { isApiRequestError } from '@/types/api';
 import type { UserProfile } from '@/types/auth';
@@ -22,7 +23,6 @@ const emit = defineEmits<{
 
 const authStore = useAuthStore();
 
-const formRef = ref<FormInstance>();
 const submitting = ref(false);
 const errorBanner = ref('');
 
@@ -31,56 +31,58 @@ const form = reactive({
   newPhone: '',
 });
 
-const rules: FormRules<typeof form> = {
-  currentPassword: currentPasswordRules,
-  newPhone: phoneRules,
-};
+const fieldErrors = reactive({
+  currentPassword: '',
+  newPhone: '',
+});
 
 watch(
   () => props.modelValue,
-  async (visible) => {
-    if (!visible) {
-      form.currentPassword = '';
-      errorBanner.value = '';
-      return;
-    }
+  () => {
     form.currentPassword = '';
     form.newPhone = '';
     errorBanner.value = '';
-    await nextTick();
-    formRef.value?.clearValidate();
+    fieldErrors.currentPassword = '';
+    fieldErrors.newPhone = '';
   },
 );
 
+function validateCurrentPassword(): boolean {
+  fieldErrors.currentPassword = validatePasswordValue(form.currentPassword, '请输入当前密码');
+  return !fieldErrors.currentPassword;
+}
+
+function validateNewPhone(): boolean {
+  fieldErrors.newPhone = validatePhoneValue(form.newPhone, '请输入 11 位新手机号');
+  return !fieldErrors.newPhone;
+}
+
 function handleClose(): void {
-  if (submitting.value) {
-    return;
-  }
+  if (submitting.value) return;
   emit('update:modelValue', false);
 }
 
 async function handleSubmit(): Promise<void> {
-  if (submitting.value || !formRef.value) {
-    return;
-  }
-
+  if (submitting.value) return;
   errorBanner.value = '';
-  const valid = await formRef.value.validate().catch(() => false);
-  if (!valid) {
-    return;
-  }
+  const ok1 = validateCurrentPassword();
+  const ok2 = validateNewPhone();
+  if (!ok1 || !ok2) return;
 
   submitting.value = true;
   try {
     const result = await authStore.changePhone({
       currentPassword: form.currentPassword,
-      newPhone: form.newPhone,
+      newPhone: form.newPhone.trim(),
     });
     form.currentPassword = '';
     emit('success', result);
     emit('update:modelValue', false);
   } catch (error) {
     if (isApiRequestError(error)) {
+      const mapped = mapApiFieldErrors(error.details);
+      if (mapped.currentPassword) fieldErrors.currentPassword = mapped.currentPassword;
+      if (mapped.newPhone) fieldErrors.newPhone = mapped.newPhone;
       const detailText = formatFieldErrors(error.details);
       errorBanner.value = detailText ? `${error.message}：${detailText}` : error.message;
     } else {
@@ -93,91 +95,67 @@ async function handleSubmit(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
+  <AppModal
+    :open="modelValue"
     title="更换登录手机号"
-    width="460px"
-    :close-on-click-modal="false"
-    :close-on-press-escape="!submitting"
-    :show-close="!submitting"
-    destroy-on-close
-    @update:model-value="(val: boolean) => emit('update:modelValue', val)"
+    subtitle="需要验证当前登录密码以确认账号归属。"
+    width="md"
+    :busy="submitting"
+    @update:open="(val) => emit('update:modelValue', val)"
   >
-    <el-alert
-      title="更换登录手机号成功后，其他设备的登录状态将立即失效，当前设备将自动使用新手机号重新登录"
-      type="warning"
-      show-icon
-      :closable="false"
-      class="dialog-alert"
-    />
+    <div class="space-y-4">
+      <AppInlineAlert
+        tone="warning"
+        title="安全提示"
+        description="更换为新手机号后，其他已登录设备的会话将立即失效；当前设备会自动尝试使用新手机号重新建立会话。"
+        compact
+      />
 
-    <el-alert
-      v-if="errorBanner"
-      :title="errorBanner"
-      type="error"
-      show-icon
-      :closable="false"
-      class="dialog-alert"
-    />
+      <AppInlineAlert v-if="errorBanner" tone="danger" :title="errorBanner" compact />
 
-    <el-form
-      ref="formRef"
-      :model="form"
-      :rules="rules"
-      label-position="top"
-      require-asterisk-position="right"
-      @submit.prevent="handleSubmit"
-    >
-      <el-form-item label="当前绑定手机号">
-        <span class="current-phone mono-text">{{ currentPhone }}</span>
-      </el-form-item>
+      <div class="flex items-center justify-between rounded-control border border-border-subtle bg-surface-subtle px-3.5 py-2.5 text-xs">
+        <span class="text-ink-muted">当前绑定手机号</span>
+        <span class="font-semibold text-ink num-tabular">{{ currentPhone }}</span>
+      </div>
 
-      <el-form-item label="当前密码" prop="currentPassword">
-        <el-input
-          v-model="form.currentPassword"
+      <form class="space-y-4" novalidate @submit.prevent="handleSubmit">
+        <AppInput
+          :model-value="form.currentPassword"
+          label="当前密码"
           type="password"
-          placeholder="请输入当前登录密码进行验证"
-          show-password
+          placeholder="请输入当前登录密码进行身份验证"
           autocomplete="current-password"
+          required
+          :error="fieldErrors.currentPassword"
+          :disabled="submitting"
+          @update:model-value="(v) => { form.currentPassword = v; if (fieldErrors.currentPassword) validateCurrentPassword(); }"
+          @blur="validateCurrentPassword"
         />
-      </el-form-item>
 
-      <el-form-item label="新手机号" prop="newPhone">
-        <el-input
-          v-model.trim="form.newPhone"
+        <AppInput
+          :model-value="form.newPhone"
+          label="新手机号"
+          type="tel"
           placeholder="请输入 11 位中国大陆手机号"
-          maxlength="11"
-          inputmode="numeric"
+          :maxlength="11"
+          numeric
+          required
           clearable
+          :error="fieldErrors.newPhone"
+          :disabled="submitting"
+          @update:model-value="(v) => { form.newPhone = v.trim(); if (fieldErrors.newPhone) validateNewPhone(); }"
+          @blur="validateNewPhone"
         />
-      </el-form-item>
-    </el-form>
+      </form>
+    </div>
 
     <template #footer>
-      <div class="dialog-footer">
-        <el-button :disabled="submitting" @click="handleClose">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleSubmit">
+      <div class="flex items-center justify-end gap-2.5">
+        <AppButton variant="secondary" :disabled="submitting" @click="handleClose">取消</AppButton>
+        <AppButton variant="primary" :loading="submitting" @click="handleSubmit">
           确认更换
-        </el-button>
+        </AppButton>
       </div>
     </template>
-  </el-dialog>
+  </AppModal>
 </template>
-
-<style scoped>
-.dialog-alert {
-  margin-bottom: 16px;
-}
-
-.current-phone {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--svp-text-primary);
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-}
-</style>

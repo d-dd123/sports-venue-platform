@@ -1,1198 +1,1015 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
-import { ArrowDown, ArrowLeft, Edit, Location, Phone, Plus, Refresh, WarningFilled } from '@element-plus/icons-vue';
-import { appealApi } from '@/api/appeal';
-import { courtApi } from '@/api/court';
-import { venueApi } from '@/api/venue';
-import GovernanceAppealDialog from '@/components/merchant/GovernanceAppealDialog.vue';
-import VenueFormDialog from '@/components/merchant/VenueFormDialog.vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeRouteLeave, useRouter } from 'vue-router';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  LayoutGrid,
+  MapPin,
+  Pencil,
+  Phone,
+  Plus,
+  RefreshCw,
+} from 'lucide-vue-next';
 import VenuePricingPanel from '@/components/pricing/VenuePricingPanel.vue';
 import VenueSchedulePanel from '@/components/schedule/VenueSchedulePanel.vue';
+import {
+  AppButton,
+  AppConfirmModal,
+  AppEmptyState,
+  AppErrorState,
+  AppInlineAlert,
+  AppInput,
+  AppModal,
+  AppSelect,
+  AppSkeleton,
+  AppTabs,
+  StatusBadge,
+  type SelectOption,
+  type TabItem,
+} from '@/components/ui';
+import { GovernanceAppealModalV2, VenueFormDrawerV2 } from '@/components/v2';
+import {
+  TARGET_STATUS_META,
+  useMerchantVenueDetail,
+  type VenueWorkspaceTab,
+} from '@/composables/useMerchantVenueDetail';
+import {
+  COURT_STATUS_SPEC,
+  VENUE_REVIEW_STATUS_SPEC,
+  VENUE_STATUS_SPEC,
+} from '@/domain/statusRegistry';
 import { useMerchantStore } from '@/stores/merchant';
-import { isApiRequestError } from '@/types/api';
-import type { GovernanceAppealSummary } from '@/types/appeal';
-import {
-  formatCourtDisplayName,
-  predictNextCourtCode,
-  type CourtStatus,
-  type CourtSummary,
-} from '@/types/court';
-import {
-  SPORT_TYPE_LABEL_MAP,
-  type MerchantVenueTargetStatus,
-  type SportType,
-  type VenueReviewStatus,
-  type VenueStatus,
-  type VenueSummary,
-} from '@/types/venue';
+import { formatCourtDisplayName, type CourtStatus } from '@/types/court';
+import { SPORT_TYPE_LABEL_MAP, type SportType } from '@/types/venue';
+import { formatDateTime, formatVenueRegion } from '@/utils/formatters';
 
-const route = useRoute();
 const router = useRouter();
 const merchantStore = useMerchantStore();
 
-const venueId = computed(() => String(route.params.venueId || ''));
+const {
+  loadingVenue,
+  venueError,
+  venue,
+  loadingCourts,
+  courtsError,
+  courts,
+  pendingVenueAppeal,
+  schedulesReadinessLoaded,
+  pricingReadinessLoaded,
+  hasConfiguredWeekly,
+  openWeekdayCount,
+  unpricedOperatingHoursCount,
+  activeTab,
+  setTab,
+  activeSportTab,
+  statusFilter,
+  creatingCourt,
+  venueDrawerOpen,
+  appealModalOpen,
+  statusUpdatingVenue,
+  statusConfirmOpen,
+  pendingTargetStatus,
+  courtEditOpen,
+  courtEditSubmitting,
+  courtEditError,
+  courtFieldErrors,
+  editingCourt,
+  courtEditForm,
+  statusUpdatingCourtId,
+  courtStatusConfirmOpen,
+  pendingToggleCourt,
+  isMerchantDisabled,
+  isForcedOffline,
+  canWriteVenue,
+  canWriteCourts,
+  isPanelReadonly,
+  activeCourtCount,
+  disabledCourtCount,
+  sportTabItems,
+  singleDirectSport,
+  singleDirectNextCode,
+  filteredCourts,
+  fetchVenue,
+  fetchCourts,
+  refreshReadiness,
+  fetchPendingVenueAppeal,
+  refreshAll,
+  requestVenueStatusChange,
+  confirmVenueStatusChange,
+  handleCreateCourt,
+  openEditCourtModal,
+  submitCourtEdit,
+  requestToggleCourtStatus,
+  confirmToggleCourtStatus,
+} = useMerchantVenueDetail();
 
-const loadingVenue = ref(false);
-const loadingCourts = ref(false);
-const creatingCourt = ref(false);
-const statusUpdatingVenue = ref(false);
-const statusUpdatingCourtId = ref<string | null>(null);
+const schedulePanelRef = ref<InstanceType<typeof VenueSchedulePanel> | null>(null);
 
-const venue = ref<VenueSummary | null>(null);
-const courts = ref<CourtSummary[]>([]);
-const pendingVenueAppeal = ref<GovernanceAppealSummary | null>(null);
-const appealDialogVisible = ref(false);
+// Multi-sport quick-add court dropdown
+const addCourtMenuOpen = ref(false);
+const addCourtMenuRef = ref<HTMLElement | null>(null);
 
-const activeSportTab = ref<string>('ALL');
-const statusFilter = ref<CourtStatus | 'ALL'>('ALL');
-const activeWorkspaceTab = ref<'courts' | 'schedules' | 'pricing'>('courts');
+// Unsaved schedule guard modal
+const unsavedGuardOpen = ref(false);
+const pendingGuardAction = ref<
+  { type: 'tab'; tab: VenueWorkspaceTab } | { type: 'route'; fullPath: string } | null
+>(null);
+let bypassRouteGuard = false;
 
-const venueEditDialogVisible = ref(false);
+const courtStatusFilterOptions: SelectOption<CourtStatus | 'ALL'>[] = [
+  { label: '全部状态', value: 'ALL' },
+  { label: '启用中', value: 'ACTIVE' },
+  { label: '已停用', value: 'DISABLED' },
+];
 
-const courtEditDialogVisible = ref(false);
-const courtEditSubmitting = ref(false);
-const courtEditError = ref('');
-const editingCourt = ref<CourtSummary | null>(null);
-const courtEditFormRef = ref<FormInstance>();
-const courtEditForm = reactive<{
-  sportType: SportType | '';
-  courtCode: string;
-}>({
-  sportType: '',
-  courtCode: '',
-});
-
-const courtEditRules: FormRules<typeof courtEditForm> = {
-  sportType: [{ required: true, message: '请选择运动类型', trigger: 'change' }],
-  courtCode: [{ max: 48, message: '场地编号长度不能超过 48 个字符', trigger: 'blur' }],
-};
-
-const reviewStatusMeta: Record<
-  VenueReviewStatus,
-  { label: string; type: 'warning' | 'success' | 'danger' }
-> = {
-  PENDING: { label: '待审核', type: 'warning' },
-  APPROVED: { label: '已通过', type: 'success' },
-  REJECTED: { label: '已驳回', type: 'danger' },
-};
-
-const venueStatusMeta: Record<
-  VenueStatus,
-  { label: string; type: 'info' | 'success' | 'warning' | 'danger' }
-> = {
-  OFFLINE: { label: '未上架', type: 'info' },
-  OPEN: { label: '营业中', type: 'success' },
-  PAUSED: { label: '暂停营业', type: 'warning' },
-  FORCED_OFFLINE: { label: '平台强制下架', type: 'danger' },
-};
-
-const courtStatusMeta: Record<CourtStatus, { label: string; type: 'success' | 'info' }> = {
-  ACTIVE: { label: '启用中', type: 'success' },
-  DISABLED: { label: '已停用', type: 'info' },
-};
-
-const targetStatusLabelMap: Record<MerchantVenueTargetStatus, string> = {
-  OPEN: '开启营业',
-  PAUSED: '暂停营业',
-  OFFLINE: '下架场馆',
-};
-
-const isMerchantDisabled = computed(() => merchantStore.isDisabled);
-const isForcedOffline = computed(() => venue.value?.venueStatus === 'FORCED_OFFLINE');
-const canWriteVenue = computed(() => Boolean(venue.value) && !isMerchantDisabled.value);
-const canWriteCourts = computed(
-  () => Boolean(venue.value) && !isForcedOffline.value && !isMerchantDisabled.value,
+const sportSelectOptions = computed<SelectOption<SportType>[]>(() =>
+  sportTabItems.value.map((item) => ({
+    label: item.label,
+    value: item.value,
+  })),
 );
 
-const activeCourtCount = computed(
-  () => courts.value.filter((item) => item.courtStatus === 'ACTIVE').length,
-);
+const workspaceTabs = computed<TabItem<VenueWorkspaceTab>[]>(() => [
+  { key: 'courts', label: '场地管理', count: courts.value.length },
+  {
+    key: 'schedules',
+    label: '营业排期与特殊日期',
+    count: schedulesReadinessLoaded.value && !hasConfiguredWeekly.value ? 1 : undefined,
+    countTone: 'warning',
+  },
+  {
+    key: 'pricing',
+    label: '分时价格规则',
+    count:
+      hasConfiguredWeekly.value && pricingReadinessLoaded.value && unpricedOperatingHoursCount.value > 0
+        ? unpricedOperatingHoursCount.value
+        : undefined,
+    countTone: 'warning',
+  },
+]);
 
-const disabledCourtCount = computed(
-  () => courts.value.filter((item) => item.courtStatus === 'DISABLED').length,
-);
+function hasUnsavedScheduleEdits(): boolean {
+  return Boolean(
+    activeTab.value === 'schedules' && schedulePanelRef.value?.hasUnsavedChanges,
+  );
+}
 
-const sportTabItems = computed(() => {
-  const supported = venue.value?.sportTypes ?? [];
-  return supported.map((sport) => ({
-    value: sport,
-    label: SPORT_TYPE_LABEL_MAP[sport] ?? sport,
-    count: courts.value.filter((c) => c.sportType === sport).length,
-    nextCode: predictNextCourtCode(courts.value, sport),
-  }));
-});
-
-const singleDirectSport = computed<SportType | null>(() => {
-  const supported = venue.value?.sportTypes ?? [];
-  if (supported.length === 1) {
-    return supported[0] ?? null;
+function requestTabSwitch(nextTab: VenueWorkspaceTab): void {
+  if (nextTab === activeTab.value) return;
+  if (hasUnsavedScheduleEdits()) {
+    pendingGuardAction.value = { type: 'tab', tab: nextTab };
+    unsavedGuardOpen.value = true;
+    return;
   }
-  if (activeSportTab.value !== 'ALL' && supported.includes(activeSportTab.value as SportType)) {
-    return activeSportTab.value as SportType;
+  setTab(nextTab);
+}
+
+function confirmDiscardUnsavedAndProceed(): void {
+  const action = pendingGuardAction.value;
+  unsavedGuardOpen.value = false;
+  pendingGuardAction.value = null;
+  schedulePanelRef.value?.discardChanges();
+
+  if (!action) return;
+  if (action.type === 'tab') {
+    setTab(action.tab);
+  } else {
+    bypassRouteGuard = true;
+    void router.push(action.fullPath).finally(() => {
+      bypassRouteGuard = false;
+    });
   }
-  return null;
+}
+
+onBeforeRouteLeave((to) => {
+  if (bypassRouteGuard) return true;
+  if (hasUnsavedScheduleEdits()) {
+    pendingGuardAction.value = { type: 'route', fullPath: to.fullPath };
+    unsavedGuardOpen.value = true;
+    return false;
+  }
+  return true;
 });
-
-const singleDirectNextCode = computed(() =>
-  singleDirectSport.value ? predictNextCourtCode(courts.value, singleDirectSport.value) : '01',
-);
-
-const filteredCourts = computed(() =>
-  courts.value.filter((item) => {
-    if (activeSportTab.value !== 'ALL' && item.sportType !== activeSportTab.value) {
-      return false;
-    }
-    if (statusFilter.value !== 'ALL' && item.courtStatus !== statusFilter.value) {
-      return false;
-    }
-    return true;
-  }),
-);
 
 function formatSportLabel(sport: SportType): string {
   return SPORT_TYPE_LABEL_MAP[sport] ?? sport;
 }
 
-function formatLocation(v: VenueSummary): string {
-  return [v.province, v.city, v.district].filter(Boolean).join(' / ');
+function handleDropdownCreate(sport: SportType): void {
+  addCourtMenuOpen.value = false;
+  void handleCreateCourt(sport);
 }
 
-function formatDateTime(value?: string | null): string {
-  if (!value) {
-    return '-';
-  }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
-function goBack(): void {
-  void router.push('/merchant');
-}
-
-async function fetchVenue(): Promise<void> {
-  if (!venueId.value) {
-    return;
-  }
-  loadingVenue.value = true;
-  try {
-    let currentPage = 1;
-    let found: VenueSummary | null = null;
-    while (!found) {
-      const result = await venueApi.listMyVenues({ page: currentPage, pageSize: 100 });
-      found = result.items.find((item) => item.venueId === venueId.value) ?? null;
-      if (found || currentPage * result.pageSize >= result.total || result.items.length === 0) {
-        break;
-      }
-      currentPage += 1;
-    }
-    if (!found) {
-      ElMessage.error('未找到该场馆或无权访问');
-      await router.replace('/merchant');
-      return;
-    }
-    venue.value = found;
-    if (
-      activeSportTab.value !== 'ALL' &&
-      !found.sportTypes.includes(activeSportTab.value as SportType)
-    ) {
-      activeSportTab.value = 'ALL';
-    }
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '加载场馆信息失败');
-  } finally {
-    loadingVenue.value = false;
+function handleDocumentClick(event: MouseEvent): void {
+  if (addCourtMenuRef.value && !addCourtMenuRef.value.contains(event.target as Node)) {
+    addCourtMenuOpen.value = false;
   }
 }
 
-async function fetchCourts(): Promise<void> {
-  if (!venueId.value) {
-    return;
-  }
-  loadingCourts.value = true;
-  try {
-    courts.value = await courtApi.listVenueCourts(venueId.value);
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '加载场地列表失败');
-  } finally {
-    loadingCourts.value = false;
-  }
-}
-
-async function fetchPendingVenueAppeal(): Promise<void> {
-  if (!venue.value || venue.value.venueStatus !== 'FORCED_OFFLINE') {
-    pendingVenueAppeal.value = null;
-    return;
-  }
-  try {
-    const page = await appealApi.listMyAppeals({
-      targetType: 'VENUE',
-      status: 'PENDING',
-      page: 1,
-      pageSize: 50,
-    });
-    pendingVenueAppeal.value =
-      page.items.find((item) => item.venueId === venue.value?.venueId) ?? null;
-  } catch {
-    pendingVenueAppeal.value = null;
-  }
-}
-
-async function refreshAll(): Promise<void> {
-  await Promise.all([merchantStore.fetchMyMerchant(), fetchVenue(), fetchCourts()]);
+async function handleVenueAppealSubmitted(): Promise<void> {
   await fetchPendingVenueAppeal();
 }
 
-async function handleCreateCourt(sportType: SportType): Promise<void> {
-  if (!canWriteCourts.value || creatingCourt.value || !venue.value) {
-    return;
-  }
-  creatingCourt.value = true;
-  try {
-    const created = await courtApi.createCourt(venue.value.venueId, { sportType });
-    ElMessage.success(
-      `已新增 ${formatCourtDisplayName(created.sportType, created.courtCode)}`,
-    );
-    await fetchCourts();
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '新增场地失败');
-  } finally {
-    creatingCourt.value = false;
-  }
-}
-
-function handleDropdownCreate(command: string): void {
-  void handleCreateCourt(command as SportType);
-}
-
-function openEditCourtDialog(court: CourtSummary): void {
-  if (!canWriteCourts.value) {
-    return;
-  }
-  editingCourt.value = court;
-  courtEditError.value = '';
-  courtEditForm.sportType = court.sportType;
-  courtEditForm.courtCode = court.courtCode;
-  courtEditDialogVisible.value = true;
-  courtEditFormRef.value?.clearValidate();
-}
-
-watch(
-  () => courtEditForm.sportType,
-  (newSport, oldSport) => {
-    if (!editingCourt.value || !oldSport || newSport === oldSport) {
-      return;
-    }
-    // 切换运动类型时清空编号，留空由服务端自动按目标项目顺延递增分配
-    if (courtEditForm.courtCode === editingCourt.value.courtCode) {
-      courtEditForm.courtCode = '';
-    }
-  },
-);
-
-async function submitCourtEdit(): Promise<void> {
-  if (
-    courtEditSubmitting.value ||
-    !courtEditFormRef.value ||
-    !venue.value ||
-    !editingCourt.value ||
-    !courtEditForm.sportType
-  ) {
-    return;
-  }
-  courtEditError.value = '';
-  const valid = await courtEditFormRef.value.validate().catch(() => false);
-  if (!valid) {
-    return;
-  }
-
-  courtEditSubmitting.value = true;
-  try {
-    const trimmedCode = courtEditForm.courtCode.trim();
-    const updated = await courtApi.updateCourt(venue.value.venueId, editingCourt.value.courtId, {
-      sportType: courtEditForm.sportType as SportType,
-      courtCode: trimmedCode || undefined,
-    });
-    ElMessage.success(
-      `已更新为 ${formatCourtDisplayName(updated.sportType, updated.courtCode)}`,
-    );
-    courtEditDialogVisible.value = false;
-    await fetchCourts();
-  } catch (error) {
-    courtEditError.value = isApiRequestError(error) ? error.message : '修改场地失败';
-  } finally {
-    courtEditSubmitting.value = false;
-  }
-}
-
-async function toggleCourtStatus(court: CourtSummary): Promise<void> {
-  if (!canWriteCourts.value || !venue.value) {
-    return;
-  }
-  const targetStatus: CourtStatus = court.courtStatus === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
-  const actionText = targetStatus === 'DISABLED' ? '停用' : '启用';
-  const displayName = formatCourtDisplayName(court.sportType, court.courtCode);
-
-  try {
-    await ElMessageBox.confirm(`确认${actionText}「${displayName}」吗？`, '确认场地状态变更', {
-      confirmButtonText: '确认',
-      cancelButtonText: '取消',
-      type: targetStatus === 'DISABLED' ? 'warning' : 'info',
-    });
-  } catch {
-    return;
-  }
-
-  statusUpdatingCourtId.value = court.courtId;
-  try {
-    await courtApi.updateCourtStatus(venue.value.venueId, court.courtId, {
-      courtStatus: targetStatus,
-    });
-    ElMessage.success(`${displayName} 已${actionText}`);
-    await fetchCourts();
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : `${actionText}失败`);
-  } finally {
-    statusUpdatingCourtId.value = null;
-  }
-}
-
-async function handleVenueStatusAction(targetStatus: MerchantVenueTargetStatus): Promise<void> {
-  if (!venue.value || statusUpdatingVenue.value) {
-    return;
-  }
-  const actionText = targetStatusLabelMap[targetStatus];
-  try {
-    await ElMessageBox.confirm(
-      `确认将场馆「${venue.value.venueName}」切换为「${actionText}」吗？`,
-      '确认状态变更',
-      {
-        confirmButtonText: '确认',
-        cancelButtonText: '取消',
-        type: targetStatus === 'OFFLINE' ? 'warning' : 'info',
-      },
-    );
-  } catch {
-    return;
-  }
-
-  statusUpdatingVenue.value = true;
-  try {
-    venue.value = await venueApi.updateVenueStatus(venue.value.venueId, {
-      venueStatus: targetStatus,
-    });
-    ElMessage.success(`场馆已切换为${actionText}`);
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '更新场馆状态失败');
-  } finally {
-    statusUpdatingVenue.value = false;
-  }
-}
-
-watch(
-  () => venueId.value,
-  () => {
-    void refreshAll();
-  },
-);
-
 onMounted(() => {
-  void refreshAll();
+  document.addEventListener('click', handleDocumentClick);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', handleDocumentClick);
 });
 </script>
 
 <template>
-  <div class="venue-workspace-page">
-    <div class="top-nav-bar">
-      <el-button link :icon="ArrowLeft" class="back-btn" @click="goBack">
-        返回场馆列表
-      </el-button>
+  <div class="space-y-5">
+    <!-- Top Breadcrumb Back Bar -->
+    <div class="flex items-center justify-between gap-4">
+      <div class="flex items-center gap-2 text-xs text-ink-muted">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 font-medium text-ink-secondary hover:text-brand transition-colors"
+          @click="router.push('/merchant')"
+        >
+          <ArrowLeft class="h-3.5 w-3.5" :stroke-width="1.75" aria-hidden="true" />
+          <span>经营概览</span>
+        </button>
+        <span>/</span>
+        <span class="font-medium text-ink truncate max-w-[360px]">
+          {{ venue?.venueName || '场馆与场地配置' }}
+        </span>
+      </div>
+
+      <AppButton variant="ghost" size="sm" :loading="loadingVenue" @click="refreshAll">
+        <template #icon>
+          <RefreshCw class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+        </template>
+        同步场馆数据
+      </AppButton>
     </div>
 
-    <section v-loading="loadingVenue" class="svp-surface-card venue-hero-card">
-      <template v-if="venue">
-        <div class="hero-main">
-          <div class="hero-title-row">
-            <h1 class="venue-title">{{ venue.venueName }}</h1>
-            <div class="hero-badges">
-              <el-tag
-                size="small"
-                :type="reviewStatusMeta[venue.reviewStatus]?.type ?? 'info'"
-                effect="light"
-              >
-                审核：{{ reviewStatusMeta[venue.reviewStatus]?.label ?? venue.reviewStatus }}
-              </el-tag>
-              <el-tag
-                size="small"
-                :type="venueStatusMeta[venue.venueStatus]?.type ?? 'info'"
-                effect="light"
-              >
-                状态：{{ venueStatusMeta[venue.venueStatus]?.label ?? venue.venueStatus }}
-              </el-tag>
-            </div>
-          </div>
+    <!-- Load Error Gate -->
+    <div
+      v-if="venueError"
+      class="rounded-card border border-border-subtle bg-surface p-6"
+    >
+      <AppErrorState
+        title="加载场馆资料失败"
+        :description="venueError"
+        @retry="fetchVenue"
+      />
+    </div>
 
-          <div class="hero-meta-grid">
-            <div class="meta-item">
-              <el-icon><Location /></el-icon>
-              <span>{{ formatLocation(venue) }} · {{ venue.address }}</span>
-            </div>
-            <div class="meta-item">
-              <el-icon><Phone /></el-icon>
-              <span class="mono-text">{{ venue.contactPhone }}</span>
-            </div>
-            <div class="meta-item mono-text">ID: {{ venue.venueId }}</div>
-          </div>
-
-          <p v-if="venue.description" class="venue-desc">{{ venue.description }}</p>
-
-          <div class="hero-sports">
-            <span class="sports-prefix">已开通项目：</span>
-            <el-tag
-              v-for="sport in venue.sportTypes"
-              :key="sport"
-              size="small"
-              effect="plain"
-            >
-              {{ formatSportLabel(sport) }}
-            </el-tag>
-          </div>
+    <!-- Loading Skeleton -->
+    <section
+      v-else-if="loadingVenue && !venue"
+      class="rounded-card border border-border-subtle bg-surface p-5 space-y-4"
+    >
+      <div class="flex items-center justify-between">
+        <div class="space-y-2">
+          <AppSkeleton width="280px" height="22px" />
+          <AppSkeleton width="420px" height="14px" />
         </div>
-
-        <div class="hero-actions">
-          <el-button
-            :icon="Edit"
-            :disabled="!canWriteVenue"
-            @click="venueEditDialogVisible = true"
-          >
-            编辑场馆信息
-          </el-button>
-          <template v-if="venue.reviewStatus === 'APPROVED' && !isForcedOffline && !isMerchantDisabled">
-            <el-button
-              v-if="venue.venueStatus !== 'OPEN'"
-              type="success"
-              :loading="statusUpdatingVenue"
-              @click="handleVenueStatusAction('OPEN')"
-            >
-              开启营业
-            </el-button>
-            <el-button
-              v-if="venue.venueStatus === 'OPEN'"
-              type="warning"
-              plain
-              :loading="statusUpdatingVenue"
-              @click="handleVenueStatusAction('PAUSED')"
-            >
-              暂停营业
-            </el-button>
-            <el-button
-              v-if="venue.venueStatus !== 'OFFLINE'"
-              type="info"
-              plain
-              :loading="statusUpdatingVenue"
-              @click="handleVenueStatusAction('OFFLINE')"
-            >
-              下架场馆
-            </el-button>
-          </template>
-        </div>
-      </template>
-    </section>
-
-    <section v-if="isForcedOffline" class="forced-offline-card">
-      <div class="forced-offline-main">
-        <div class="forced-offline-icon">
-          <el-icon><WarningFilled /></el-icon>
-        </div>
-        <div class="forced-offline-copy">
-          <div class="forced-offline-title">该场馆已被平台强制下架</div>
-          <p class="forced-offline-reason">
-            下架原因：{{
-              venue?.statusReason || '平台管理员已强制下架该场馆，请核查整改后提交申诉'
-            }}
-          </p>
-          <p class="forced-offline-desc">
-            当前仅支持查看场地、排期与价格配置，暂不可新增/启停场地或调整营业排期、价格规则。
-            <template v-if="isMerchantDisabled">
-              当前商家主体亦处于停用状态，需先提交并完成商家恢复申诉后，方可单独申诉该场馆。
-            </template>
-            <template v-else>
-              完成整改后请提交整改申诉；申诉通过后场馆将恢复为「未上架」，由您自行重新上架。
-            </template>
-          </p>
+        <div class="flex gap-2">
+          <AppSkeleton width="108px" height="32px" />
+          <AppSkeleton width="92px" height="32px" />
         </div>
       </div>
+      <div class="grid grid-cols-3 gap-4 pt-2 border-t border-border-subtle">
+        <AppSkeleton height="44px" />
+        <AppSkeleton height="44px" />
+        <AppSkeleton height="44px" />
+      </div>
+    </section>
 
-      <div class="forced-offline-actions">
-        <el-button
-          v-if="isMerchantDisabled"
-          plain
-          @click="router.push('/merchant/appeals')"
+    <template v-else-if="venue">
+      <!-- Compact Venue Header Card -->
+      <section class="rounded-card border border-border-subtle bg-surface overflow-hidden">
+        <div class="flex items-start justify-between gap-6 px-5 py-4">
+          <div class="min-w-0 space-y-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <h1 class="text-lg font-semibold text-ink tracking-tight leading-snug">
+                {{ venue.venueName }}
+              </h1>
+              <StatusBadge
+                :label="VENUE_REVIEW_STATUS_SPEC[venue.reviewStatus].label"
+                :tone="VENUE_REVIEW_STATUS_SPEC[venue.reviewStatus].tone"
+                :show-dot="VENUE_REVIEW_STATUS_SPEC[venue.reviewStatus].showDot"
+                compact
+              />
+              <StatusBadge
+                :label="VENUE_STATUS_SPEC[venue.venueStatus].label"
+                :tone="VENUE_STATUS_SPEC[venue.venueStatus].tone"
+                :show-dot="VENUE_STATUS_SPEC[venue.venueStatus].showDot"
+                compact
+              />
+            </div>
+
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-ink-secondary">
+              <span class="inline-flex items-center gap-1.5 min-w-0">
+                <MapPin class="h-3.5 w-3.5 shrink-0 text-ink-muted" :stroke-width="1.5" aria-hidden="true" />
+                <span class="truncate">
+                  {{ formatVenueRegion(venue.province, venue.city, venue.district) }} · {{ venue.address }}
+                </span>
+              </span>
+              <span class="inline-flex items-center gap-1.5 num-tabular">
+                <Phone class="h-3.5 w-3.5 shrink-0 text-ink-muted" :stroke-width="1.5" aria-hidden="true" />
+                <span>{{ venue.contactPhone }}</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5 font-mono-code text-ink-muted">
+                <Clock class="h-3.5 w-3.5 shrink-0" :stroke-width="1.5" aria-hidden="true" />
+                <span>{{ venue.zoneId }}</span>
+              </span>
+              <span class="font-mono-code text-ink-muted">ID: {{ venue.venueId }}</span>
+            </div>
+
+            <p v-if="venue.description" class="text-xs text-ink-muted leading-relaxed max-w-3xl">
+              {{ venue.description }}
+            </p>
+
+            <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span class="text-[11px] text-ink-muted">经营项目：</span>
+              <span
+                v-for="sport in venue.sportTypes"
+                :key="sport"
+                class="rounded-badge border border-border-subtle bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-ink-secondary"
+              >
+                {{ formatSportLabel(sport) }}
+              </span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <AppButton
+              variant="secondary"
+              size="sm"
+              :disabled="!canWriteVenue"
+              @click="venueDrawerOpen = true"
+            >
+              <template #icon>
+                <Pencil class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+              </template>
+              编辑资料
+            </AppButton>
+
+            <template
+              v-if="venue.reviewStatus === 'APPROVED' && !isForcedOffline && !isMerchantDisabled"
+            >
+              <AppButton
+                v-if="venue.venueStatus !== 'OPEN'"
+                variant="primary"
+                size="sm"
+                :loading="statusUpdatingVenue && pendingTargetStatus === 'OPEN'"
+                @click="requestVenueStatusChange('OPEN')"
+              >
+                开启营业
+              </AppButton>
+              <AppButton
+                v-if="venue.venueStatus === 'OPEN'"
+                variant="secondary"
+                size="sm"
+                :loading="statusUpdatingVenue && pendingTargetStatus === 'PAUSED'"
+                @click="requestVenueStatusChange('PAUSED')"
+              >
+                暂停营业
+              </AppButton>
+              <AppButton
+                v-if="venue.venueStatus !== 'OFFLINE'"
+                variant="ghost"
+                size="sm"
+                :loading="statusUpdatingVenue && pendingTargetStatus === 'OFFLINE'"
+                @click="requestVenueStatusChange('OFFLINE')"
+              >
+                下架场馆
+              </AppButton>
+            </template>
+          </div>
+        </div>
+
+        <!-- Launch Readiness Strip (100% Real Backend Data, Zero Decorative KPI Cards) -->
+        <div
+          class="grid grid-cols-3 divide-x divide-border-subtle border-t border-border-subtle bg-surface-subtle"
         >
-          先前往申诉恢复商家
-        </el-button>
-        <template v-else-if="pendingVenueAppeal">
-          <el-tag type="warning" effect="dark">整改申诉审核中</el-tag>
-          <el-button plain @click="router.push('/merchant/appeals')">查看申诉记录</el-button>
-        </template>
-        <template v-else>
-          <el-button type="danger" @click="appealDialogVisible = true">
-            提交整改申诉
-          </el-button>
-          <el-button plain @click="router.push('/merchant/appeals')">申诉记录</el-button>
-        </template>
-      </div>
-    </section>
+          <!-- Readiness 1: Active Courts -->
+          <button
+            type="button"
+            class="group flex items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-surface-hover"
+            @click="requestTabSwitch('courts')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <CheckCircle2
+                v-if="activeCourtCount > 0"
+                class="h-4 w-4 shrink-0 text-status-success-dot"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <AlertTriangle
+                v-else
+                class="h-4 w-4 shrink-0 text-status-warning-dot"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <div class="min-w-0">
+                <div class="text-[11px] text-ink-muted">场地就绪度</div>
+                <div class="text-[13px] font-semibold text-ink num-tabular truncate">
+                  启用 {{ activeCourtCount }} / {{ courts.length }} 块
+                  <span v-if="disabledCourtCount > 0" class="font-normal text-ink-muted">
+                    （停用 {{ disabledCourtCount }}）
+                  </span>
+                </div>
+              </div>
+            </div>
+            <ChevronRight
+              class="h-4 w-4 shrink-0 text-ink-disabled group-hover:text-brand transition-colors"
+              :stroke-width="1.5"
+              aria-hidden="true"
+            />
+          </button>
 
-    <el-alert
-      v-else-if="venue?.reviewStatus === 'REJECTED' && venue?.statusReason"
-      type="warning"
-      :closable="false"
-      show-icon
-      :title="`场馆审核未通过原因：${venue.statusReason}，请点击右上角「编辑场馆信息」修改资料并重新提交审核`"
-    />
+          <!-- Readiness 2: Weekly Schedule -->
+          <button
+            type="button"
+            class="group flex items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-surface-hover"
+            @click="requestTabSwitch('schedules')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <CheckCircle2
+                v-if="hasConfiguredWeekly"
+                class="h-4 w-4 shrink-0 text-status-success-dot"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <AlertTriangle
+                v-else
+                class="h-4 w-4 shrink-0 text-status-warning-dot"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <div class="min-w-0">
+                <div class="text-[11px] text-ink-muted">常规营业排期</div>
+                <div class="text-[13px] font-semibold text-ink num-tabular truncate">
+                  <template v-if="!schedulesReadinessLoaded">校验中...</template>
+                  <template v-else-if="hasConfiguredWeekly">
+                    已保存 · 一周 {{ openWeekdayCount }} 天营业
+                  </template>
+                  <template v-else>
+                    <span class="text-status-warning-text">尚未保存整周排期</span>
+                  </template>
+                </div>
+              </div>
+            </div>
+            <ChevronRight
+              class="h-4 w-4 shrink-0 text-ink-disabled group-hover:text-brand transition-colors"
+              :stroke-width="1.5"
+              aria-hidden="true"
+            />
+          </button>
 
-    <section class="stats-grid">
-      <div class="svp-surface-card stat-card">
-        <div class="stat-label">场地总数</div>
-        <div class="stat-value mono-text">{{ courts.length }}</div>
-      </div>
-      <div class="svp-surface-card stat-card">
-        <div class="stat-label">启用中</div>
-        <div class="stat-value mono-text is-success">{{ activeCourtCount }}</div>
-      </div>
-      <div class="svp-surface-card stat-card">
-        <div class="stat-label">已停用</div>
-        <div class="stat-value mono-text is-muted">{{ disabledCourtCount }}</div>
-      </div>
-      <div class="svp-surface-card stat-card">
-        <div class="stat-label">支持运动项目</div>
-        <div class="stat-value mono-text is-primary">{{ venue?.sportTypes.length ?? 0 }}</div>
-      </div>
-    </section>
-
-    <el-tabs v-model="activeWorkspaceTab" class="workspace-tabs">
-      <el-tab-pane label="场地管理" name="courts">
-        <section class="svp-surface-card courts-panel">
-      <div class="panel-header">
-        <div>
-          <h2 class="panel-title">场地管理</h2>
-          <p class="panel-subtitle">
-            按运动项目自动递增分配 01、02 流水编号，点击新增即可一键创建场地
-          </p>
+          <!-- Readiness 3: Pricing Coverage -->
+          <button
+            type="button"
+            class="group flex items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-surface-hover"
+            @click="requestTabSwitch('pricing')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <CheckCircle2
+                v-if="
+                  hasConfiguredWeekly &&
+                  pricingReadinessLoaded &&
+                  unpricedOperatingHoursCount === 0 &&
+                  venue.sportTypes.length > 0
+                "
+                class="h-4 w-4 shrink-0 text-status-success-dot"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <AlertTriangle
+                v-else
+                class="h-4 w-4 shrink-0 text-status-warning-dot"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <div class="min-w-0">
+                <div class="text-[11px] text-ink-muted">分时定价覆盖</div>
+                <div class="text-[13px] font-semibold text-ink num-tabular truncate">
+                  <template v-if="!pricingReadinessLoaded || !schedulesReadinessLoaded">
+                    校验中...
+                  </template>
+                  <template v-else-if="!hasConfiguredWeekly">
+                    待配置周排期后核验
+                  </template>
+                  <template v-else-if="unpricedOperatingHoursCount === 0">
+                    全部营业时段已覆盖定价
+                  </template>
+                  <template v-else>
+                    <span class="text-status-warning-text">
+                      {{ unpricedOperatingHoursCount }} 个营业小时未定价 · 去补齐
+                    </span>
+                  </template>
+                </div>
+              </div>
+            </div>
+            <ChevronRight
+              class="h-4 w-4 shrink-0 text-ink-disabled group-hover:text-brand transition-colors"
+              :stroke-width="1.5"
+              aria-hidden="true"
+            />
+          </button>
         </div>
+      </section>
 
-        <div class="panel-controls">
-          <el-select v-model="statusFilter" style="width: 128px">
-            <el-option label="全部状态" value="ALL" />
-            <el-option label="启用中" value="ACTIVE" />
-            <el-option label="已停用" value="DISABLED" />
-          </el-select>
+      <!-- Governance Alert: FORCED_OFFLINE -->
+      <AppInlineAlert
+        v-if="isForcedOffline"
+        tone="danger"
+        title="该场馆已被平台强制下架（场地、排期与定价已锁定为只读）"
+      >
+        <p class="mt-1 text-xs leading-relaxed">
+          下架原因：{{ venue.statusReason || '平台管理员已强制下架该场馆，请核查整改后提交申诉。' }}
+        </p>
+        <p class="mt-1 text-xs opacity-90 leading-relaxed">
+          <template v-if="isMerchantDisabled">
+            当前商家主体亦处于停用状态，需先完成商家恢复申诉后，方可单独申诉该场馆。
+          </template>
+          <template v-else>
+            您仍可点击右上角「编辑资料」完善基础信息；完成整改后提交申诉，通过后将恢复为「未上架」状态。
+          </template>
+        </p>
 
-          <el-button :loading="loadingCourts" :icon="Refresh" @click="fetchCourts">
-            刷新
-          </el-button>
-
-          <el-button
-            v-if="singleDirectSport"
-            type="primary"
-            :icon="Plus"
-            :loading="creatingCourt"
-            :disabled="!canWriteCourts"
-            @click="handleCreateCourt(singleDirectSport)"
+        <template #actions>
+          <AppButton
+            v-if="isMerchantDisabled"
+            variant="secondary"
+            size="sm"
+            @click="router.push('/merchant/appeals')"
           >
-            新增{{ formatSportLabel(singleDirectSport) }}场地（{{ singleDirectNextCode }}号场）
-          </el-button>
+            先前往申诉恢复商家
+          </AppButton>
+          <template v-else-if="pendingVenueAppeal">
+            <StatusBadge label="整改申诉审核中" tone="warning" compact />
+            <AppButton
+              variant="secondary"
+              size="sm"
+              @click="router.push('/merchant/appeals')"
+            >
+              查看申诉记录
+            </AppButton>
+          </template>
+          <template v-else>
+            <AppButton variant="danger" size="sm" @click="appealModalOpen = true">
+              提交整改申诉
+            </AppButton>
+            <AppButton
+              variant="secondary"
+              size="sm"
+              @click="router.push('/merchant/appeals')"
+            >
+              申诉记录
+            </AppButton>
+          </template>
+        </template>
+      </AppInlineAlert>
 
-          <el-dropdown
-            v-else
-            trigger="click"
-            :disabled="!canWriteCourts || creatingCourt || sportTabItems.length === 0"
-            @command="handleDropdownCreate"
+      <!-- Governance Alert: Review REJECTED -->
+      <AppInlineAlert
+        v-else-if="venue.reviewStatus === 'REJECTED'"
+        tone="warning"
+        title="场馆审核未通过"
+        :description="`驳回原因：${venue.statusReason || '请核查场馆基础资料是否符合平台要求。'}修改并保存场馆资料后将自动重新提交平台审核。`"
+      >
+        <template #actions>
+          <AppButton
+            variant="secondary"
+            size="sm"
+            :disabled="!canWriteVenue"
+            @click="venueDrawerOpen = true"
           >
-            <el-button
-              type="primary"
-              :icon="Plus"
+            编辑资料并重提
+          </AppButton>
+        </template>
+      </AppInlineAlert>
+
+      <!-- URL-Synchronized Workspace Tabs -->
+      <AppTabs
+        :model-value="activeTab"
+        :items="workspaceTabs"
+        variant="underline"
+        aria-label="场馆经营配置切换"
+        @change="(tab) => requestTabSwitch(tab as VenueWorkspaceTab)"
+      />
+
+      <!-- Tab 1: Courts Management -->
+      <section
+        v-if="activeTab === 'courts'"
+        class="rounded-card border border-border-subtle bg-surface"
+      >
+        <div
+          class="flex items-center justify-between gap-4 border-b border-border-subtle px-5 py-4 rounded-t-card"
+        >
+          <div class="min-w-0">
+            <h2 class="text-[15px] font-semibold text-ink">场地管理</h2>
+            <p class="mt-0.5 text-xs text-ink-muted">
+              按运动项目自动递增分配 01、02 流水编号；停用场地不影响已生成的历史预约订单
+            </p>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <div class="w-[128px]">
+              <AppSelect
+                :model-value="statusFilter"
+                :options="courtStatusFilterOptions"
+                size="sm"
+                @update:model-value="(val) => { statusFilter = (val as CourtStatus | 'ALL') || 'ALL'; }"
+              />
+            </div>
+
+            <AppButton
+              variant="ghost"
+              size="sm"
+              :loading="loadingCourts"
+              @click="fetchCourts"
+            >
+              <template #icon>
+                <RefreshCw class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+              </template>
+              刷新
+            </AppButton>
+
+            <!-- Direct quick-add button when single sport or filtered to a specific sport -->
+            <AppButton
+              v-if="singleDirectSport"
+              variant="primary"
+              size="sm"
               :loading="creatingCourt"
               :disabled="!canWriteCourts"
+              @click="handleCreateCourt(singleDirectSport)"
             >
-              <span>新增场地</span>
-              <el-icon class="el-icon--right"><ArrowDown /></el-icon>
-            </el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item
+              <template #icon>
+                <Plus class="h-3.5 w-3.5" :stroke-width="1.75" aria-hidden="true" />
+              </template>
+              新增{{ formatSportLabel(singleDirectSport) }}（{{ singleDirectNextCode }}号场）
+            </AppButton>
+
+            <!-- Multi-sport quick-add dropdown -->
+            <div v-else ref="addCourtMenuRef" class="relative">
+              <AppButton
+                variant="primary"
+                size="sm"
+                :loading="creatingCourt"
+                :disabled="!canWriteCourts || sportTabItems.length === 0"
+                @click="addCourtMenuOpen = !addCourtMenuOpen"
+              >
+                <template #icon>
+                  <Plus class="h-3.5 w-3.5" :stroke-width="1.75" aria-hidden="true" />
+                </template>
+                <span>新增场地</span>
+                <ChevronDown class="ml-1 h-3.5 w-3.5" :stroke-width="1.75" aria-hidden="true" />
+              </AppButton>
+
+              <div
+                v-if="addCourtMenuOpen"
+                class="absolute right-0 mt-1.5 w-[228px] rounded-card border border-border-default bg-surface py-1"
+                :style="{ boxShadow: 'var(--shadow-popover)', zIndex: 'var(--z-popover)' }"
+                role="menu"
+              >
+                <button
                   v-for="item in sportTabItems"
                   :key="item.value"
-                  :command="item.value"
+                  type="button"
+                  role="menuitem"
+                  class="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-ink hover:bg-surface-hover transition-colors"
+                  @click="handleDropdownCreate(item.value)"
                 >
-                  新增{{ item.label }}场地（自动编号 {{ item.nextCode }}）
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+                  <span class="font-medium">新增{{ item.label }}场地</span>
+                  <span class="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-ink-muted num-tabular">
+                    {{ item.nextCode }}号场
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div class="sport-filter-tabs">
-        <button
-          type="button"
-          class="filter-pill"
-          :class="{ 'is-active': activeSportTab === 'ALL' }"
-          @click="activeSportTab = 'ALL'"
+        <!-- Sport Filter Pills -->
+        <div
+          v-if="sportTabItems.length > 0"
+          class="flex flex-wrap items-center gap-1.5 border-b border-border-subtle bg-surface-subtle px-5 py-2.5"
         >
-          <span>全部项目</span>
-          <span class="pill-count">{{ courts.length }}</span>
-        </button>
-        <button
-          v-for="item in sportTabItems"
-          :key="item.value"
-          type="button"
-          class="filter-pill"
-          :class="{ 'is-active': activeSportTab === item.value }"
-          @click="activeSportTab = item.value"
-        >
-          <span>{{ item.label }}</span>
-          <span class="pill-count">{{ item.count }}</span>
-        </button>
-      </div>
-
-      <div v-loading="loadingCourts" class="courts-grid-wrap">
-        <el-empty
-          v-if="!loadingCourts && filteredCourts.length === 0"
-          :description="
-            courts.length === 0 ? '该场馆暂未添加任何场地' : '当前筛选条件下暂无场地'
-          "
-        >
-          <el-button
-            v-if="singleDirectSport && canWriteCourts"
-            type="primary"
-            :icon="Plus"
-            :loading="creatingCourt"
-            @click="handleCreateCourt(singleDirectSport)"
+          <button
+            type="button"
+            :class="[
+              'inline-flex items-center gap-1.5 h-7 rounded-control px-2.5 text-xs font-medium transition-colors',
+              activeSportTab === 'ALL'
+                ? 'bg-brand-soft text-brand font-semibold'
+                : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
+            ]"
+            @click="activeSportTab = 'ALL'"
           >
-            立即新增{{ formatSportLabel(singleDirectSport) }} {{ singleDirectNextCode }}号场
-          </el-button>
-        </el-empty>
+            <span>全部项目</span>
+            <span class="rounded px-1.5 py-0.5 text-[10px] leading-none bg-surface text-ink-muted num-tabular">
+              {{ courts.length }}
+            </span>
+          </button>
 
-        <div v-else class="courts-grid">
+          <button
+            v-for="item in sportTabItems"
+            :key="item.value"
+            type="button"
+            :class="[
+              'inline-flex items-center gap-1.5 h-7 rounded-control px-2.5 text-xs font-medium transition-colors',
+              activeSportTab === item.value
+                ? 'bg-brand-soft text-brand font-semibold'
+                : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
+            ]"
+            @click="activeSportTab = item.value"
+          >
+            <span>{{ item.label }}</span>
+            <span class="rounded px-1.5 py-0.5 text-[10px] leading-none bg-surface text-ink-muted num-tabular">
+              {{ item.count }}
+            </span>
+          </button>
+        </div>
+
+        <!-- Courts Content -->
+        <div v-if="courtsError" class="p-6">
+          <AppErrorState
+            title="加载场地列表失败"
+            :description="courtsError"
+            @retry="fetchCourts"
+          />
+        </div>
+
+        <div v-else-if="loadingCourts && courts.length === 0" class="p-5 grid grid-cols-4 gap-3">
+          <div
+            v-for="idx in 8"
+            :key="idx"
+            class="rounded-card border border-border-subtle p-4 space-y-3"
+          >
+            <div class="flex justify-between">
+              <AppSkeleton width="52px" height="18px" />
+              <AppSkeleton width="56px" height="18px" />
+            </div>
+            <AppSkeleton width="120px" height="20px" />
+            <AppSkeleton width="140px" height="12px" />
+          </div>
+        </div>
+
+        <div v-else-if="filteredCourts.length === 0" class="p-4">
+          <AppEmptyState
+            :title="courts.length === 0 ? '该场馆暂未添加任何场地' : '当前筛选条件下暂无场地'"
+            :description="
+              courts.length === 0
+                ? '点击右上角新增场地，系统将自动按项目分配流水编号。'
+                : '请尝试切换运动项目或场地状态筛选条件。'
+            "
+            compact
+          >
+            <template #icon>
+              <LayoutGrid class="h-5 w-5" :stroke-width="1.5" aria-hidden="true" />
+            </template>
+            <template #actions>
+              <AppButton
+                v-if="courts.length === 0 && singleDirectSport && canWriteCourts"
+                variant="primary"
+                size="sm"
+                :loading="creatingCourt"
+                @click="handleCreateCourt(singleDirectSport)"
+              >
+                立即新增{{ formatSportLabel(singleDirectSport) }} {{ singleDirectNextCode }}号场
+              </AppButton>
+              <AppButton
+                v-else-if="courts.length > 0"
+                variant="secondary"
+                size="sm"
+                @click="activeSportTab = 'ALL'; statusFilter = 'ALL'"
+              >
+                重置筛选条件
+              </AppButton>
+            </template>
+          </AppEmptyState>
+        </div>
+
+        <div v-else class="p-5 grid grid-cols-4 gap-3">
           <article
             v-for="court in filteredCourts"
             :key="court.courtId"
-            class="court-card"
-            :class="{ 'is-disabled': court.courtStatus === 'DISABLED' }"
+            :class="[
+              'flex flex-col justify-between rounded-card border border-border-subtle p-3.5 transition-colors',
+              court.courtStatus === 'DISABLED'
+                ? 'bg-surface-subtle/80 opacity-80'
+                : 'bg-surface hover:border-border-strong',
+            ]"
           >
-            <div class="court-card-top">
-              <el-tag size="small" effect="plain">
-                {{ formatSportLabel(court.sportType) }}
-              </el-tag>
-              <el-tag
-                size="small"
-                :type="courtStatusMeta[court.courtStatus]?.type ?? 'info'"
-                effect="light"
-              >
-                {{ courtStatusMeta[court.courtStatus]?.label ?? court.courtStatus }}
-              </el-tag>
-            </div>
-
-            <div class="court-card-body">
-              <div class="court-code-badge mono-text">{{ court.courtCode }}</div>
-              <div class="court-title">
-                {{ formatCourtDisplayName(court.sportType, court.courtCode) }}
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <span
+                  class="rounded-badge border border-border-subtle bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-ink-secondary"
+                >
+                  {{ formatSportLabel(court.sportType) }}
+                </span>
+                <StatusBadge
+                  :label="COURT_STATUS_SPEC[court.courtStatus].label"
+                  :tone="COURT_STATUS_SPEC[court.courtStatus].tone"
+                  :show-dot="COURT_STATUS_SPEC[court.courtStatus].showDot"
+                  compact
+                />
               </div>
-              <div class="court-updated">更新于 {{ formatDateTime(court.updatedAt) }}</div>
+
+              <div>
+                <div class="flex items-baseline gap-2">
+                  <span
+                    class="rounded bg-surface-muted px-1.5 py-0.5 text-xs font-semibold text-ink font-mono-code"
+                  >
+                    {{ court.courtCode }}
+                  </span>
+                  <h3 class="text-sm font-semibold text-ink truncate">
+                    {{ formatCourtDisplayName(court.sportType, court.courtCode) }}
+                  </h3>
+                </div>
+                <p class="mt-1 text-[11px] text-ink-muted num-tabular">
+                  更新于 {{ formatDateTime(court.updatedAt, venue.zoneId) }}
+                </p>
+              </div>
             </div>
 
-            <div class="court-card-actions">
-              <el-button
-                link
-                type="primary"
+            <div class="mt-3 flex items-center justify-between border-t border-border-subtle pt-2.5">
+              <button
+                type="button"
                 :disabled="!canWriteCourts"
-                @click="openEditCourtDialog(court)"
+                class="text-xs font-medium text-brand hover:underline disabled:text-ink-disabled disabled:no-underline"
+                @click="openEditCourtModal(court)"
               >
                 编辑编号/项目
-              </el-button>
-              <el-button
-                link
-                :type="court.courtStatus === 'ACTIVE' ? 'warning' : 'success'"
-                :disabled="!canWriteCourts"
-                :loading="statusUpdatingCourtId === court.courtId"
-                @click="toggleCourtStatus(court)"
+              </button>
+              <button
+                type="button"
+                :disabled="!canWriteCourts || statusUpdatingCourtId === court.courtId"
+                :class="[
+                  'text-xs font-medium hover:underline disabled:text-ink-disabled disabled:no-underline',
+                  court.courtStatus === 'ACTIVE'
+                    ? 'text-status-warning-text'
+                    : 'text-status-success-text',
+                ]"
+                @click="requestToggleCourtStatus(court)"
               >
-                {{ court.courtStatus === 'ACTIVE' ? '停用' : '启用' }}
-              </el-button>
+                {{
+                  statusUpdatingCourtId === court.courtId
+                    ? '处理中...'
+                    : court.courtStatus === 'ACTIVE'
+                      ? '停用'
+                      : '启用'
+                }}
+              </button>
             </div>
           </article>
         </div>
-      </div>
-    </section>
-      </el-tab-pane>
+      </section>
 
-      <el-tab-pane label="营业排期" name="schedules" lazy>
-        <VenueSchedulePanel
-          v-if="venue"
-          :venue="venue"
-          :readonly="isForcedOffline || isMerchantDisabled"
-        />
-      </el-tab-pane>
+      <!-- Tab 2: Weekly Schedules & Special Dates -->
+      <VenueSchedulePanel
+        v-else-if="activeTab === 'schedules'"
+        ref="schedulePanelRef"
+        :venue="venue"
+        :readonly="isPanelReadonly"
+        @updated="refreshReadiness"
+      />
 
-      <el-tab-pane label="价格规则" name="pricing" lazy>
-        <VenuePricingPanel
-          v-if="venue"
-          :venue="venue"
-          :courts="courts"
-          :readonly="isForcedOffline || isMerchantDisabled"
-        />
-      </el-tab-pane>
-    </el-tabs>
+      <!-- Tab 3: 7×24 Pricing Matrix & Special Dates -->
+      <VenuePricingPanel
+        v-else-if="activeTab === 'pricing'"
+        :venue="venue"
+        :courts="courts"
+        :readonly="isPanelReadonly"
+        @updated="refreshReadiness"
+      />
+    </template>
 
-    <VenueFormDialog
-      v-model="venueEditDialogVisible"
+    <!-- Edit Venue Info Right Drawer (Reuses VenueFormDrawerV2) -->
+    <VenueFormDrawerV2
+      v-model:open="venueDrawerOpen"
       :venue="venue"
       @success="refreshAll"
     />
 
-    <el-dialog
-      v-model="courtEditDialogVisible"
-      title="编辑场地"
-      width="420px"
-      :close-on-click-modal="false"
-      :close-on-press-escape="!courtEditSubmitting"
-      :show-close="!courtEditSubmitting"
-      destroy-on-close
+    <!-- Edit Court Modal -->
+    <AppModal
+      v-model:open="courtEditOpen"
+      title="编辑场地编号与所属项目"
+      :subtitle="editingCourt ? formatCourtDisplayName(editingCourt.sportType, editingCourt.courtCode) : ''"
+      width="sm"
+      :busy="courtEditSubmitting"
     >
-      <el-alert
-        v-if="courtEditError"
-        type="error"
-        :title="courtEditError"
-        show-icon
-        :closable="false"
-        class="dialog-alert"
-      />
+      <form id="court-edit-form" class="space-y-4" novalidate @submit.prevent="submitCourtEdit">
+        <AppInlineAlert v-if="courtEditError" tone="danger" compact :description="courtEditError" />
 
-      <el-form
-        ref="courtEditFormRef"
-        :model="courtEditForm"
-        :rules="courtEditRules"
-        label-position="top"
-        require-asterisk-position="right"
-      >
-        <el-form-item label="运动类型" prop="sportType">
-          <el-select
-            v-model="courtEditForm.sportType"
-            placeholder="请选择运动类型"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="item in sportTabItems"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </el-select>
-        </el-form-item>
+        <AppSelect
+          id="ce-sport"
+          :model-value="courtEditForm.sportType"
+          label="运动项目"
+          placeholder="请选择运动项目"
+          :options="sportSelectOptions"
+          :error="courtFieldErrors.sportType"
+          required
+          @update:model-value="(val) => {
+            courtEditForm.sportType = (val as SportType) || '';
+            courtFieldErrors.sportType = '';
+          }"
+        />
 
-        <el-form-item
-          label="场地编号（留空则在切换项目时自动顺延分配）"
-          prop="courtCode"
-        >
-          <el-input
-            v-model="courtEditForm.courtCode"
-            maxlength="48"
-            placeholder="例如：01；留空自动顺延分配"
-          />
-        </el-form-item>
-      </el-form>
+        <AppInput
+          id="ce-code"
+          v-model="courtEditForm.courtCode"
+          label="场地编号"
+          placeholder="如：01、VIP-A（切换项目时留空自动顺延分配）"
+          hint="最多 48 个字符；切换运动项目时若留空，系统将自动按目标项目递增编号"
+          :maxlength="48"
+          :error="courtFieldErrors.courtCode"
+          @update:model-value="courtFieldErrors.courtCode = ''"
+        />
+      </form>
 
       <template #footer>
-        <div class="dialog-footer">
-          <el-button :disabled="courtEditSubmitting" @click="courtEditDialogVisible = false">
-            取消
-          </el-button>
-          <el-button type="primary" :loading="courtEditSubmitting" @click="submitCourtEdit">
-            保存修改
-          </el-button>
-        </div>
+        <AppButton variant="ghost" :disabled="courtEditSubmitting" @click="courtEditOpen = false">
+          取消
+        </AppButton>
+        <AppButton
+          type="submit"
+          form="court-edit-form"
+          variant="primary"
+          :loading="courtEditSubmitting"
+        >
+          保存修改
+        </AppButton>
       </template>
-    </el-dialog>
+    </AppModal>
 
-    <GovernanceAppealDialog
-      v-model="appealDialogVisible"
+    <!-- Venue Status Transition Confirm Modal -->
+    <AppConfirmModal
+      v-model:open="statusConfirmOpen"
+      :title="pendingTargetStatus ? `确认${TARGET_STATUS_META[pendingTargetStatus].label}` : '确认状态变更'"
+      :subtitle="venue?.venueName"
+      :description="
+        pendingTargetStatus && venue
+          ? `确定将场馆「${venue.venueName}」切换为「${TARGET_STATUS_META[pendingTargetStatus].label}」吗？`
+          : ''
+      "
+      :impact-warning="pendingTargetStatus ? TARGET_STATUS_META[pendingTargetStatus].impact : ''"
+      :tone="pendingTargetStatus ? TARGET_STATUS_META[pendingTargetStatus].tone : 'primary'"
+      :confirm-text="pendingTargetStatus ? TARGET_STATUS_META[pendingTargetStatus].label : '确认'"
+      :busy="statusUpdatingVenue"
+      @confirm="confirmVenueStatusChange"
+    />
+
+    <!-- Court Status Toggle Confirm Modal -->
+    <AppConfirmModal
+      v-model:open="courtStatusConfirmOpen"
+      :title="pendingToggleCourt?.courtStatus === 'ACTIVE' ? '确认停用场地' : '确认启用场地'"
+      :subtitle="
+        pendingToggleCourt
+          ? formatCourtDisplayName(pendingToggleCourt.sportType, pendingToggleCourt.courtCode)
+          : ''
+      "
+      :description="
+        pendingToggleCourt
+          ? `确定要${pendingToggleCourt.courtStatus === 'ACTIVE' ? '停用' : '启用'}「${formatCourtDisplayName(pendingToggleCourt.sportType, pendingToggleCourt.courtCode)}」吗？`
+          : ''
+      "
+      :impact-warning="
+        pendingToggleCourt?.courtStatus === 'ACTIVE'
+          ? '停用后该场地将不再出现在消费端可约矩阵中，已确认的历史预约订单不受影响。'
+          : '启用后该场地将立即参与场馆可约时间片计算。'
+      "
+      :tone="pendingToggleCourt?.courtStatus === 'ACTIVE' ? 'warning' : 'primary'"
+      :confirm-text="pendingToggleCourt?.courtStatus === 'ACTIVE' ? '确认停用' : '确认启用'"
+      :busy="Boolean(statusUpdatingCourtId)"
+      @confirm="confirmToggleCourtStatus"
+    />
+
+    <!-- Unsaved Weekly Schedule Leave Guard Modal -->
+    <AppConfirmModal
+      v-model:open="unsavedGuardOpen"
+      title="常规营业排期有未保存的修改"
+      description="您对常规星期营业排期做了修改但尚未点击「保存整周排期」。现在离开将丢失本次未保存的排期调整。"
+      tone="warning"
+      confirm-text="放弃修改并离开"
+      cancel-text="留在此页继续编辑"
+      @confirm="confirmDiscardUnsavedAndProceed"
+    />
+
+    <!-- Venue Governance Appeal Modal -->
+    <GovernanceAppealModalV2
+      v-if="venue"
+      v-model:open="appealModalOpen"
       target-type="VENUE"
-      :target-name="venue?.venueName || ''"
-      :venue-id="venue?.venueId ?? null"
-      :governance-reason="venue?.statusReason ?? null"
+      :target-name="venue.venueName"
+      :venue-id="venue.venueId"
+      :governance-reason="venue.statusReason"
       :default-contact-name="merchantStore.profile?.contactName"
-      :default-contact-phone="venue?.contactPhone || merchantStore.profile?.contactPhone"
-      @submitted="fetchPendingVenueAppeal"
+      :default-contact-phone="venue.contactPhone || merchantStore.profile?.contactPhone"
+      @submitted="handleVenueAppealSubmitted"
     />
   </div>
 </template>
-
-<style scoped>
-.venue-workspace-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.top-nav-bar {
-  display: flex;
-  align-items: center;
-}
-
-.back-btn {
-  font-size: 13px;
-  padding: 0;
-}
-
-.venue-hero-card {
-  padding: 20px 24px;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 20px;
-  flex-wrap: wrap;
-}
-
-.hero-main {
-  flex: 1;
-  min-width: 280px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.hero-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.venue-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--svp-text-primary);
-}
-
-.hero-badges {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.hero-meta-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  font-size: 13px;
-  color: var(--svp-text-secondary);
-}
-
-.meta-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.venue-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--svp-text-muted);
-}
-
-.hero-sports {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.sports-prefix {
-  font-size: 12px;
-  color: var(--svp-text-muted);
-}
-
-.hero-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.stat-card {
-  padding: 16px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.stat-label {
-  font-size: 12px;
-  color: var(--svp-text-muted);
-}
-
-.stat-value {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--svp-text-primary);
-  line-height: 1.2;
-}
-
-.stat-value.is-success {
-  color: var(--svp-success);
-}
-
-.stat-value.is-muted {
-  color: var(--svp-text-muted);
-}
-
-.stat-value.is-primary {
-  color: var(--svp-primary);
-}
-
-.courts-panel {
-  padding: 20px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.panel-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--svp-text-primary);
-}
-
-.panel-subtitle {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--svp-text-muted);
-}
-
-.panel-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.sport-filter-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--svp-border);
-}
-
-.filter-pill {
-  border: 1px solid var(--svp-border);
-  background: var(--svp-bg-page);
-  color: var(--svp-text-secondary);
-  border-radius: var(--svp-radius-md);
-  height: 32px;
-  padding: 0 12px;
-  font-size: 13px;
-  font-family: inherit;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  transition:
-    background-color var(--svp-duration-fast) var(--svp-ease),
-    border-color var(--svp-duration-fast) var(--svp-ease),
-    color var(--svp-duration-fast) var(--svp-ease);
-}
-
-.filter-pill:hover {
-  border-color: var(--svp-border-strong);
-  color: var(--svp-ink);
-}
-
-.filter-pill.is-active {
-  background: var(--svp-primary);
-  border-color: var(--svp-primary);
-  color: var(--svp-text-inverse);
-  font-weight: 600;
-}
-
-.pill-count {
-  font-size: 12px;
-  opacity: 0.85;
-}
-
-.courts-grid-wrap {
-  min-height: 180px;
-}
-
-.courts-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
-  gap: 16px;
-}
-
-.court-card {
-  border: 1px solid var(--svp-border);
-  border-radius: var(--svp-radius-md);
-  background: var(--svp-bg-card);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  transition:
-    border-color var(--svp-duration-fast) var(--svp-ease),
-    box-shadow var(--svp-duration-fast) var(--svp-ease);
-}
-
-.court-card:hover {
-  border-color: var(--svp-border-strong);
-  box-shadow: var(--svp-shadow-sm);
-}
-
-.court-card.is-disabled {
-  background: var(--svp-bg-subtle);
-  opacity: 0.82;
-}
-
-.court-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.court-card-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.court-code-badge {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--svp-text-primary);
-  line-height: 1.1;
-}
-
-.court-title {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--svp-text-secondary);
-}
-
-.court-updated {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--svp-text-muted);
-}
-
-.court-card-actions {
-  padding-top: 12px;
-  border-top: 1px dashed var(--svp-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.dialog-alert {
-  margin-bottom: 16px;
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-}
-
-.forced-offline-card {
-  padding: 16px 20px;
-  border-radius: var(--svp-radius-lg);
-  background: var(--svp-danger-bg);
-  border: 1px solid var(--svp-danger-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.forced-offline-main {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  flex: 1;
-  min-width: 260px;
-}
-
-.forced-offline-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--svp-radius-md);
-  background: var(--svp-bg-card);
-  border: 1px solid var(--svp-danger-border);
-  color: var(--svp-danger);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  flex-shrink: 0;
-}
-
-.forced-offline-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.forced-offline-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--svp-danger-text);
-}
-
-.forced-offline-reason {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--svp-danger);
-}
-
-.forced-offline-desc {
-  margin: 0;
-  font-size: 12px;
-  color: var(--svp-danger-text);
-  line-height: 1.5;
-}
-
-.forced-offline-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-@media (max-width: 900px) {
-  .stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-</style>

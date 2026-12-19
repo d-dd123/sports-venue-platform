@@ -1,231 +1,214 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus';
-import { Refresh, Search, View } from '@element-plus/icons-vue';
-import { orderApi } from '@/api/order';
-import OrderReadonlyDetailDrawer from '@/components/order/OrderReadonlyDetailDrawer.vue';
-import { isApiRequestError } from '@/types/api';
+import { Eye, ReceiptText, RefreshCw, Search } from 'lucide-vue-next';
+import {
+  AppButton,
+  AppDataTable,
+  AppDatePicker,
+  AppEmptyState,
+  AppFilterBar,
+  AppInput,
+  AppPageHeader,
+  AppSelect,
+  StatusBadge,
+  type DataTableColumn,
+} from '@/components/ui';
+import { OrderReadonlyDrawerV2 } from '@/components/v2';
+import { ADMIN_ORDER_STATUS_OPTIONS, useAdminOrders } from '@/composables/useAdminOrders';
+import {
+  ORDER_CLOSE_REASON_TEXT,
+  resolveOrderCompositeStatusSpec,
+} from '@/domain/statusRegistry';
 import { formatUtcDateTimeInZone } from '@/types/booking';
 import { formatCourtDisplayName } from '@/types/court';
-import {
-  ORDER_CLOSE_REASON_LABEL,
-  ORDER_STATUS_META,
-  type OrderDetail,
-  type OrderStatus,
-  type OrderSummary,
-} from '@/types/order';
+import type { OrderStatus, OrderSummary } from '@/types/order';
 import { SPORT_TYPE_LABEL_MAP } from '@/types/venue';
-import { formatConsumerPrice } from '@/utils/venueBookingView';
+import { formatCurrency } from '@/utils/formatters';
 
-const loading = ref(false);
-const items = ref<OrderSummary[]>([]);
-const page = ref(1);
-const pageSize = ref(20);
-const total = ref(0);
+const {
+  loading,
+  loadError,
+  items,
+  page,
+  pageSize,
+  total,
+  filters,
+  advancedFilterCount,
+  hasActiveFilters,
+  drawerOpen,
+  loadingDetail,
+  detailError,
+  currentDetail,
+  fetchOrders,
+  handleSearch,
+  handleReset,
+  handlePageChange,
+  openDetail,
+  retryDetail,
+} = useAdminOrders();
 
-const filters = reactive<{
-  orderNo: string;
-  status: OrderStatus | '';
-  userId: string;
-  merchantId: string;
-  venueId: string;
-  businessDate: string;
-}>({
-  orderNo: '',
-  status: '',
-  userId: '',
-  merchantId: '',
-  venueId: '',
-  businessDate: '',
-});
-
-const drawerVisible = ref(false);
-const loadingDetail = ref(false);
-const currentDetail = ref<OrderDetail | null>(null);
-
-const orderStatusOptions: Array<{ value: OrderStatus; label: string }> = [
-  { value: 'PENDING_PAYMENT', label: '待支付' },
-  { value: 'PAID', label: '已支付' },
-  { value: 'CLOSED', label: '已关闭' },
+const columns: DataTableColumn[] = [
+  { key: 'orderNo', label: '订单编号 / ID', width: '188px', fixed: 'left', numeric: true },
+  { key: 'subjects', label: '下单用户与归属商家', width: '192px' },
+  { key: 'venue', label: '场馆与场地', width: '198px' },
+  { key: 'schedule', label: '预约日期 / 时长', width: '118px', numeric: true },
+  { key: 'totalAmount', label: '订单总额', width: '104px', align: 'right', numeric: true },
+  { key: 'status', label: '订单与退款状态', width: '142px' },
+  { key: 'createdAt', label: '创建时间', width: '148px', numeric: true },
+  { key: 'actions', label: '操作', width: '88px', fixed: 'right', align: 'right' },
 ];
-
-async function fetchOrders(): Promise<void> {
-  loading.value = true;
-  try {
-    const result = await orderApi.listAdminOrders({
-      page: page.value,
-      pageSize: pageSize.value,
-      orderNo: filters.orderNo,
-      status: filters.status,
-      userId: filters.userId,
-      merchantId: filters.merchantId,
-      venueId: filters.venueId,
-      businessDate: filters.businessDate,
-    });
-    items.value = result.items;
-    total.value = result.total;
-    page.value = result.page;
-    pageSize.value = result.pageSize;
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '加载平台订单列表失败');
-  } finally {
-    loading.value = false;
-  }
-}
-
-function handleSearch(): void {
-  page.value = 1;
-  void fetchOrders();
-}
-
-function handleReset(): void {
-  filters.orderNo = '';
-  filters.status = '';
-  filters.userId = '';
-  filters.merchantId = '';
-  filters.venueId = '';
-  filters.businessDate = '';
-  page.value = 1;
-  void fetchOrders();
-}
-
-function handlePageChange(nextPage: number): void {
-  page.value = nextPage;
-  void fetchOrders();
-}
-
-function handlePageSizeChange(nextSize: number): void {
-  pageSize.value = nextSize;
-  page.value = 1;
-  void fetchOrders();
-}
-
-async function openDetail(orderId: string): Promise<void> {
-  drawerVisible.value = true;
-  loadingDetail.value = true;
-  currentDetail.value = null;
-  try {
-    currentDetail.value = await orderApi.getAdminOrderDetail(orderId);
-  } catch (error) {
-    ElMessage.error(isApiRequestError(error) ? error.message : '加载订单详情失败');
-  } finally {
-    loadingDetail.value = false;
-  }
-}
-
-onMounted(() => {
-  void fetchOrders();
-});
 </script>
 
 <template>
-  <div class="admin-orders-page">
-    <section class="svp-surface-card header-card">
-      <div class="header-row">
-        <div>
-          <h1 class="page-heading">平台订单</h1>
-          <p class="page-subheading">
-            只读检索全平台订单、费用明细与支付记录
-          </p>
-        </div>
-        <el-button :icon="Refresh" :loading="loading" @click="fetchOrders">
+  <div class="space-y-4">
+    <AppPageHeader
+      title="全平台订单监控"
+      subtitle="跨商家只读检索全平台预约订单、逐片价格快照、支付尝试与退款流水记录"
+    >
+      <template #badge>
+        <StatusBadge :label="`共 ${total} 笔订单`" tone="neutral" :show-dot="false" compact />
+      </template>
+      <template #actions>
+        <AppButton variant="secondary" size="sm" :loading="loading" @click="fetchOrders">
+          <template #icon>
+            <RefreshCw class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+          </template>
           刷新
-        </el-button>
-      </div>
+        </AppButton>
+      </template>
+    </AppPageHeader>
 
-      <div class="filter-bar">
-        <el-input
+    <!-- Compact Multi-Filter Bar with Collapsible Exact-ID Advanced Filters -->
+    <AppFilterBar
+      :loading="loading"
+      :show-reset="hasActiveFilters"
+      :advanced-count="advancedFilterCount"
+      @search="handleSearch"
+      @reset="handleReset"
+    >
+      <div class="w-[228px]">
+        <AppInput
           v-model="filters.orderNo"
+          placeholder="订单编号（支持模糊检索）"
+          size="sm"
           clearable
-          placeholder="订单编号（支持模糊）"
-          style="width: 208px"
-          @keyup.enter="handleSearch"
-        />
-
-        <el-select
-          v-model="filters.status"
-          clearable
-          placeholder="全部状态"
-          style="width: 144px"
+          @enter="handleSearch"
         >
-          <el-option
-            v-for="opt in orderStatusOptions"
-            :key="opt.value"
-            :label="opt.label"
-            :value="opt.value"
-          />
-        </el-select>
-
-        <el-input
-          v-model="filters.userId"
-          clearable
-          placeholder="用户 ID"
-          style="width: 160px"
-          @keyup.enter="handleSearch"
-        />
-
-        <el-input
-          v-model="filters.merchantId"
-          clearable
-          placeholder="商家 ID"
-          style="width: 160px"
-          @keyup.enter="handleSearch"
-        />
-
-        <el-input
-          v-model="filters.venueId"
-          clearable
-          placeholder="场馆 ID"
-          style="width: 160px"
-          @keyup.enter="handleSearch"
-        />
-
-        <el-date-picker
-          v-model="filters.businessDate"
-          type="date"
-          value-format="YYYY-MM-DD"
-          clearable
-          placeholder="预约日期"
-          style="width: 160px"
-        />
-
-        <el-button type="primary" :icon="Search" @click="handleSearch">
-          查询
-        </el-button>
-        <el-button @click="handleReset">重置</el-button>
+          <template #prefix>
+            <Search class="h-3.5 w-3.5 text-ink-muted" :stroke-width="1.5" aria-hidden="true" />
+          </template>
+        </AppInput>
       </div>
-    </section>
 
-    <section class="svp-surface-card table-card">
-      <el-table v-loading="loading" :data="items" stripe style="width: 100%">
-        <el-table-column label="订单编号" min-width="195">
-          <template #default="{ row }">
-            <div class="mono-text order-no-text">{{ (row as OrderSummary).orderNo }}</div>
-            <div class="sub-muted mono-text">ID {{ (row as OrderSummary).orderId }}</div>
-          </template>
-        </el-table-column>
+      <div class="w-[144px]">
+        <AppSelect
+          :model-value="filters.status"
+          :options="ADMIN_ORDER_STATUS_OPTIONS"
+          placeholder="订单状态"
+          size="sm"
+          @update:model-value="(val) => { filters.status = (val as OrderStatus | '') || ''; handleSearch(); }"
+        />
+      </div>
 
-        <el-table-column label="归属主体（用户 / 商家）" min-width="210">
-          <template #default="{ row }">
-            <div class="sub-muted">
-              用户：{{ (row as OrderSummary).userNickname || '未设置昵称' }}
-              <span class="mono-text">（{{ (row as OrderSummary).userId }}）</span>
+      <div class="w-[168px]">
+        <AppDatePicker
+          :model-value="filters.businessDate"
+          placeholder="预约日期"
+          size="sm"
+          clearable
+          @update:model-value="(val) => { filters.businessDate = String(val || ''); handleSearch(); }"
+        />
+      </div>
+
+      <template #advanced>
+        <div class="w-[200px]">
+          <AppInput
+            v-model="filters.userId"
+            placeholder="精确用户 ID"
+            size="sm"
+            numeric
+            clearable
+            @enter="handleSearch"
+          />
+        </div>
+        <div class="w-[200px]">
+          <AppInput
+            v-model="filters.merchantId"
+            placeholder="精确商家 ID"
+            size="sm"
+            numeric
+            clearable
+            @enter="handleSearch"
+          />
+        </div>
+        <div class="w-[200px]">
+          <AppInput
+            v-model="filters.venueId"
+            placeholder="精确场馆 ID"
+            size="sm"
+            numeric
+            clearable
+            @enter="handleSearch"
+          />
+        </div>
+      </template>
+    </AppFilterBar>
+
+    <!-- Wide Sticky-Column Order Table -->
+    <section class="rounded-card border border-border-subtle bg-surface overflow-hidden">
+      <AppDataTable
+        :columns="columns"
+        :rows="items"
+        :loading="loading"
+        :error="loadError"
+        row-key="orderId"
+        min-table-width="1178px"
+        :page="page"
+        :page-size="pageSize"
+        :total="total"
+        :page-size-options="[10, 20, 50]"
+        @retry="fetchOrders"
+        @page-change="handlePageChange"
+      >
+        <template #cell-orderNo="{ row }">
+          <div class="space-y-0.5">
+            <div class="font-semibold text-ink font-mono-code text-xs">
+              {{ (row as OrderSummary).orderNo }}
             </div>
-            <div class="mono-text sub-muted">商家：{{ (row as OrderSummary).merchantIdSnapshot }}</div>
-          </template>
-        </el-table-column>
+            <div class="text-[11px] text-ink-muted font-mono-code">
+              ID {{ (row as OrderSummary).orderId }}
+            </div>
+          </div>
+        </template>
 
-        <el-table-column label="场馆与场地" min-width="210">
-          <template #default="{ row }">
-            <div class="venue-name-text">{{ (row as OrderSummary).venueNameSnapshot }}</div>
-            <div class="court-meta">
-              <el-tag size="small" effect="plain">
+        <template #cell-subjects="{ row }">
+          <div class="space-y-0.5 text-xs max-w-[180px]">
+            <div class="text-ink truncate" :title="`${(row as OrderSummary).userNickname || '未设置昵称'} (${(row as OrderSummary).userId})`">
+              <span class="font-medium">{{ (row as OrderSummary).userNickname || '未设置昵称' }}</span>
+              <span class="ml-1 font-mono-code text-[11px] text-ink-muted">
+                ({{ (row as OrderSummary).userId }})
+              </span>
+            </div>
+            <div class="text-[11px] text-ink-muted font-mono-code truncate">
+              商家 {{ (row as OrderSummary).merchantIdSnapshot }}
+            </div>
+          </div>
+        </template>
+
+        <template #cell-venue="{ row }">
+          <div class="space-y-1 max-w-[186px]">
+            <div class="font-medium text-ink truncate" :title="(row as OrderSummary).venueNameSnapshot">
+              {{ (row as OrderSummary).venueNameSnapshot }}
+            </div>
+            <div class="flex items-center gap-1.5 text-xs text-ink-secondary">
+              <span
+                class="rounded-badge border border-border-subtle bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium"
+              >
                 {{
                   SPORT_TYPE_LABEL_MAP[(row as OrderSummary).sportTypeSnapshot] ??
                   (row as OrderSummary).sportTypeSnapshot
                 }}
-              </el-tag>
-              <span>
+              </span>
+              <span class="truncate">
                 {{
                   formatCourtDisplayName(
                     (row as OrderSummary).sportTypeSnapshot,
@@ -234,178 +217,99 @@ onMounted(() => {
                 }}
               </span>
             </div>
-          </template>
-        </el-table-column>
+          </div>
+        </template>
 
-        <el-table-column label="预约日期 / 时长" width="145">
-          <template #default="{ row }">
-            <div class="mono-text">{{ (row as OrderSummary).businessDate }}</div>
-            <div class="sub-muted">共 {{ (row as OrderSummary).slotCount }} 小时</div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="订单总额" width="115" align="right">
-          <template #default="{ row }">
-            <span class="amount-text mono-text">
-              {{ formatConsumerPrice((row as OrderSummary).totalAmount) }}
-            </span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="状态" width="160">
-          <template #default="{ row }">
-            <el-tag
-              size="small"
-              :type="
-                (row as OrderSummary).refundStatus === 'REFUNDED'
-                  ? 'info'
-                  : (ORDER_STATUS_META[(row as OrderSummary).orderStatus]?.type ?? 'info')
-              "
-            >
-              {{
-                (row as OrderSummary).refundStatus === 'REFUNDED'
-                  ? '已全额退款'
-                  : (ORDER_STATUS_META[(row as OrderSummary).orderStatus]?.label ??
-                    (row as OrderSummary).orderStatus)
-              }}
-            </el-tag>
-            <div v-if="(row as OrderSummary).closeReason" class="sub-muted">
-              {{
-                ORDER_CLOSE_REASON_LABEL[(row as OrderSummary).closeReason!] ??
-                (row as OrderSummary).closeReason
-              }}
+        <template #cell-schedule="{ row }">
+          <div class="space-y-0.5">
+            <div class="font-medium text-ink num-tabular">
+              {{ (row as OrderSummary).businessDate }}
             </div>
-          </template>
-        </el-table-column>
+            <div class="text-[11px] text-ink-muted num-tabular">
+              共 {{ (row as OrderSummary).slotCount }} 小时
+            </div>
+          </div>
+        </template>
 
-        <el-table-column label="创建时间" min-width="175">
-          <template #default="{ row }">
-            <span class="mono-text sub-muted">
-              {{
-                formatUtcDateTimeInZone(
-                  (row as OrderSummary).createdAt,
-                  (row as OrderSummary).venueZoneId,
+        <template #cell-totalAmount="{ row }">
+          <span class="font-semibold text-ink num-tabular">
+            {{ formatCurrency((row as OrderSummary).totalAmount) }}
+          </span>
+        </template>
+
+        <template #cell-status="{ row }">
+          <div class="space-y-1">
+            <StatusBadge
+              :spec="
+                resolveOrderCompositeStatusSpec(
+                  (row as OrderSummary).orderStatus,
+                  (row as OrderSummary).closeReason,
+                  (row as OrderSummary).refundStatus,
                 )
-              }}
-            </span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="操作" width="110" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              link
-              type="primary"
-              :icon="View"
-              @click="openDetail((row as OrderSummary).orderId)"
+              "
+              compact
+            />
+            <div
+              v-if="(row as OrderSummary).closeReason"
+              class="text-[11px] text-ink-muted"
             >
-              查看详情
-            </el-button>
-          </template>
-        </el-table-column>
+              {{ ORDER_CLOSE_REASON_TEXT[(row as OrderSummary).closeReason!] }}
+            </div>
+          </div>
+        </template>
+
+        <template #cell-createdAt="{ row }">
+          <span class="text-xs text-ink-secondary num-tabular">
+            {{
+              formatUtcDateTimeInZone(
+                (row as OrderSummary).createdAt,
+                (row as OrderSummary).venueZoneId,
+              )
+            }}
+          </span>
+        </template>
+
+        <template #cell-actions="{ row }">
+          <AppButton
+            variant="ghost"
+            size="sm"
+            @click="openDetail((row as OrderSummary).orderId)"
+          >
+            <template #icon>
+              <Eye class="h-3.5 w-3.5" :stroke-width="1.5" aria-hidden="true" />
+            </template>
+            详情
+          </AppButton>
+        </template>
 
         <template #empty>
-          <el-empty description="暂无符合条件的平台订单" />
+          <AppEmptyState
+            title="暂无符合条件的平台订单"
+            description="可调整订单编号、状态、预约日期或展开高级筛选重置精确 ID 条件。"
+            compact
+          >
+            <template #icon>
+              <ReceiptText class="h-5 w-5" :stroke-width="1.5" aria-hidden="true" />
+            </template>
+            <template v-if="hasActiveFilters" #actions>
+              <AppButton variant="secondary" size="sm" @click="handleReset">
+                重置筛选条件
+              </AppButton>
+            </template>
+          </AppEmptyState>
         </template>
-      </el-table>
-
-      <div v-if="total > 0" class="pagination-bar">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          @current-change="handlePageChange"
-          @size-change="handlePageSizeChange"
-        />
-      </div>
+      </AppDataTable>
     </section>
 
-    <OrderReadonlyDetailDrawer
-      v-model:visible="drawerVisible"
+    <!-- Readonly Order Detail Drawer (with userId visible for Platform Admin) -->
+    <OrderReadonlyDrawerV2
+      v-model:open="drawerOpen"
       :loading="loadingDetail"
+      :error="detailError"
       :detail="currentDetail"
       title="平台订单详情（只读）"
       :show-user-id="true"
+      @retry="retryDetail"
     />
   </div>
 </template>
-
-<style scoped>
-.admin-orders-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.header-card,
-.table-card {
-  padding: 20px 24px;
-}
-
-.header-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-}
-
-.filter-bar {
-  margin-top: 16px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-
-.page-heading {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--svp-ink);
-  letter-spacing: -0.01em;
-}
-
-.page-subheading {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--svp-text-muted);
-}
-
-.order-no-text {
-  font-weight: 600;
-  color: var(--svp-text-primary);
-}
-
-.venue-name-text {
-  font-weight: 600;
-  color: var(--svp-text-primary);
-  margin-bottom: 4px;
-}
-
-.court-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--svp-text-secondary);
-}
-
-.amount-text {
-  font-weight: 600;
-  color: var(--svp-text-primary);
-}
-
-.sub-muted {
-  font-size: 12px;
-  color: var(--svp-text-muted);
-}
-
-.pagination-bar {
-  margin-top: 16px;
-  display: flex;
-  justify-content: flex-end;
-}
-</style>

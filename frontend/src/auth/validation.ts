@@ -1,4 +1,3 @@
-import type { FormItemRule } from 'element-plus';
 import type { ApiFieldError } from '@/types/api';
 
 const PHONE_PATTERN = /^[0-9]{11}$/;
@@ -15,114 +14,6 @@ export function getUtf8ByteLength(value: string): number {
   return utf8Encoder.encode(value).length;
 }
 
-export const phoneRules: FormItemRule[] = [
-  {
-    required: true,
-    validator: (_rule, value: string, callback) => {
-      const normalized = value ?? '';
-      if (!normalized) {
-        callback(new Error('请输入登录手机号'));
-        return;
-      }
-      if (!PHONE_PATTERN.test(normalized)) {
-        callback(new Error('手机号必须是 11 位数字'));
-        return;
-      }
-      callback();
-    },
-    trigger: ['blur', 'change'],
-  },
-];
-
-export const passwordRules: FormItemRule[] = [
-  {
-    required: true,
-    validator: (_rule, value: string, callback) => {
-      const raw = value ?? '';
-      if (!raw) {
-        callback(new Error('请输入登录密码'));
-        return;
-      }
-      if (countCodePoints(raw) < 8) {
-        callback(new Error('密码至少需要 8 个字符'));
-        return;
-      }
-      if (getUtf8ByteLength(raw) > 72) {
-        callback(new Error('密码不能超过 72 个 UTF-8 字节'));
-        return;
-      }
-      callback();
-    },
-    trigger: ['blur', 'change'],
-  },
-];
-
-export const currentPasswordRules: FormItemRule[] = [
-  {
-    required: true,
-    validator: (_rule, value: string, callback) => {
-      const raw = value ?? '';
-      if (!raw) {
-        callback(new Error('请输入当前密码'));
-        return;
-      }
-      if (countCodePoints(raw) < 8) {
-        callback(new Error('当前密码至少需要 8 个字符'));
-        return;
-      }
-      if (getUtf8ByteLength(raw) > 72) {
-        callback(new Error('当前密码不能超过 72 个 UTF-8 字节'));
-        return;
-      }
-      callback();
-    },
-    trigger: ['blur', 'change'],
-  },
-];
-
-function validateNicknameFormat(raw: string, callback: (error?: Error) => void): void {
-  const len = countCodePoints(raw);
-  if (len < 2 || len > 32) {
-    callback(new Error('昵称长度必须为 2 至 32 个字符'));
-    return;
-  }
-  if (!NICKNAME_PATTERN.test(raw)) {
-    callback(new Error('昵称只能包含字母、数字、下划线或连字符'));
-    return;
-  }
-  callback();
-}
-
-export const optionalNicknameRules: FormItemRule[] = [
-  {
-    validator: (_rule, value: string, callback) => {
-      const raw = value ?? '';
-      // 注册时留空或未填写则提交 null，由后端生成默认昵称
-      if (raw.length === 0) {
-        callback();
-        return;
-      }
-      validateNicknameFormat(raw, callback);
-    },
-    trigger: ['blur', 'change'],
-  },
-];
-
-export const requiredNicknameRules: FormItemRule[] = [
-  {
-    required: true,
-    validator: (_rule, value: string, callback) => {
-      const raw = value ?? '';
-      if (raw.length === 0) {
-        callback(new Error('请输入昵称'));
-        return;
-      }
-      validateNicknameFormat(raw, callback);
-    },
-    trigger: ['blur', 'change'],
-  },
-];
-
 /**
  * 将后端 ApiResult.details 格式化为简洁可读的错误提示列表。
  */
@@ -133,4 +24,81 @@ export function formatFieldErrors(details?: ApiFieldError[]): string {
   return details
     .map((item) => item.message || `${item.field}: 参数无效`)
     .join('；');
+}
+
+/**
+ * 框架无关的纯校验函数（返回空字符串表示通过，否则返回错误提示文案），供全站表单组件统一复用。
+ */
+export function validatePhoneValue(value: string, emptyMessage = '请输入 11 位手机号'): string {
+  const normalized = (value ?? '').trim();
+  if (!normalized) {
+    return emptyMessage;
+  }
+  if (!PHONE_PATTERN.test(normalized)) {
+    return '手机号必须是 11 位数字';
+  }
+  return '';
+}
+
+export function validatePasswordValue(value: string, emptyMessage = '请输入密码'): string {
+  const raw = value ?? '';
+  if (!raw) {
+    return emptyMessage;
+  }
+  if (countCodePoints(raw) < 8) {
+    return '密码至少需要 8 个字符';
+  }
+  if (getUtf8ByteLength(raw) > 72) {
+    return '密码不能超过 72 个 UTF-8 字节';
+  }
+  return '';
+}
+
+export function validateConfirmPasswordValue(password: string, confirmPassword: string): string {
+  if (!confirmPassword) {
+    return '请再次输入密码以确认';
+  }
+  if (confirmPassword !== password) {
+    return '两次输入的密码不一致';
+  }
+  return '';
+}
+
+export function validateNicknameValue(value: string, required: boolean): string {
+  const trimmed = (value ?? '').trim();
+  if (trimmed.length === 0) {
+    return required ? '请输入昵称' : '';
+  }
+  const len = countCodePoints(trimmed);
+  if (len < 2 || len > 32) {
+    return '昵称长度必须为 2 至 32 个字符';
+  }
+  if (!NICKNAME_PATTERN.test(trimmed)) {
+    return '昵称只能包含字母、数字、下划线或连字符';
+  }
+  return '';
+}
+
+export function validateRequiredText(value: string, label: string, maxLength: number): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) {
+    return `请输入${label}`;
+  }
+  if (countCodePoints(trimmed) > maxLength) {
+    return `${label}不能超过 ${maxLength} 个字符`;
+  }
+  return '';
+}
+
+export function mapApiFieldErrors(details?: ApiFieldError[]): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!details || details.length === 0) {
+    return result;
+  }
+  for (const item of details) {
+    if (item.field && !result[item.field]) {
+      result[item.field] = item.message || '参数格式无效';
+    }
+  }
+  return result;
 }

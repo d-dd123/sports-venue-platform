@@ -44,6 +44,7 @@ export interface VenueSummary {
   merchantName: string;
   venueName: string;
   sportTypes: SportType[];
+  coverUrl?: string | null;
   description: string;
   contactPhone: string;
   province: string;

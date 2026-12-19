@@ -16,7 +16,6 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["element-plus/global"],
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"]

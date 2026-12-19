@@ -33,7 +33,7 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/',
-    component: () => import('@/layouts/MainLayout.vue'),
+    component: () => import('@/layouts/v2/ConsumerShell.vue'),
     meta: {
       requiresAuth: true,
     },
@@ -45,15 +45,6 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/dashboard/DashboardView.vue'),
         meta: {
           title: '首页',
-          requiresAuth: true,
-        },
-      },
-      {
-        path: 'profile',
-        name: 'profile',
-        component: () => import('@/views/account/ProfileView.vue'),
-        meta: {
-          title: '个人中心',
           requiresAuth: true,
         },
       },
@@ -103,17 +94,36 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
-        path: 'merchant',
+        path: 'profile',
+        name: 'profile',
+        component: () => import('@/views/account/ProfileView.vue'),
+        meta: {
+          title: '个人中心',
+          requiresAuth: true,
+        },
+      },
+    ],
+  },
+  {
+    path: '/merchant',
+    component: () => import('@/layouts/v2/MerchantShell.vue'),
+    meta: {
+      requiresAuth: true,
+      roles: ['MERCHANT'],
+    },
+    children: [
+      {
+        path: '',
         name: 'merchant',
         component: () => import('@/views/merchant/MerchantVenueView.vue'),
         meta: {
-          title: '商家中心',
+          title: '经营概览',
           requiresAuth: true,
           roles: ['MERCHANT'],
         },
       },
       {
-        path: 'merchant/orders',
+        path: 'orders',
         name: 'merchant-orders',
         component: () => import('@/views/merchant/MerchantOrderView.vue'),
         meta: {
@@ -123,17 +133,7 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
-        path: 'merchant/venues/:venueId',
-        name: 'merchant-venue-detail',
-        component: () => import('@/views/merchant/MerchantVenueDetailView.vue'),
-        meta: {
-          title: '场馆与场地管理',
-          requiresAuth: true,
-          roles: ['MERCHANT'],
-        },
-      },
-      {
-        path: 'merchant/appeals',
+        path: 'appeals',
         name: 'merchant-appeals',
         component: () => import('@/views/merchant/MerchantAppealView.vue'),
         meta: {
@@ -143,37 +143,57 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
-        path: 'admin',
+        path: 'venues/:venueId',
+        name: 'merchant-venue-detail',
+        component: () => import('@/views/merchant/MerchantVenueDetailView.vue'),
+        meta: {
+          title: '场馆与场地管理',
+          requiresAuth: true,
+          roles: ['MERCHANT'],
+        },
+      },
+    ],
+  },
+  {
+    path: '/admin',
+    component: () => import('@/layouts/v2/AdminShell.vue'),
+    meta: {
+      requiresAuth: true,
+      roles: ['PLATFORM_ADMIN'],
+    },
+    children: [
+      {
+        path: '',
         name: 'admin',
         component: () => import('@/views/admin/AdminMerchantView.vue'),
         meta: {
-          title: '商家与场馆管理',
+          title: '审核与运营治理',
           requiresAuth: true,
           roles: ['PLATFORM_ADMIN'],
         },
       },
       {
-        path: 'admin/appeals',
+        path: 'appeals',
         name: 'admin-appeals',
         component: () => import('@/views/admin/AdminAppealView.vue'),
         meta: {
-          title: '治理申诉审核',
+          title: '治理申诉仲裁',
           requiresAuth: true,
           roles: ['PLATFORM_ADMIN'],
         },
       },
       {
-        path: 'admin/orders',
-        name: 'admin-orders',
-        component: () => import('@/views/admin/AdminOrderView.vue'),
+        path: 'venues/:venueId',
+        name: 'admin-venue-detail',
+        component: () => import('@/views/admin/AdminVenueDetailView.vue'),
         meta: {
-          title: '平台订单',
+          title: '场馆详情与监管',
           requiresAuth: true,
           roles: ['PLATFORM_ADMIN'],
         },
       },
       {
-        path: 'admin/users',
+        path: 'users',
         name: 'admin-users',
         component: () => import('@/views/admin/AdminUserView.vue'),
         meta: {
@@ -183,11 +203,11 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
-        path: 'admin/venues/:venueId',
-        name: 'admin-venue-detail',
-        component: () => import('@/views/admin/AdminVenueDetailView.vue'),
+        path: 'orders',
+        name: 'admin-orders',
+        component: () => import('@/views/admin/AdminOrderView.vue'),
         meta: {
-          title: '场馆详情与监管',
+          title: '平台订单',
           requiresAuth: true,
           roles: ['PLATFORM_ADMIN'],
         },
@@ -195,8 +215,28 @@ const routes: RouteRecordRaw[] = [
     ],
   },
   {
+    path: '/403',
+    name: 'forbidden',
+    component: () => import('@/views/error/ForbiddenView.vue'),
+    meta: {
+      title: '无权限访问',
+    },
+  },
+  {
+    path: '/404',
+    name: 'not-found',
+    component: () => import('@/views/error/NotFoundView.vue'),
+    meta: {
+      title: '页面不存在',
+    },
+  },
+  {
     path: '/:pathMatch(.*)*',
-    redirect: '/dashboard',
+    name: 'catch-all-not-found',
+    component: () => import('@/views/error/NotFoundView.vue'),
+    meta: {
+      title: '页面不存在',
+    },
   },
 ];
 
@@ -242,10 +282,14 @@ router.beforeEach(async (to) => {
     return { name: 'dashboard' };
   }
 
-  // 预留角色级页面访问控制：当前端后续接入 /admin/** 等角色页面时生效
   const requiredRoles = to.matched.flatMap((record) => record.meta.roles ?? []);
-  if (requiredRoles.length > 0 && authStore.user && !authStore.hasRole(requiredRoles)) {
-    return { name: 'dashboard' };
+  if (requiredRoles.length > 0 && !authStore.bootstrapError) {
+    if (!authStore.user || !authStore.hasRole(requiredRoles)) {
+      return {
+        name: 'forbidden',
+        query: { from: to.fullPath },
+      };
+    }
   }
 
   return true;
