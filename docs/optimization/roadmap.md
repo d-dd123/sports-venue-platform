@@ -1,0 +1,65 @@
+# 后端问题对应解决方案
+
+> **说明**：与 [known-issues.md](known-issues.md) 中的 `I-01` ~ `I-18` 一一对应。每个问题的具体解决方案在实际解决并验证后据实填入；改造前后实测数据见 `records/`。
+
+---
+
+### I-01：数据库缺少二级索引、绕过已有索引与前导通配符查询
+- **状态**：部分完成（已解决第 1 项，其余项待解决后补充）
+- **1. 消除核心写表 InnoDB 全表 Next-Key 锁**：
+  - `sports_venue_booking_db.occupancy_slot` 新增 `KEY idx_occupancy_booking_status (booking_id, occupancy_status)`；
+  - `sports_venue_booking_db.booking_idempotency` 新增 `KEY idx_booking_idem_booking_status (booking_id, operation_status)`；
+  - `sports_venue_order_db.message_outbox` 新增 `KEY idx_outbox_status_next (publish_status, next_attempt_at, deliver_after, created_at)`。
+  - **涉及文件**：[20261223_i01_write_lock_indexes.sql](../../database/migrations/20261223_i01_write_lock_indexes.sql)、[booking-service.sql](../../database/booking-service.sql)、[order-service.sql](../../database/order-service.sql)、[database/README.md](../../database/README.md)
+  - **效果记录**：[i-01-db-indexes.md](records/i-01-db-indexes.md)
+
+### I-02：建单异常分支超卖风险与宽限期慢请求竞态
+- 待解决后填入。
+
+### I-03：支付后二次取消补偿失效与幂等记录滞留/截断
+- 待解决后填入。
+
+### I-04：全局异常处理器吞掉权限与标准 MVC 4xx 异常
+- 待解决后填入。
+
+### I-05：网关错误处理覆盖下游链，误报下游故障为认证异常
+- 待解决后填入。
+
+### I-06：网关 `/internal/**` 封堵失效，缺少统一错误处理与 CORS
+- 待解决后填入。
+
+### I-07：网关鉴权无缓存，全量请求穿透 `user-service` 与 MySQL
+- 待解决后填入。
+
+### I-08：场馆发现、详情与可约时间片零缓存，校验与计算顺序不合理
+- 待解决后填入。
+
+### I-09：`BigDecimal` 科学计数法 OOM/CPU DoS
+- 待解决后填入。
+
+### I-10：长事务内执行远程 HTTP、BCrypt 与 Redis I/O
+- 待解决后填入。
+
+### I-11：SQL 异常泄露、单号取模碰撞、退款失败死路与头透传边界问题
+- 待解决后填入。
+
+### I-12：最后管理员保护 MVCC 竞态 & 治理申诉 AB-BA 死锁
+- 待解决后填入。
+
+### I-13：热点抢单写路径前置穿透与循环逐条插表
+- 待解决后填入。
+
+### I-14：Redis Cluster 不兼容与 Lettuce 60s 默认超时
+- 待解决后填入。
+
+### I-15：缺少限流、连接池化、熔断隔离与网关超时配置
+- 待解决后填入。
+
+### I-16：Outbox 轮询延迟与租约覆盖、RocketMQ 乱序与收件箱死锁
+- 待解决后填入。
+
+### I-17：定时任务单线程阻塞、多实例重复抢占与 `DEAD` 任务饥饿
+- 待解决后填入。
+
+### I-18：历史表无过期清理 & 缺少全链路追踪与运行监控
+- 待解决后填入。

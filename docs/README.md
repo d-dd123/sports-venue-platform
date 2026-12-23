@@ -24,7 +24,14 @@
 - [venue-service OpenAPI YAML](../venue-service/src/main/resources/static/openapi/venue-service-v1.yaml)：商家入驻、场馆/场地/排期/定价、平台审核、治理申诉与场馆发现契约，供 Apifox 导入。
 - [booking-service OpenAPI YAML](../booking-service/src/main/resources/static/openapi/booking-service-v1.yaml)：可预约时间片查询、预约提交、个人预约查询与支付后取消退款契约，供 Apifox 导入。
 - [order-service OpenAPI YAML](../order-service/src/main/resources/static/openapi/order-service-v1.yaml)：内部建单与退款、用户支付取消与三端只读订单查询契约，供 Apifox 导入。
-- [数据库说明](../database/README.md)：本地建库说明、`database/*.sql` 基准 DDL 与 `database/migrations/` 历史增量脚本说明。
+- [数据库说明](../database/README.md)：本地建库说明、`database/*.sql` 基准 DDL 与 `database/migrations/` 增量迁移脚本说明。
 - [性能与并发压测套件说明](../perf/README.md)：JMeter 测试计划、压测初始化脚本与并发正确性回归验证说明。
+
+## 后端问题追踪与优化留痕
+
+- [后端问题追踪与优化总览](optimization/README.md)：目录说明与已落地改造速查。
+- [后端已知问题清单](optimization/known-issues.md)：`I-01` ~ `I-18` 问题台账与处理状态。
+- [后端问题对应解决方案](optimization/roadmap.md)：与 `I-01` ~ `I-18` 一一对应的已落地解决方案。
+- 改造前后效果记录见 `docs/optimization/records/`（当前已收录 [I-01 数据库索引优化](optimization/records/i-01-db-indexes.md)）。
 
 > 商家主体及申请/治理申诉归 `venue-service`；登录账号、`USER`/`MERCHANT`/`PLATFORM_ADMIN` 全局角色和商家成员授权关系归 `user-service`。商家主体和授权关系不构成独立登录账号。

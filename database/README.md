@@ -25,16 +25,10 @@ mysql --default-character-set=utf8mb4 -u root -p < database\order-service.sql
 - [user-service.sql](user-service.sql) 仅初始化 `USER`、`PLATFORM_ADMIN`、`MERCHANT` 三个基础角色；**不会写入示例用户、明文密码或测试商家**（首个 `PLATFORM_ADMIN` 可通过 `user-service` 的受控初始化配置创建）。
 - 各基准 SQL 使用 `CREATE DATABASE/TABLE IF NOT EXISTS`，仅面向空库首次建表，不会自动变更既有表结构。
 
-## 2. 历史增量迁移脚本（仅旧库按需执行）
+## 2. 增量迁移脚本（仅已有库按需执行）
 
-若你的本地数据库来自早期版本且尚未包含新字段/新表，可核对库内现状后按时间顺序按需执行 [migrations/](migrations/) 目录下的增量脚本（**全新环境按第 1 节执行完 4 个基线 SQL 即可，无需再跑增量脚本**）：
+当前 4 个基线 SQL 已与本机库表结构完全对齐，历史早期增量脚本已归档清理。后续若对表结构或索引进行增量优化，迁移脚本将存放在 `migrations/` 目录，并在下表记录每个脚本**针对的问题**与**做的改动**（**全新空库按第 1 节执行完 4 个基线 SQL 即可，无需再跑增量脚本**）：
 
-| 脚本 | 所属库 | 变更内容摘要 |
-| --- | --- | --- |
-| [20261118_user_account_nickname_token_version.sql](migrations/20261118_user_account_nickname_token_version.sql) | `sports_venue_user_db` | 补充 `nickname`、`token_version` 列并回填历史账号昵称 |
-| [20261118_user_phone_china_mobile.sql](migrations/20261118_user_phone_china_mobile.sql) | `sports_venue_user_db` | 收紧手机号为 11 位中国大陆手机号正则约束 |
-| [20261126_add_merchant_role.sql](migrations/20261126_add_merchant_role.sql) | `sports_venue_user_db` | 增量写入 `MERCHANT` 角色 |
-| [20261201_booking_compensation_task_types.sql](migrations/20261201_booking_compensation_task_types.sql) | `sports_venue_booking_db` | 扩宽 `booking_compensation_task.task_type` 长度 |
-| [20261204_post_payment_cancel_refund.sql](migrations/20261204_post_payment_cancel_refund.sql) | `sports_venue_booking_db` / `sports_venue_order_db` | 支付后取消退款字段、`CANCEL_PENDING` 与 `refund_record` 表 |
-| [20261204_governance_appeal_and_venue_reason.sql](migrations/20261204_governance_appeal_and_venue_reason.sql) | `sports_venue_venue_db` | 补充 `venue.status_reason` 与统一 `governance_appeal` 表 |
-| [20261204_booking_active_unpaid_user_guard.sql](migrations/20261204_booking_active_unpaid_user_guard.sql) | `sports_venue_booking_db` | 新增 `active_unpaid_user_guard` 虚拟列与唯一索引防止并发绕过限单 |
+| 脚本 | 所属库 | 针对的问题 | 做的改动 |
+| --- | --- | --- | --- |
+| [20261223_i01_write_lock_indexes.sql](migrations/20261223_i01_write_lock_indexes.sql) | `sports_venue_booking_db` / `sports_venue_order_db` | `occupancy_slot`、`booking_idempotency` 按 `booking_id` 更新/删除及 `message_outbox` 每 2s `recoverStuckSending` 无索引，在 `REPEATABLE READ` 下触发 InnoDB 全表 Next-Key 排他锁（阻塞并发下单/支付并易发死锁），且 `findDueEventIds` 全表扫 | 为 `occupancy_slot` 新增 `idx_occupancy_booking_status (booking_id, occupancy_status)`；为 `booking_idempotency` 新增 `idx_booking_idem_booking_status (booking_id, operation_status)`；为 `message_outbox` 新增 `idx_outbox_status_next (publish_status, next_attempt_at, deliver_after, created_at)` |

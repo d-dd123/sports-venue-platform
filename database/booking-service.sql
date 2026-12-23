@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS `occupancy_slot` (
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '状态更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '条件更新并发版本号',
   PRIMARY KEY (`court_id`, `slot_start_at_utc`),
+  KEY `idx_occupancy_booking_status` (`booking_id`, `occupancy_status`),
   CONSTRAINT `chk_occupancy_status` CHECK (`occupancy_status` IN ('HELD', 'CONFIRMED', 'RELEASING')),
   CONSTRAINT `chk_occupancy_slot_precision` CHECK (SECOND(`slot_start_at_utc`) = 0)
 ) ENGINE=InnoDB COMMENT='场地60分钟时间片占用；主键阻止重复预约，无记录代表空闲';
@@ -71,6 +72,7 @@ CREATE TABLE IF NOT EXISTS `booking_idempotency` (
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   `expires_at` DATETIME(3) NOT NULL COMMENT '通常为创建后24小时；待补偿记录不得清理',
   PRIMARY KEY (`user_id`, `idempotency_key`),
+  KEY `idx_booking_idem_booking_status` (`booking_id`, `operation_status`),
   CONSTRAINT `chk_booking_idempotency_status` CHECK (`operation_status` IN ('PROCESSING', 'SUCCEEDED', 'FAILED', 'COMPENSATING'))
 ) ENGINE=InnoDB COMMENT='预约提交幂等结果；同键异请求由 booking-service 拒绝';
 

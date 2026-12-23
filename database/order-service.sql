@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS `message_outbox` (
   `last_error` VARCHAR(512) NULL COMMENT '最近投递错误摘要',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间，按 UTC 写入',
   PRIMARY KEY (`event_id`),
+  KEY `idx_outbox_status_next` (`publish_status`, `next_attempt_at`, `deliver_after`, `created_at`),
   CONSTRAINT `chk_order_outbox_status` CHECK (`publish_status` IN ('PENDING', 'SENDING', 'SENT', 'RETRY', 'DEAD'))
 ) ENGINE=InnoDB COMMENT='order-service 本地事务可靠事件发件箱';
 
