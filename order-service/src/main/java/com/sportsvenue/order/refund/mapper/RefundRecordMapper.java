@@ -43,8 +43,7 @@ public interface RefundRecordMapper extends BaseMapper<RefundRecordEntity> {
                    successful_order_guard, reason, requested_at, completed_at,
                    failure_code, created_at
             FROM refund_record
-            WHERE order_id = #{orderId}
-              AND refund_status = 'SUCCEEDED'
+            WHERE successful_order_guard = #{orderId}
             LIMIT 1
             """)
     RefundRecordEntity findSucceededByOrderId(@Param("orderId") Long orderId);

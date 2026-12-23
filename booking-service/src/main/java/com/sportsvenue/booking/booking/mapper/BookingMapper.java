@@ -14,10 +14,9 @@ import java.util.List;
 public interface BookingMapper extends BaseMapper<BookingEntity> {
 
     @Select("""
-            SELECT COUNT(*)
+            SELECT COUNT(1)
             FROM booking
-            WHERE user_id = #{userId}
-              AND booking_status IN ('CREATING', 'ORDER_PENDING', 'PENDING_PAYMENT')
+            WHERE active_unpaid_user_guard = #{userId}
             """)
     int countActiveUnpaidByUserId(@Param("userId") Long userId);
 

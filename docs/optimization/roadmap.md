@@ -5,13 +5,18 @@
 ---
 
 ### I-01：数据库缺少二级索引、绕过已有索引与前导通配符查询
-- **状态**：部分完成（已解决第 1 项，其余项待解决后补充）
+- **状态**：部分完成（已解决第 1、2 项，其余项待解决后补充）
 - **1. 消除核心写表 InnoDB 全表 Next-Key 锁**：
   - `sports_venue_booking_db.occupancy_slot` 新增 `KEY idx_occupancy_booking_status (booking_id, occupancy_status)`；
   - `sports_venue_booking_db.booking_idempotency` 新增 `KEY idx_booking_idem_booking_status (booking_id, operation_status)`；
   - `sports_venue_order_db.message_outbox` 新增 `KEY idx_outbox_status_next (publish_status, next_attempt_at, deliver_after, created_at)`。
   - **涉及文件**：[20261223_i01_write_lock_indexes.sql](../../database/migrations/20261223_i01_write_lock_indexes.sql)、[booking-service.sql](../../database/booking-service.sql)、[order-service.sql](../../database/order-service.sql)、[database/README.md](../../database/README.md)
-  - **效果记录**：[i-01-db-indexes.md](records/i-01-db-indexes.md)
+- **2. 改写绕过唯一守卫索引的 3 处查询 SQL（无需改表）**：
+  - `BookingMapper.countActiveUnpaidByUserId` 改用 `WHERE active_unpaid_user_guard = #{userId}` 命中 `uk_booking_active_unpaid_user`；
+  - `PaymentRecordMapper.findSucceededByOrderId` 改用 `WHERE successful_order_guard = #{orderId} LIMIT 1` 命中 `uk_payment_success_guard`；
+  - `RefundRecordMapper.findSucceededByOrderId` 改用 `WHERE successful_order_guard = #{orderId} LIMIT 1` 命中 `uk_refund_success_guard`。
+  - **涉及文件**：[BookingMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingMapper.java#L16-L21)、[PaymentRecordMapper.java](../../order-service/src/main/java/com/sportsvenue/order/payment/mapper/PaymentRecordMapper.java#L36-L43)、[RefundRecordMapper.java](../../order-service/src/main/java/com/sportsvenue/order/refund/mapper/RefundRecordMapper.java#L40-L49)
+- **效果记录**：[i-01-db-indexes.md](records/i-01-db-indexes.md)
 
 ### I-02：建单异常分支超卖风险与宽限期慢请求竞态
 - 待解决后填入。

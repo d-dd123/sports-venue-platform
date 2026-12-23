@@ -39,3 +39,7 @@ perf/data/*.csv
 perf/results/
 perf/reports/
 perf/**/jmeter.log
+
+
+.agents/
+docs/ui-redesign
