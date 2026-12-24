@@ -1,6 +1,6 @@
 # 后端问题追踪与优化留痕
 
-- [known-issues.md](known-issues.md)：后端已知问题清单（`I-01` ~ `I-18`，仅列问题与状态）。
+- [known-issues.md](known-issues.md)：后端已知问题清单（`I-01` ~ `I-17`，仅列经源码核实的问题与状态）。
 - [roadmap.md](roadmap.md)：与 `known-issues.md` 一一对应的解决方案（解决后据实填入）。
 - `records/`：按编号记录每个已解决问题的前后效果变化。
 
@@ -10,3 +10,4 @@
 | :------- | :------------- | :--: | :--------------------------------------------------------------------------------------------------------- | :----------------------------------------------- |
 | **I-01** | 数据库二级索引与低效查询优化 | 已解决 | 核心写表全表锁→`range` 行锁；3 处唯一守卫→`const` 点查；14 条定时扫表与分页索引补齐；右前缀/SQL 下推生效（价格规则扫描 `-79%`）且分页限 `<=1000` | [i-01-db-indexes.md](records/i-01-db-indexes.md) |
 | **I-02** | 建单/退款回调状态机、4xx 分类与宽限期治理 | 已解决 | 收紧 `OrderServiceClient` 4xx/404 业务码判定；建单与退款回调补齐 CAS 影响行数校验与先改状态再删占片；建单/退款宽限期解耦并提升至 `60s`（保底 `>=30s`） | [i-02-booking-order-consistency.md](records/i-02-booking-order-consistency.md) |
+| **I-03** | `BigDecimal` 科学计数法 CPU/OOM DoS 修复 | 已解决 | 金额范围校验前置到 `setScale` 之前并补齐 4 个 DTO 的 `@DecimalMax`；`1e500000` 拒绝耗时从 `165ms`（166万位大整数）降至 `71μs` 零分配 | [i-03-bigdecimal-dos.md](records/i-03-bigdecimal-dos.md) |

@@ -1170,15 +1170,14 @@ public class OrderService {
         if (raw == null) {
             throw new InvalidOrderRequestException(field + " 不能为空");
         }
+        if (raw.compareTo(BigDecimal.ZERO) < 0 || raw.compareTo(MAX_AMOUNT) > 0) {
+            throw new InvalidOrderRequestException(field + " 超出有效人民币金额范围");
+        }
         BigDecimal stripped = raw.stripTrailingZeros();
         if (stripped.scale() > 2) {
             throw new InvalidOrderRequestException(field + " 最多保留两位小数");
         }
-        BigDecimal scaled = raw.setScale(2, RoundingMode.UNNECESSARY);
-        if (scaled.compareTo(BigDecimal.ZERO) < 0 || scaled.compareTo(MAX_AMOUNT) > 0) {
-            throw new InvalidOrderRequestException(field + " 超出有效人民币金额范围");
-        }
-        return scaled;
+        return stripped.setScale(2, RoundingMode.UNNECESSARY);
     }
 
     private String normalizeIdempotencyKey(String rawKey) {

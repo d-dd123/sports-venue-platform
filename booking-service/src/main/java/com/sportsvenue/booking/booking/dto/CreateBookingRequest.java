@@ -1,5 +1,6 @@
 package com.sportsvenue.booking.booking.dto;
 
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -26,6 +27,7 @@ public record CreateBookingRequest(
         List<@NotNull(message = "时间片起点不能为空") Instant> slotStartAtUtcList,
         @NotNull(message = "expectedTotalAmount 不能为空")
         @DecimalMin(value = "0.00", message = "expectedTotalAmount 不能为负数")
+        @DecimalMax(value = "9999999999.99", message = "expectedTotalAmount 超出有效人民币金额范围")
         BigDecimal expectedTotalAmount
 ) {
 }

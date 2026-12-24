@@ -1,6 +1,7 @@
 package com.sportsvenue.order.order.dto;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -40,6 +41,7 @@ public record InternalCreateOrderRequest(
         String venueZoneId,
         @NotNull(message = "totalAmount 不能为空")
         @DecimalMin(value = "0.00", message = "totalAmount 不能为负数")
+        @DecimalMax(value = "9999999999.99", message = "totalAmount 超出有效人民币金额范围")
         BigDecimal totalAmount,
         @NotEmpty(message = "slots 不能为空")
         @Size(min = 1, max = 4, message = "slots 数量须在 1 到 4 之间")

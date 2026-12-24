@@ -1,6 +1,6 @@
 # 后端问题对应解决方案
 
-> **说明**：与 [known-issues.md](known-issues.md) 中的 `I-01` ~ `I-18` 一一对应。每个问题的具体解决方案在实际解决并验证后据实填入；改造前后实测数据见 `records/`。
+> **说明**：与 [known-issues.md](known-issues.md) 中的 `I-01` ~ `I-17` 一一对应。每个问题的具体解决方案在实际解决并验证后据实填入；改造前后实测数据见 `records/`。
 
 ---
 
@@ -31,7 +31,7 @@
 - **效果记录**：[i-01-db-indexes.md](records/i-01-db-indexes.md)
 
 ### I-02：建单/退款回调状态机缺口、`OrderServiceClient` 4xx 误判与宽限期慢请求竞态
-- **状态**：已解决
+- **状态**：已解决（按最小改动方案仅修改 `booking-service`，未变动 `order-service` 契约与表结构）
 - **1. 收紧 `OrderServiceClient` 4xx 分类与 404 业务码校验**：
   - `createOrder` 仅对 `400`/`409`/`422` 且响应体包含非空业务 `code`（且非 `ORDER_CREATION_IN_PROGRESS`）的响应返回 `Rejected`，其余 `401`/`403`/`408`/`429`/`404` 及无业务 `code` 响应一律归为 `Unknown` 走补偿对账；
   - `getOrderByBookingId` 收到 `404` 时解析响应体，仅 `code == "ORDER_NOT_FOUND"` 返回 `NotFound`，其余非业务 `404` 返回 `Unavailable`；
@@ -48,50 +48,54 @@
   - **涉及文件**：[BookingCompensationProperties.java](../../booking-service/src/main/java/com/sportsvenue/booking/config/BookingCompensationProperties.java#L17-L20)、[application.yaml](../../booking-service/src/main/resources/application.yaml#L44-L47)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L392-L394)、[L673-L675](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L673-L675)、[L816-L822](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L816-L822)
 - **效果记录**：[i-02-booking-order-consistency.md](records/i-02-booking-order-consistency.md)
 
-### I-03：支付后二次取消补偿失效与幂等记录滞留/截断
+### I-03：`BigDecimal` 科学计数法 CPU/OOM DoS
+- **状态**：已解决
+- **1. 调整 `normalizeMoney` 校验顺序**：
+  - `BookingService.normalizeMoney` 与 `OrderService.normalizeMoney` 先执行 O(1) 的 `raw.compareTo(BigDecimal.ZERO) < 0 || raw.compareTo(MAX_AMOUNT) > 0` 范围校验，拦下所有大指数与越界值；再执行 `stripTrailingZeros()` 校验 `scale <= 2`，最后调用 `stripped.setScale(2, RoundingMode.UNNECESSARY)`。
+  - **涉及文件**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L1208-L1220)、[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1169-L1181)
+- **2. 请求 DTO 补齐 `@DecimalMax("9999999999.99")`**：
+  - 在预约创建、模拟支付与内部建单 4 个 DTO 的金额字段补齐 `@DecimalMax`，在参数校验层即拦截超大科学计数法金额。
+  - **涉及文件**：[CreateBookingRequest.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/dto/CreateBookingRequest.java#L27-L30)、[PayOrderRequest.java](../../order-service/src/main/java/com/sportsvenue/order/order/dto/PayOrderRequest.java#L12-L16)、[InternalCreateOrderRequest.java](../../order-service/src/main/java/com/sportsvenue/order/order/dto/InternalCreateOrderRequest.java#L41-L45)、[InternalOrderSlotRequest.java](../../order-service/src/main/java/com/sportsvenue/order/order/dto/InternalOrderSlotRequest.java#L20-L24)
+- **效果记录**：[i-03-bigdecimal-dos.md](records/i-03-bigdecimal-dos.md)
+
+### I-04：全局异常处理器吞掉权限与标准 MVC 4xx 异常，且 500 缺少排障日志
 - 待解决后填入。
 
-### I-04：全局异常处理器吞掉权限与标准 MVC 4xx 异常
+### I-05：网关错误边界覆盖下游转发链、`/internal/**` 封堵失效，缺统一错误处理器与 CORS
 - 待解决后填入。
 
-### I-05：网关错误处理覆盖下游链，误报下游故障为认证异常
+### I-06：支付后二次取消补偿键冲突丢失 & `booking_idempotency` 滞留 `PROCESSING`
 - 待解决后填入。
 
-### I-06：网关 `/internal/**` 封堵失效，缺少统一错误处理与 CORS
+### I-07：最后管理员保护 MVCC 竞态 & 治理申诉 AB-BA 死锁
 - 待解决后填入。
 
-### I-07：网关鉴权无缓存，全量请求穿透 `user-service` 与 MySQL
+### I-08：订单冲突分支泄露 SQL 异常、多实例单号取模碰撞与网关授权反查误判
 - 待解决后填入。
 
-### I-08：场馆发现、详情与可约时间片零缓存，校验与计算顺序不合理
+### I-09：Inbox 间隙锁死锁、Consumer 启动失败不重连、迟到 `OrderPaid` 进 DLQ 与 Outbox 缺陷
 - 待解决后填入。
 
-### I-09：`BigDecimal` 科学计数法 OOM/CPU DoS
+### I-10：定时任务默认单线程阻塞、`DEAD` 任务队头饥饿与多实例重复抢占
 - 待解决后填入。
 
-### I-10：长事务内执行远程 HTTP、BCrypt 与 Redis I/O
+### I-11：长事务内执行同步远程 HTTP 与耗时 BCrypt 计算
 - 待解决后填入。
 
-### I-11：SQL 异常泄露、单号取模碰撞、退款失败死路与头透传边界问题
+### I-12：网关鉴权零缓存，全量请求穿透 `user-service` 与 MySQL
 - 待解决后填入。
 
-### I-12：最后管理员保护 MVCC 竞态 & 治理申诉 AB-BA 死锁
+### I-13：场馆发现、详情与可约规则快照零缓存，查询冗余与日期缺粗粒度前置拦截
 - 待解决后填入。
 
-### I-13：热点抢单写路径前置穿透与循环逐条插表
+### I-14：热点抢单锁前穿透 `venue-service`/DB，放锁后缺已占片前置过滤
 - 待解决后填入。
 
-### I-14：Redis Cluster 不兼容与 Lettuce 60s 默认超时
+### I-15：缺少限流、可控连接池、网关超时与非核心调用隔离
 - 待解决后填入。
 
-### I-15：缺少限流、连接池化、熔断隔离与网关超时配置
+### I-16：基础配置缺默认 Redis 超时 & 多 Key Lua 不兼容 Redis Cluster
 - 待解决后填入。
 
-### I-16：Outbox 轮询延迟与租约覆盖、RocketMQ 乱序与收件箱死锁
-- 待解决后填入。
-
-### I-17：定时任务单线程阻塞、多实例重复抢占与 `DEAD` 任务饥饿
-- 待解决后填入。
-
-### I-18：历史表无过期清理 & 缺少全链路追踪与运行监控
+### I-17：历史表无过期清理 & 缺少 `X-Request-Id`/MDC 追踪与运行指标
 - 待解决后填入。

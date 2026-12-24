@@ -1,39 +1,38 @@
 # 后端已知问题清单
 
 > **覆盖范围**：`common`、`gateway-service`、`user-service`、`venue-service`、`booking-service`、`order-service` 及 4 套数据库 DDL（不含测试）。  
-> **说明**：本文档仅客观记录当前存在的问题，与 [roadmap.md](roadmap.md) 中的 `I-01` ~ `I-18` 一一对应。
+> **说明**：本文档经逐行源码核查与校准，已剔除当前不可达或无实际收益的防御性条目，并按推荐落地顺序重新编号（`I-01` ~ `I-17`），与 [roadmap.md](roadmap.md) 一一对应。
 
 ---
 
 ## 问题总览
 
-| 编号       | 归属模块                       |                     状态                     | 问题摘要                                                                   |
-| :------- | :------------------------- | :----------------------------------------: | :--------------------------------------------------------------------- |
-| **I-01** | 全部 4 个业务库                  | 已解决（见 [i-01](records/i-01-db-indexes.md)）  | 缺少核心二级索引，写路径触发 InnoDB 全表 Next-Key 锁，高频查询全表扫描与前导 `%` 模糊查                |
-| **I-02** | `booking-service`          | 已解决（见 [i-02](records/i-02-booking-order-consistency.md)） | `OrderServiceClient` 4xx/404 误判为确定性拒绝/不存在；建单与退款回调缺 CAS 影响行数校验；15 秒宽限期慢请求竞态 |
-| **I-03** | `booking-service`          |                    待处理                     | 支付后二次取消的补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在状态滞留与 `result_code` 截断   |
-| **I-04** | `common`、`order-service`   |                    待处理                     | `@PreAuthorize` 拒绝与部分 Spring MVC 4xx 异常被全局兜底拦截为 HTTP 500               |
-| **I-05** | `gateway-service`          |                    待处理                     | 鉴权过滤器的错误捕获覆盖下游转发链，下游故障均被误报为认证服务不可用                                     |
-| **I-06** | `gateway-service`          |                    待处理                     | `/internal/**` 封堵过滤器实为死代码，且缺少统一错误处理器与 CORS 配置                          |
-| **I-07** | `gateway`、`user-service`   |                    待处理                     | 网关鉴权无缓存，每请求同步穿透 `user-service` 与 2 次 MySQL 查询                          |
-| **I-08** | `venue`、`booking-service`  |                    待处理                     | 场馆发现、详情与可约时间片零缓存，单次可约查询触发多条 SQL 与远程调用                                  |
-| **I-09** | `booking`、`order-service`  |                    待处理                     | `BigDecimal` 先 `setScale(2)` 后校验上限，存在大指数 OOM/CPU DoS 风险                |
-| **I-10** | 4 个业务服务                    |                    待处理                     | 多处数据库事务内嵌套同步远程 HTTP 调用或耗时 BCrypt / Redis 操作                            |
-| **I-11** | `order`、`gateway`、`common` |                    待处理                     | 订单冲突分支将底层 SQL 异常消息直出客户端；单号取模存在碰撞；`refund_status = FAILED` 死路与网关头透传边界不严 |
-| **I-12** | `user`、`venue-service`     |                    待处理                     | 最后管理员保护存在 MVCC 快照竞态；治理申诉审批与直接恢复存在 AB-BA 死锁                             |
-| **I-13** | `booking-service`          |                    待处理                     | 热点抢单在进锁前穿透 `venue-service` 与数据库；锁释放后无已占片快速过滤且逐条插表                      |
-| **I-14** | `booking`、`user-service`   |                    待处理                     | 多 Key Redis Lua 脚本不兼容 Redis Cluster，且所有服务未配置 Lettuce 超时（默认 60s）        |
-| **I-15** | `gateway` + 3 个业务服务        |                    待处理                     | 网关无限流、缺代理响应超时与 Netty 空闲驱逐；内部 `RestClient` 无连接池与熔断                      |
-| **I-16** | `order`、`booking-service`  |                    待处理                     | Outbox 纯轮询高延迟与租约覆盖隐患；RocketMQ 无保序、Consumer 不重连与 Inbox 死锁               |
-| **I-17** | `order`、`booking-service`  |                    待处理                     | 定时任务共用单线程调度池且无多实例防重；补偿扫描存在 `DEAD` 任务队头阻塞                               |
-| **I-18** | 全模块                        |                    待处理                     | 幂等表与消息表无过期清理；缺少全链路追踪、监控指标与 500 排障日志                                    |
+| 编号 | 归属模块 | 触发级别 | 状态 | 问题摘要 |
+| :--- | :--- | :---: | :---: | :--- |
+| **I-01** | 全部 4 个业务库 | 直接触发 | 已解决（见 [i-01](records/i-01-db-indexes.md)） | 缺少核心二级索引，写路径触发 InnoDB 全表 Next-Key 锁，高频查询全表扫描与前导 `%` 模糊查 |
+| **I-02** | `booking-service` | 直接触发 | 已解决（见 [i-02](records/i-02-booking-order-consistency.md)） | `OrderServiceClient` 4xx/404 误判为确定性拒绝/不存在；建单与退款回调缺 CAS 影响行数校验；15 秒宽限期慢请求竞态 |
+| **I-03** | `booking`、`order-service` | 直接触发 | 已解决（见 [i-03](records/i-03-bigdecimal-dos.md)） | `BigDecimal` 先 `setScale(2)` 后校验上限，存在科学计数法 CPU/OOM DoS 漏洞 |
+| **I-04** | `common`、`order`、`booking-service` | 直接触发 | 待处理 | 全局异常处理器吞掉 `@PreAuthorize` 权限异常与标准 MVC 4xx 返回 HTTP 500，且 500 仅打异常类名缺排障日志 |
+| **I-05** | `gateway-service` | 直接触发 | 待处理 | 鉴权过滤器错误捕获覆盖下游转发链；`/internal/**` 封堵为死代码；缺少统一错误处理器与 `globalcors` |
+| **I-06** | `booking-service` | 直接触发 | 待处理 | 支付后二次取消补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在 `PROCESSING` 滞留 |
+| **I-07** | `user`、`venue-service` | 直接触发 | 待处理 | 最后管理员保护存在 InnoDB RR MVCC 竞态；治理申诉审批与直接恢复存在 AB-BA 死锁 |
+| **I-08** | `order`、`gateway-service` | 条件触发 | 待处理 | 订单冲突分支直出底层 SQL 异常；多实例单号取模存在同秒碰撞；网关授权反查将非业务 404/空体误判为 401 |
+| **I-09** | `order`、`booking-service` | 直接触发 | 待处理 | Inbox 先查后插触发间隙锁死锁；RocketMQ Consumer 启动失败永不重连；迟到 `OrderPaid` 进 DLQ；Outbox 轮询慢与租约缺陷 |
+| **I-10** | `order`、`booking-service` | 直接触发 | 待处理 | 定时任务共用默认单线程池互饿；`reconcileStaleBookings` 存在 20 条 `DEAD` 队头阻塞；多实例缺防重 |
+| **I-11** | 4 个业务服务 | 直接触发 | 待处理 | 商家审批事务内同步 HTTP 存在跨服务状态分裂；注册/改密/换手机号及 13 个商家写接口在事务内执行 BCrypt/HTTP/Redis |
+| **I-12** | `gateway`、`user-service` | 直接触发 | 待处理 | 网关鉴权零缓存，全量请求串行穿透 `user-service` 与 2 次 MySQL 查询 |
+| **I-13** | `venue`、`booking-service` | 直接触发 | 待处理 | 场馆发现、详情与可约规则快照零缓存（单次可约触发 8~9 次 SQL 且重复查 `merchant`），日期缺粗粒度前置拦截 |
+| **I-14** | `booking-service` | 直接触发 | 待处理 | 热点抢单进锁前穿透 `booking_idempotency` 与 `venue-service`，放锁后缺已占片前置过滤导致反复开写事务回滚 |
+| **I-15** | `gateway` + 3 个业务服务 | 直接触发 | 待处理 | 网关无限流、缺代理超时与 Netty 空闲驱逐；内部 `RestClient` 无可控连接池，非核心昵称查询缺超时/隔离 |
+| **I-16** | `gateway`、`user`、`booking-service` | 条件触发 | 待处理 | 基础 `application.yaml` 缺默认 Redis 超时；多 Key Lua 脚本不兼容 Redis Cluster |
+| **I-17** | 全模块 | 直接触发 | 待处理 | 幂等表与消息表无过期清理持续膨胀；缺少 `X-Request-Id`/MDC 追踪与基础运行/积压指标 |
 
 ---
 
 ## 问题明细
 
 ### I-01：数据库缺少二级索引、绕过已有索引与前导通配符查询
-- **位置**：[booking-service.sql](../../database/booking-service.sql)、[order-service.sql](../../database/order-service.sql)、[venue-service.sql](../../database/venue-service.sql)、[user-service.sql](../../database/user-service.sql)、[OccupancySlotMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/mapper/OccupancySlotMapper.java#L44-L103)、[BookingIdempotencyMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingIdempotencyMapper.java#L45-L59)、[MessageOutboxMapper.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/mapper/MessageOutboxMapper.java#L16-L52)、[BookingMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingMapper.java#L16-L22)、[PaymentRecordMapper.java](../../order-service/src/main/java/com/sportsvenue/order/payment/mapper/PaymentRecordMapper.java#L36-L44)、[RefundRecordMapper.java](../../order-service/src/main/java/com/sportsvenue/order/refund/mapper/RefundRecordMapper.java#L40-L50)、[VenueMapper.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/mapper/VenueMapper.java#L13-L45)、[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L480)、[PriceRuleService.java](../../venue-service/src/main/java/com/sportsvenue/venue/pricing/service/PriceRuleService.java#L138-L170)
+- **位置**：[booking-service.sql](../../database/booking-service.sql)、[order-service.sql](../../database/order-service.sql)、[venue-service.sql](../../database/venue-service.sql)、[user-service.sql](../../database/user-service.sql)、[OccupancySlotMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/mapper/OccupancySlotMapper.java#L44-L103)、[BookingIdempotencyMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingIdempotencyMapper.java#L45-L59)、[MessageOutboxMapper.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/mapper/MessageOutboxMapper.java#L16-L52)、[BookingMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingMapper.java#L16-L22)、[PaymentRecordMapper.java](../../order-service/src/main/java/com/sportsvenue/order/payment/mapper/PaymentRecordMapper.java#L36-L44)、[RefundRecordMapper.java](../../order-service/src/main/java/com/sportsvenue/order/refund/mapper/RefundRecordMapper.java#L40-L50)、[VenueMapper.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/mapper/VenueMapper.java#L13-L45)、[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L478-L488)、[PriceRuleService.java](../../venue-service/src/main/java/com/sportsvenue/venue/pricing/service/PriceRuleService.java#L123-L170)
 - **现象**：
   1. （已解决）`occupancy_slot`、`booking_idempotency`、`message_outbox` 无写条件索引，在 `REPEATABLE READ` 下触发 InnoDB 全表 Next-Key 排他锁。
   2. （已解决）`BookingMapper.countActiveUnpaidByUserId`、`PaymentRecordMapper.findSucceededByOrderId`、`RefundRecordMapper.findSucceededByOrderId` 未引用已有的唯一守卫列，绕过唯一索引。
@@ -47,66 +46,96 @@
   2. （已解决）`CreateOrderOutcome.Succeeded` 与 `RefundOrderOutcome.Rejected` 未校验状态更新影响行数（慢请求叠加补偿判失败后可能返回 `PENDING_PAYMENT` 幽灵单）；`CreateOrderOutcome.Rejected` 存在先删 `occupancy_slot` 再 `markCreateFailed` 且不检返回值的状态机防御性缺口。
   3. （已解决）建单与退款补偿共用 15 秒宽限期（下限 5 秒），在途慢请求超过宽限期易被提前释放或回退。
 
-### I-03：支付后二次取消补偿失效与幂等记录滞留/截断
-- **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L592-L608)、[L921](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L921)、[CompensationTaskType.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/constant/CompensationTaskType.java#L20-L22)、[BookingIdempotencyMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingIdempotencyMapper.java#L45-L59)
-- **现象**：`RECONCILE_CANCEL_PENDING` 的 `source_event_id` 固定按 `bookingId` 生成，首次取消失败回退后再次取消时 `insertIgnore` 被忽略，异常时永久滞留 `CANCEL_PENDING`；`updateCompensatingByBookingId` 仅更新 `COMPENSATING` 不覆盖 `PROCESSING`；`booking_idempotency.result_code` 列宽 `VARCHAR(48)`，部分路径写入超长错误码会触发回滚。
+### I-03：`BigDecimal` 科学计数法 CPU/OOM DoS
+- **位置**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1169-L1181)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L1208-L1220)、[CreateBookingRequest.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/dto/CreateBookingRequest.java#L27-L30)、[PayOrderRequest.java](../../order-service/src/main/java/com/sportsvenue/order/order/dto/PayOrderRequest.java#L12-L16)
+- **现象**：（已解决）`normalizeMoney` 原先执行 `raw.setScale(2, RoundingMode.UNNECESSARY)` 再校验 `MAX_AMOUNT`，且 DTO 缺少 `@DecimalMax`。Jackson 允许直接反序列化短文本大指数数值（如 `1e5000000`），`stripTrailingZeros().scale()` 为负数可绕过小数位校验，随后 `setScale(2)` 触发巨型 `BigInteger` 分配（JDK 21 实测仅 `1e500000` 即耗 CPU 165ms+），且支付接口在查库前即可直接触发。
 
-### I-04：全局异常处理器吞掉权限与标准 MVC 4xx 异常
+### I-04：全局异常处理器吞掉权限与标准 MVC 4xx 异常，且 500 缺少排障日志
 - **位置**：[ApiExceptionHandler.java](../../common/src/main/java/com/sportsvenue/common/web/ApiExceptionHandler.java#L30-L123)、[MerchantOrderController.java](../../order-service/src/main/java/com/sportsvenue/order/order/controller/MerchantOrderController.java#L22)、[AvailabilityController.java](../../booking-service/src/main/java/com/sportsvenue/booking/availability/controller/AvailabilityController.java#L38)
-- **现象**：`@ExceptionHandler(Exception.class)` 截获 `@PreAuthorize` 的 `AuthorizationDeniedException`（普通用户访问 `/api/merchant/orders/**` 返回 500 而非 403），且未处理 `MissingServletRequestParameterException`、`NoResourceFoundException`、`HttpRequestMethodNotSupportedException`、`HandlerMethodValidationException` 等标准 4xx 异常。
+- **现象**：
+  1. `@ExceptionHandler(Exception.class)` 在 `DispatcherServlet` 内直接拦截并转为 HTTP 500：`@PreAuthorize` 抛出的 `AuthorizationDeniedException`（因 `/api/merchant/**` 未在 URL 层设角色拦截，普通用户访问直接返 500 而非 403）、`MissingServletRequestParameterException`、`NoResourceFoundException`、`HttpRequestMethodNotSupportedException` 及 `HttpMediaTypeNotSupportedException`（顺手可一并补齐 `HandlerMethodValidationException` 防止后续新增 Controller 漏标 `@Validated`）。
+  2. 兜底 500 分支仅输出 `exception.getClass().getSimpleName()`，未打印堆栈、请求路径与上下文，线上出现未预期 500 无法定位根因。
 
-### I-05：网关错误处理覆盖下游链，误报下游故障为认证异常
-- **位置**：[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L106-L125)
-- **现象**：`.onErrorResume(...)` 包裹了包含 `chain.filter(...)` 在内的整个响应式链，任何下游业务服务宕机或超时均被误报为 `503 AUTH_STATE_UNAVAILABLE`。
+### I-05：网关错误边界覆盖下游转发链、`/internal/**` 封堵失效，缺统一错误处理器与 CORS
+- **位置**：[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L106-L125)、[InternalPathBlockFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/InternalPathBlockFilter.java#L15-L44)、[gateway-service/application.yaml](../../gateway-service/src/main/resources/application.yaml#L13-L29)
+- **现象**：
+  1. `GatewayAuthenticationFilter` 的 `.onErrorResume(...)` 包裹了含 `chain.filter(...)` 在内的整个响应式链，受保护接口遇到下游连接拒绝、断连或代理超时时均被误报为 `503 AUTH_STATE_UNAVAILABLE`（注：下游存活返回 HTTP 500 不会触发）。
+  2. `InternalPathBlockFilter` 实现 `GlobalFilter`（仅路由命中后触发），但路由表不含 `/internal/**`，实为死代码（虽未泄漏至下游，但落入 Spring Boot 默认 404 JSON，违背 `ApiResult` 契约）。
+  3. 网关无自定义 `ErrorWebExceptionHandler`，路由未命中或下游故障释放后均返回非 `ApiResult` 默认错误体。
+  4. 网关无 `globalcors`，而过滤器将 `OPTIONS` 放行至下游被安全链拒返 401（当前同源/Vite 代理模式不触发，独立域前端部署时 100% 触发）。
 
-### I-06：网关 `/internal/**` 封堵失效，缺少统一错误处理与 CORS
-- **位置**：[InternalPathBlockFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/InternalPathBlockFilter.java#L15-L44)、[gateway-service/application.yaml](../../gateway-service/src/main/resources/application.yaml#L13-L29)
-- **现象**：`InternalPathBlockFilter` 实现 `GlobalFilter`（仅路由命中后触发），但路由表不含 `/internal/**`，外部请求落入默认 404 JSON；网关未配置自定义 `ErrorWebExceptionHandler` 与 `globalcors`，跨域 `OPTIONS` 预检请求会被下游安全链拒绝返回 401。
+### I-06：支付后二次取消补偿键冲突丢失 & `booking_idempotency` 滞留 `PROCESSING`
+- **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L607-L643)、[L973-L1038](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L973-L1038)、[CompensationTaskType.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/constant/CompensationTaskType.java#L20-L22)、[BookingIdempotencyMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingIdempotencyMapper.java#L45-L59)
+- **现象**：
+  1. `RECONCILE_CANCEL_PENDING` 的 `source_event_id` 固定为 `RECONCILE_CANCEL_PENDING:{bookingId}`，首次取消失败回退 `CONFIRMED` 后任务仅标 `DONE` 不删行，用户发起二次取消时 `insertIgnore` 被唯一索引静默忽略，再遇退款超时或 MQ 丢失将永久卡死 `CANCEL_PENDING`。
+  2. `updateCompensatingByBookingId` 仅匹配 `COMPENSATING` 不覆盖 `PROCESSING`，在建单慢请求状态冲突、被拒清理失败或写库异常路径下，幂等记录将永久滞留 `PROCESSING`，导致客户端用原 `Idempotency-Key` 重试持续报错 `409 BOOKING_IN_PROGRESS`。
+  3. （低成本顺手加固）`booking_idempotency.result_code` 列宽 `VARCHAR(48)`，部分写入点按 64 截断或未截断（当前 `order-service` 错误码最长 24 字符暂不触发，应统一按 48 截断）。
 
-### I-07：网关鉴权无缓存，全量请求穿透 `user-service` 与 MySQL
+### I-07：最后管理员保护 MVCC 竞态 & 治理申诉 AB-BA 死锁
+- **位置**：[AdminUserService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L114-L127)、[L228-L247](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L228-L247)、[UserRoleMapper.java](../../user-service/src/main/java/com/sportsvenue/user/role/mapper/UserRoleMapper.java#L67-L77)、[GovernanceAppealService.java](../../venue-service/src/main/java/com/sportsvenue/venue/appeal/service/GovernanceAppealService.java#L302-L331)、[L358-L379](../../venue-service/src/main/java/com/sportsvenue/venue/appeal/service/GovernanceAppealService.java#L358-L379)、[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L314-L332)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L421-L430)
+- **现象**：
+  1. `updateUserStatus` 与 `setPlatformAdminRole` 在 InnoDB `REPEATABLE READ` 下均先执行普通 `SELECT` 固定事务 ReadView，再执行 `lockActiveRole`，随后的管理员人数统计仍是无锁快照读，双管理员并发互停或互撤权限可绕过保护将活跃管理员清零。
+  2. `reviewAppeal` 审批通过时锁顺序为 `governance_appeal -> merchant/venue`，而管理员直接恢复通过同步同事务 `@EventListener` 触发 `closePendingAppeals`，锁顺序相反（`merchant/venue -> governance_appeal`），并发操作同一目标必然触发 InnoDB AB-BA 死锁（Error 1213）。
+
+### I-08：订单冲突分支泄露 SQL 异常、多实例单号取模碰撞与网关授权反查误判
+- **位置**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L336)、[L684](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L684)、[L894](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L894)、[L1036](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1036)、[L1315-L1318](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1315-L1318)、[RefundRecordService.java](../../order-service/src/main/java/com/sportsvenue/order/refund/service/RefundRecordService.java#L98-L101)、[UserAuthorizationClient.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/support/UserAuthorizationClient.java#L39-L55)
+- **现象**：
+  1. `OrderService` 4 处冲突兜底分支将 `originalException.getMostSpecificCause().getMessage()` 拼入 `OrderConflictException` 并原样返回客户端（`create`/`refund` 经 `booking-service` 透传），暴露底层表名与索引名。
+  2. `buildOrderNo` / `buildRefundNo` 对雪花 ID 取模 `1_000_000`：单机几乎不碰，但**多实例部署**下特定节点 ID 差值在低流量同秒内有 50% 概率精确碰撞唯一索引（直接导致建单/退款失败并触发第 1 项 SQL 泄露）。
+  3. `UserAuthorizationClient` 遇到非业务 `404`（未校验 `code == "USER_NOT_FOUND"`）或空 2xx 响应体时均返回 `Mono.empty()`，被网关误判为 `401 AUTH_SESSION_STALE` 强制登出而非 503 Fail-Closed。
+
+### I-09：Inbox 间隙锁死锁、Consumer 启动失败不重连、迟到 `OrderPaid` 进 DLQ 与 Outbox 缺陷
+- **位置**：[MessageInboxService.java](../../booking-service/src/main/java/com/sportsvenue/booking/inbox/service/MessageInboxService.java#L29-L53)、[OrderEventRocketMqConsumer.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/support/OrderEventRocketMqConsumer.java#L41-L88)、[BookingOrderEventService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingOrderEventService.java#L65-L69)、[L175-L185](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingOrderEventService.java#L175-L185)、[OrderEventRocketMqProducer.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/support/OrderEventRocketMqProducer.java#L68-L74)、[OrderOutboxRelayService.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/service/OrderOutboxRelayService.java#L49-L124)、[MessageOutboxMapper.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/mapper/MessageOutboxMapper.java#L30-L95)
+- **现象**：
+  1. `MessageInboxService` 先 `SELECT FOR UPDATE` 再 `INSERT`：在 InnoDB RR 下不仅同 `eventId` 重复消费会死锁，**2~8 个消费线程正常并发消费不同订单的递增 `ORDER_PAID:{snowflakeId}` 时，也会命中主键尾部同一间隙触发 Gap Lock 死锁（Error 1213）**。
+  2. `OrderEventRocketMqConsumer` 在 `@PostConstruct` 启动且 `catch` 吞掉异常无任何重连逻辑，RocketMQ 晚启或瞬断即导致永久停止消费且健康检查仍为 UP；未使用 `SmartLifecycle` 控制启停顺序。
+  3. 发送端无分区保序且 `handleOrderPaidInTx` 将已退款终态 `CANCELLED` 归入 `CLOSED_BOOKING_STATUSES` 重试：当补偿抢先置 `CONFIRMED` 且退款推进为 `CANCELLED` 后，迟到 `OrderPaid` 到达会循环重试 16 次进入 DLQ。
+  4. Outbox 仅靠 2s 轮询（50 条/批无 drain，必有 0~2s 延迟且单实例吞吐上限 ≤25 条/s）；`recoverStuckSending` 不递增 `attempt_count`（毒丸崩溃或写库异常会无限循环）；多实例下 `markSent`/`markRetry`/`markDead` 缺少租约 Fencing。
+
+### I-10：定时任务默认单线程阻塞、`DEAD` 任务队头饥饿与多实例重复抢占
+- **位置**：[OrderTimeoutCloseService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderTimeoutCloseService.java#L52-L86)、[OrderOutboxRelayService.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/service/OrderOutboxRelayService.java#L49-L98)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L99-L160)、[BookingMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingMapper.java#L224-L302)
+- **现象**：
+  1. `order-service` 与 `booking-service` 均未配置调度线程池（Spring Boot 默认 1 线程），单任务遇 MQ 或 HTTP 超时可阻塞同服务另一核心定时任务 100~150s 以上。
+  2. `reconcileStaleBookings` 的 5 个 `findStale*` 查询均按时间升序 `LIMIT 20` 且未排除已有 `DEAD` 任务的预约，叠加 `insertIgnore`：一旦某中间态累计 20 条未清理 `DEAD` 预约，后续异常预约将永久无法被扫到，且 `ORDER_PENDING`/`PENDING_PAYMENT` 对应用户的 `active_unpaid_user_guard` 将被永久卡死。
+  3. （多实例条件触发）定时扫描均无 `SKIP LOCKED` 或分布式锁防重，其中 `BookingCompensationService` 甚至无占领态，多实例会 N 倍并发重复反查 `order-service`。
+
+### I-11：长事务内执行同步远程 HTTP 与耗时 BCrypt 计算
+- **位置**：[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L196-L249)、[AccountService.java](../../user-service/src/main/java/com/sportsvenue/user/account/service/AccountService.java#L113-L211)、[RegistrationService.java](../../user-service/src/main/java/com/sportsvenue/user/auth/service/RegistrationService.java#L62-L118)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L97-L100)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L324-L337)、[L793-L804](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L793-L804)
+- **现象**：
+  1. **跨服务状态分裂**：`MerchantService.reviewApplication` 在 `@Transactional`（持 `merchant` 行锁）内同步调 `user-service` 激活成员与 `MERCHANT` 角色，若远端已提交但读超时/断网触发本地回滚，将造成跨服务状态分裂（后续若管理员改点驳回将永久不一致）。
+  2. **事务内 BCrypt 占连接**：`AccountService.changeCurrentPhone` / `changeCurrentPassword` 仅执行单条 CAS `UPDATE` 却加了 `@Transactional`，导致 1~2 次 BCrypt cost 10（~120-240ms）占用 DB 连接（注：两处 Redis 清理已走 `afterCommit`，不在事务内）；`RegistrationService.register` 在事务内执行 BCrypt 与 2 次 Redis `SET`（移出 BCrypt 零风险，移出 Redis 需权衡失败回滚语义）。
+  3. **事务内只读 HTTP 占连接**：`VenueService`、`CourtService`、`ScheduleService`、`PriceRuleService`、`GovernanceAppealService` 共 13 个商家写接口均在 `@Transactional` 首行同步 HTTP 查询 `merchantId`；另 `BookingService` 建单（`L793-L804`，且套在 Redis 锁内）与取消（`L324-L337`）在同幂等键并发竞态时也会在事务内同步 HTTP 反查订单。
+
+### I-12：网关鉴权零缓存，全量请求穿透 `user-service` 与 MySQL
 - **位置**：[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L106-L115)、[InternalAuthorizationService.java](../../user-service/src/main/java/com/sportsvenue/user/auth/service/InternalAuthorizationService.java#L39-L61)
-- **现象**：每笔受保护请求串行执行 1 次 Redis 会话检查 + 1 次同步 HTTP 调 `user-service` + 2 次 `user_db` 查询，`user-service` 及其数据库成为全平台吞吐上限与单点依赖。
+- **现象**：除 5 个公开路由与 `OPTIONS` 外，全站几乎所有 API 请求均串行执行 1 次 Redis 会话检查 + 1 次跨服务 HTTP 调 `user-service` + 2 次 `user_db` 查询，`user-service` 及其数据库成为全平台吞吐上限与单点依赖。（注：引入缓存须采用共享 Redis 快照并在 `user-service` 全部 5 处授权变更点 `afterCommit` 主动失效，避免破坏停用/改密/撤权实时生效要求。）
 
-### I-08：场馆发现、详情与可约时间片零缓存，校验与计算顺序不合理
-- **位置**：[AvailabilityService.java](../../booking-service/src/main/java/com/sportsvenue/booking/availability/service/AvailabilityService.java#L68-L173)、[PublicVenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/discovery/service/PublicVenueService.java#L79-L186)、[VenueSlotPricingSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/shared/support/VenueSlotPricingSupport.java#L117-L188)
-- **现象**：可约时间片、场馆详情与列表均无本地或 Redis 缓存；每次可约查询实时跨服务调 `venue-service`（触发 5~6 次 DB 查询）并查 `occupancy_slot`；日期合法性校验在远程调用之后；价格匹配对全部规则做多层嵌套线性扫描。
+### I-13：场馆发现、详情与可约规则快照零缓存，查询冗余与日期缺粗粒度前置拦截
+- **位置**：[AvailabilityService.java](../../booking-service/src/main/java/com/sportsvenue/booking/availability/service/AvailabilityService.java#L68-L188)、[PublicVenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/discovery/service/PublicVenueService.java#L79-L186)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L598-L629)
+- **现象**：
+  1. 场馆列表（4 次 SQL）、详情（8 次 SQL）与可约时间片规则快照均零缓存：单次可约查询触发 1 次同步 HTTP + **`venue_db` 7~8 次 SQL**（其中 `toVenueSummary` 重复查询了 `merchant` 表）+ `booking_db` 1 次 SQL。（规则快照与场馆详情适合缓存，`occupancy_slot` 保持实时查。）
+  2. （极端参数触发）日期校验在远程调用 `venue-service` 之后：虽精确区间 `[venueToday, venueToday + 29]` 依赖 `venue.zoneId`，但缺少不依赖时区的粗粒度边界前置拦截 `[utcToday - 1, utcToday + MAX_ADVANCE_DAYS + 1]`，明显越界日期会直接穿透到 `venue-service`。
 
-### I-09：`BigDecimal` 科学计数法 OOM/CPU DoS
-- **位置**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1168-L1181)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L1105-L1118)
-- **现象**：`normalizeMoney` 先执行 `raw.setScale(2, RoundingMode.UNNECESSARY)` 再校验 `MAX_AMOUNT`，传入超大指数数值（如 `1e5000000`）会触发超大 `BigInteger` 分配导致内存溢出或 CPU 阻塞。
+### I-14：热点抢单锁前穿透 `venue-service`/DB，放锁后缺已占片前置过滤
+- **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L165-L202)、[L793-L881](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L793-L881)
+- **现象**：并发抢同一时段时，全部请求在进入 Redis 锁前先查 `booking_idempotency` 并同步 HTTP 调 `venue-service`（每请求 7~8 次 `venue_db` 查询）；胜出者放锁后缺乏已占片快速过滤，后续注定失败的请求仍反复开启 InnoDB 写事务写入多表后再撞 `occupancy_slot` 主键唯一约束回滚。
 
-### I-10：长事务内执行远程 HTTP、BCrypt 与 Redis I/O
-- **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L324-L337)、[L762-L773](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L762-L773)、[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L196-L249)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L97-L100)、[RegistrationService.java](../../user-service/src/main/java/com/sportsvenue/user/auth/service/RegistrationService.java#L62-L118)、[AccountService.java](../../user-service/src/main/java/com/sportsvenue/user/account/service/AccountService.java#L113-L187)
-- **现象**：预约幂等重放、商家入驻审批、场馆/场地/排期/价格/申诉写接口在 DB 事务内发同步 HTTP（商家审批远端提交但读超时回滚会造成跨服务状态分裂）；用户注册与改密在事务内执行 BCrypt cost 10 哈希与 Redis 写入，拉长连接池占用时间。
+### I-15：缺少限流、可控连接池、网关超时与非核心调用隔离
+- **位置**：[gateway-service/application.yaml](../../gateway-service/src/main/resources/application.yaml)、[GatewaySecurityConfiguration.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/config/GatewaySecurityConfiguration.java#L36-L47)、[VenueServiceClientConfiguration.java](../../booking-service/src/main/java/com/sportsvenue/booking/config/VenueServiceClientConfiguration.java#L21)、[OrderServiceClientConfiguration.java](../../booking-service/src/main/java/com/sportsvenue/booking/config/OrderServiceClientConfiguration.java#L21)、[order UserServiceClientConfiguration.java](../../order-service/src/main/java/com/sportsvenue/order/config/UserServiceClientConfiguration.java#L21)、[venue UserServiceClientConfiguration.java](../../venue-service/src/main/java/com/sportsvenue/venue/config/UserServiceClientConfiguration.java#L21)、[UserProfileClient.java](../../order-service/src/main/java/com/sportsvenue/order/order/support/UserProfileClient.java#L40-L75)
+- **现象**：
+  1. 网关无限流保护，高开销 BCrypt 登录/注册与热点抢单接口直接暴露。
+  2. 4 处内部 `RestClient` 均使用 `SimpleClientHttpRequestFactory`（5s+5s 超时；JDK 隐式 Keep-Alive 每目标仅 5 连接，无可控连接池与并发上限）。
+  3. （特定场景触发）网关未配置代理 `response-timeout`（默认无限）及 `userServiceWebClient` 的 Netty 空闲连接驱逐（Tomcat 主动关空闲连接后复用易抛 `PrematureCloseException` 致 503）；`order-service` 非核心昵称批量查 `UserProfileClient` 与核心交易共用 5s+5s 客户端与 Tomcat 线程池。
 
-### I-11：SQL 异常泄露、单号取模碰撞、退款失败死路与头透传边界问题
-- **位置**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L250-L281)、[L336](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L336)、[L1303-L1306](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1303-L1306)、[RefundRecordService.java](../../order-service/src/main/java/com/sportsvenue/order/refund/service/RefundRecordService.java#L98-L101)、[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L146-L160)、[GatewayHeaderAuthenticationFilter.java](../../common/src/main/java/com/sportsvenue/common/auth/support/GatewayHeaderAuthenticationFilter.java#L151-L161)
-- **现象**：4 处订单冲突恢复分支将底层 MySQL 异常直出客户端；`buildOrderNo`/`buildRefundNo` 对雪花 ID 取模 `1_000_000` 同秒有碰撞风险；`executeRefundInTransaction` 未处理 `refund_status = 'FAILED'` 必返冲突；网关未剥离 `Authorization` 与外部 `X-Service-Key`；下游 `parseEpochSeconds` 未捕获 `DateTimeException`；`UserAuthorizationClient` 将任意 404/空 2xx 误判为用户不存在。
+### I-16：基础配置缺默认 Redis 超时 & 多 Key Lua 不兼容 Redis Cluster
+- **位置**：[gateway/application.yaml](../../gateway-service/src/main/resources/application.yaml)、[user/application.yaml](../../user-service/src/main/resources/application.yaml)、[booking/application.yaml](../../booking-service/src/main/resources/application.yaml)、[SlotRedisLockSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/support/SlotRedisLockSupport.java#L112-L116)、[rotate_refresh_session.lua](../../user-service/src/main/resources/redis/rotate_refresh_session.lua#L10-L12)、[revoke_current_session.lua](../../user-service/src/main/resources/redis/revoke_current_session.lua#L18)
+- **现象**：
+  1. （非 `local` 环境触发）入库的基础 `application.yaml` 均未配置 `spring.data.redis.timeout`（本机未提交的 `application-local.yaml` 已配 `2s`，但外部环境未覆写时会退回 Lettuce 默认 60s）。
+  2. （迁移 Redis Cluster 时触发）多片锁 Key 缺 `{courtId}` Hash Tag（Cluster 下多片锁静默降级失效），刷新/退出 Lua 脚本跨槽及脚本内动态拼 Key（Cluster 下刷新与退出 100% 报 503）。
 
-### I-12：最后管理员保护 MVCC 竞态 & 治理申诉 AB-BA 死锁
-- **位置**：[AdminUserService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L114-L127)、[UserRoleMapper.java](../../user-service/src/main/java/com/sportsvenue/user/role/mapper/UserRoleMapper.java#L67-L77)、[GovernanceAppealService.java](../../venue-service/src/main/java/com/sportsvenue/venue/appeal/service/GovernanceAppealService.java#L302-L331)、[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L314-L332)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L421-L429)
-- **现象**：停用管理员在 `lockActiveRole` 前执行普通 `SELECT` 固定了快照，计数查询无当前读锁，双管理员并发互停可绕过保护；申诉审批按 `governance_appeal -> merchant/venue` 加锁，直接恢复经 `@EventListener` 按相反顺序加锁，并发存在 AB-BA 死锁。
-
-### I-13：热点抢单写路径前置穿透与循环逐条插表
-- **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L165-L202)、[L823-L847](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L823-L847)
-- **现象**：并发抢同一时段时，全部请求在进入 Redis 锁前先查 `booking_idempotency` 并 HTTP 调 `venue-service`；锁释放后无已占片前置过滤，后续请求仍反复进 MySQL 事务循环逐条插 `booking_slot`/`occupancy_slot` 再撞唯一键回滚。
-
-### I-14：Redis Cluster 不兼容与 Lettuce 60s 默认超时
-- **位置**：[SlotRedisLockSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/support/SlotRedisLockSupport.java#L112-L116)、[rotate_refresh_session.lua](../../user-service/src/main/resources/redis/rotate_refresh_session.lua#L10-L12)、[revoke_current_session.lua](../../user-service/src/main/resources/redis/revoke_current_session.lua#L18)
-- **现象**：多片锁 Key 缺 `{courtId}` Hash Tag，刷新/退出 Lua 脚本跨槽或动态拼 Key，在 Redis Cluster 下均报错；各服务未配 `spring.data.redis.timeout`（Lettuce 默认 60s），Redis 故障时长时间阻塞线程；`token_version` 递增未清理旧会话键。
-
-### I-15：缺少限流、连接池化、熔断隔离与网关超时配置
-- **位置**：[gateway-service/application.yaml](../../gateway-service/src/main/resources/application.yaml)、[GatewaySecurityConfiguration.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/config/GatewaySecurityConfiguration.java#L36-L47)、[VenueServiceClientConfiguration.java](../../booking-service/src/main/java/com/sportsvenue/booking/config/VenueServiceClientConfiguration.java#L21)、[order UserServiceClientConfiguration.java](../../order-service/src/main/java/com/sportsvenue/order/config/UserServiceClientConfiguration.java#L16)
-- **现象**：网关无限流（BCrypt 登录/注册与抢单无保护）、未配代理 `response-timeout`、`userServiceWebClient` 缺 Netty 空闲驱逐；内部 `RestClient` 均用无连接池的 `SimpleClientHttpRequestFactory`（5s+5s）且无熔断/舱壁隔离，非核心调用变慢会拖垮核心交易。
-
-### I-16：Outbox 轮询延迟与租约覆盖、RocketMQ 乱序与收件箱死锁
-- **位置**：[OrderOutboxRelayService.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/service/OrderOutboxRelayService.java#L49-L124)、[OrderEventRocketMqProducer.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/support/OrderEventRocketMqProducer.java#L47-L101)、[OrderEventRocketMqConsumer.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/support/OrderEventRocketMqConsumer.java#L41-L101)、[BookingOrderEventService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingOrderEventService.java#L175-L185)、[MessageInboxService.java](../../booking-service/src/main/java/com/sportsvenue/booking/inbox/service/MessageInboxService.java#L29-L53)
-- **现象**：Outbox 仅靠 2s 轮询（50 条/批无 drain）带来 0~2s 延迟；租约更新无 Fencing，`recoverStuckSending` 不递增 `attempt_count`；发送端无分区保序导致迟到 `OrderPaid` 晚于退款到达后循环 16 次进 DLQ；Consumer 启动失败永不重连、未使用 `SmartLifecycle`；Inbox 先 `SELECT FOR UPDATE` 再 `INSERT` 易触发间隙锁死锁。
-
-### I-17：定时任务单线程阻塞、多实例重复抢占与 `DEAD` 任务饥饿
-- **位置**：[OrderTimeoutCloseService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderTimeoutCloseService.java#L52-L86)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L94-L155)
-- **现象**：`order-service` 与 `booking-service` 共用默认 1 线程 `@Scheduled` 池，单任务阻塞会饿死同服务其他定时任务；多实例部署无 `SKIP LOCKED` 或分布式锁防重；`reconcileStaleBookings` 固定 `LIMIT 20` + `insertIgnore`，堆积 20 条 `DEAD` 预约后会永久饿死后续异常预约并卡死 `active_unpaid_user_guard`。
-
-### I-18：历史表无过期清理 & 缺少全链路追踪与运行监控
-- **位置**：[booking-service.sql](../../database/booking-service.sql#L62-L123)、[order-service.sql](../../database/order-service.sql#L102-L145)、[ApiExceptionHandler.java](../../common/src/main/java/com/sportsvenue/common/web/ApiExceptionHandler.java#L110-L117)
-- **现象**：`booking_idempotency`、`order_idempotency`、`message_outbox`、`message_inbox` 无清理任务持续膨胀；全服务无 `X-Request-Id`/MDC 追踪透传；`ApiExceptionHandler` 遇到 500 仅打异常类名缺排障上下文；缺少缓存、MQ、熔断与延迟监控指标。
+### I-17：历史表无过期清理 & 缺少 `X-Request-Id`/MDC 追踪与运行指标
+- **位置**：[booking-service.sql](../../database/booking-service.sql#L66-L129)、[order-service.sql](../../database/order-service.sql#L106-L150)、[AdminAuditService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminAuditService.java#L40)、[VenueAuditService.java](../../venue-service/src/main/java/com/sportsvenue/venue/audit/service/VenueAuditService.java#L44)
+- **现象**：
+  1. `booking_idempotency`、`order_idempotency`（`expires_at` 仅写不读且无索引）、`message_outbox`、`message_inbox` 均无定期清理任务，长期运行持续膨胀。
+  2. 全服务缺少 `X-Request-Id` 与 MDC 日志透传，审计表已建 `trace_id` 字段当前全部硬编码 `null`（遵循规范，`ApiResult` 响应体不加 `traceId`）。
+  3. 5 个服务 Actuator 仅暴露 `health,info`，缺少基础 Prometheus/MQ 投递/补偿积压与接口延迟监控指标。
