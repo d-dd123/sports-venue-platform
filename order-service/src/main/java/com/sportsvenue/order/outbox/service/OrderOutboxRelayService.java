@@ -11,12 +11,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -41,6 +45,7 @@ public class OrderOutboxRelayService {
     private final MessageOutboxMapper messageOutboxMapper;
     private final OrderEventRocketMqProducer producer;
     private final OrderRocketMqProperties properties;
+    private final TransactionTemplate transactionTemplate;
     private final Clock clock;
     private final ExecutorService asyncRelayExecutor;
 
@@ -48,11 +53,13 @@ public class OrderOutboxRelayService {
             MessageOutboxMapper messageOutboxMapper,
             OrderEventRocketMqProducer producer,
             OrderRocketMqProperties properties,
+            PlatformTransactionManager transactionManager,
             Clock applicationClock
     ) {
         this.messageOutboxMapper = messageOutboxMapper;
         this.producer = producer;
         this.properties = properties;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.clock = applicationClock;
         AtomicInteger threadSeq = new AtomicInteger(1);
         this.asyncRelayExecutor = new ThreadPoolExecutor(
@@ -128,28 +135,44 @@ public class OrderOutboxRelayService {
         int totalSentCount = 0;
 
         for (int batch = 0; batch < maxBatches; batch++) {
-            LocalDateTime scanTime = currentUtcTime();
-            List<String> dueEventIds = messageOutboxMapper.findDueEventIds(scanTime, batchSize);
-            if (dueEventIds.isEmpty()) {
+            ClaimedBatch claimedBatch = claimDueBatch(batchSize, leaseSeconds);
+            if (claimedBatch.events().isEmpty()) {
                 break;
             }
 
-            int claimedCount = 0;
-            for (String eventId : dueEventIds) {
-                ClaimDeliverOutcome outcome = claimAndDeliverEvent(eventId, leaseSeconds);
-                if (outcome.claimed()) {
-                    claimedCount++;
-                }
-                if (outcome.sent()) {
+            for (MessageOutboxEntity event : claimedBatch.events()) {
+                if (deliverSingleEvent(event, claimedBatch.leaseUntilUtc())) {
                     totalSentCount++;
                 }
             }
 
-            if (dueEventIds.size() < batchSize || claimedCount == 0) {
+            if (claimedBatch.scannedCount() < batchSize) {
                 break;
             }
         }
         return totalSentCount;
+    }
+
+    private ClaimedBatch claimDueBatch(int batchSize, long leaseSeconds) {
+        LocalDateTime claimTime = currentUtcTime();
+        LocalDateTime leaseUntilUtc = claimTime.plusSeconds(leaseSeconds);
+        ClaimedBatch batch = transactionTemplate.execute(status -> {
+            List<MessageOutboxEntity> candidates =
+                    messageOutboxMapper.findDueEventsForUpdateSkipLocked(claimTime, batchSize);
+            if (candidates.isEmpty()) {
+                return new ClaimedBatch(0, leaseUntilUtc, Collections.emptyList());
+            }
+            List<MessageOutboxEntity> claimed = new ArrayList<>(candidates.size());
+            for (MessageOutboxEntity candidate : candidates) {
+                if (messageOutboxMapper.claimForSending(candidate.getEventId(), claimTime, leaseUntilUtc) == 1) {
+                    candidate.setPublishStatus(OutboxPublishStatus.SENDING);
+                    candidate.setNextAttemptAt(leaseUntilUtc);
+                    claimed.add(candidate);
+                }
+            }
+            return new ClaimedBatch(candidates.size(), leaseUntilUtc, claimed);
+        });
+        return batch == null ? new ClaimedBatch(0, leaseUntilUtc, Collections.emptyList()) : batch;
     }
 
     private ClaimDeliverOutcome claimAndDeliverEvent(String eventId, long leaseSeconds) {
@@ -230,6 +253,13 @@ public class OrderOutboxRelayService {
             return message;
         }
         return message.substring(0, MAX_ERROR_LENGTH);
+    }
+
+    private record ClaimedBatch(
+            int scannedCount,
+            LocalDateTime leaseUntilUtc,
+            List<MessageOutboxEntity> events
+    ) {
     }
 
     private record ClaimDeliverOutcome(boolean claimed, boolean sent) {

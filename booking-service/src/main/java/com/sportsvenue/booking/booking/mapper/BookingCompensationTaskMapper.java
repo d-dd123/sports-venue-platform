@@ -36,10 +36,26 @@ public interface BookingCompensationTaskMapper extends BaseMapper<BookingCompens
               AND next_attempt_at <= #{nowUtc}
             ORDER BY next_attempt_at ASC, task_id ASC
             LIMIT #{limit}
+            FOR UPDATE SKIP LOCKED
             """)
-    List<BookingCompensationTaskEntity> findDueTasks(
+    List<BookingCompensationTaskEntity> findDueTasksForUpdateSkipLocked(
             @Param("nowUtc") LocalDateTime nowUtc,
             @Param("limit") int limit
+    );
+
+    @Update("""
+            UPDATE booking_compensation_task
+            SET task_status = 'RETRYING',
+                next_attempt_at = #{leaseUntilUtc},
+                updated_at = #{nowUtc}
+            WHERE task_id = #{taskId}
+              AND task_status IN ('PENDING', 'RETRYING')
+              AND next_attempt_at <= #{nowUtc}
+            """)
+    int claimForExecution(
+            @Param("taskId") Long taskId,
+            @Param("nowUtc") LocalDateTime nowUtc,
+            @Param("leaseUntilUtc") LocalDateTime leaseUntilUtc
     );
 
     @Update("""
@@ -66,13 +82,15 @@ public interface BookingCompensationTaskMapper extends BaseMapper<BookingCompens
                 updated_at = #{updatedAt}
             WHERE task_id = #{taskId}
               AND task_status IN ('PENDING', 'RETRYING')
+              AND next_attempt_at = #{expectedLeaseUntilUtc}
             """)
     int markRetry(
             @Param("taskId") Long taskId,
             @Param("attemptCount") int attemptCount,
             @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
             @Param("lastErrorCode") String lastErrorCode,
-            @Param("updatedAt") LocalDateTime updatedAt
+            @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("expectedLeaseUntilUtc") LocalDateTime expectedLeaseUntilUtc
     );
 
     @Update("""
@@ -83,11 +101,13 @@ public interface BookingCompensationTaskMapper extends BaseMapper<BookingCompens
                 updated_at = #{updatedAt}
             WHERE task_id = #{taskId}
               AND task_status IN ('PENDING', 'RETRYING')
+              AND next_attempt_at = #{expectedLeaseUntilUtc}
             """)
     int markDead(
             @Param("taskId") Long taskId,
             @Param("attemptCount") int attemptCount,
             @Param("lastErrorCode") String lastErrorCode,
-            @Param("updatedAt") LocalDateTime updatedAt
+            @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("expectedLeaseUntilUtc") LocalDateTime expectedLeaseUntilUtc
     );
 }

@@ -18,4 +18,5 @@ public class BookingCompensationProperties {
     private long orderCreateGraceSeconds = 60L;
     private long orderRefundGraceSeconds = 60L;
     private long stalePendingSeconds = 60L;
+    private long taskLeaseSeconds = 60L;
 }

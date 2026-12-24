@@ -11,6 +11,14 @@ spring:
   sql:
     init:
       mode: never
+  task:
+    scheduling:
+      pool:
+        size: 4
+      thread-name-prefix: order-scheduler-
+      shutdown:
+        await-termination: true
+        await-termination-period: 10s
 
 management:
   endpoints:

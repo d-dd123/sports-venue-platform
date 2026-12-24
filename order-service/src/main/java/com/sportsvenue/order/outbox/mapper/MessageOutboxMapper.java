@@ -14,15 +14,18 @@ import java.util.List;
 public interface MessageOutboxMapper extends BaseMapper<MessageOutboxEntity> {
 
     @Select("""
-            SELECT event_id
+            SELECT event_id, aggregate_type, aggregate_id, event_type, aggregate_version,
+                   payload, occurred_at, deliver_after, publish_status,
+                   attempt_count, next_attempt_at, last_error, created_at
             FROM message_outbox
             WHERE publish_status IN ('PENDING', 'RETRY')
               AND deliver_after <= #{nowUtc}
               AND next_attempt_at <= #{nowUtc}
             ORDER BY next_attempt_at ASC, created_at ASC
             LIMIT #{limit}
+            FOR UPDATE SKIP LOCKED
             """)
-    List<String> findDueEventIds(
+    List<MessageOutboxEntity> findDueEventsForUpdateSkipLocked(
             @Param("nowUtc") LocalDateTime nowUtc,
             @Param("limit") int limit
     );

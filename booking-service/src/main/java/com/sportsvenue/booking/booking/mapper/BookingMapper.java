@@ -222,14 +222,22 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
     );
 
     @Select("""
-            SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
-                   venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
-                   business_date, venue_zone_id, slot_count, quoted_total_amount,
-                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
-            FROM booking
-            WHERE booking_status = 'ORDER_PENDING'
-              AND updated_at <= #{cutoffUtc}
-            ORDER BY updated_at ASC
+            SELECT b.booking_id, b.user_id, b.venue_id, b.court_id, b.merchant_id_snapshot,
+                   b.venue_name_snapshot, b.court_code_snapshot, b.sport_type_snapshot,
+                   b.business_date, b.venue_zone_id, b.slot_count, b.quoted_total_amount,
+                   b.hold_expires_at, b.cancel_deadline_at, b.order_id, b.booking_status,
+                   b.created_at, b.updated_at, b.version
+            FROM booking b
+            WHERE b.booking_status = 'ORDER_PENDING'
+              AND b.updated_at <= #{cutoffUtc}
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM booking_compensation_task t
+                  WHERE t.task_type = 'RECONCILE_ORDER_PENDING'
+                    AND t.booking_id = b.booking_id
+                    AND t.source_event_id = CONCAT('RECONCILE_ORDER_PENDING:', b.booking_id)
+              )
+            ORDER BY b.updated_at ASC
             LIMIT #{limit}
             """)
     List<BookingEntity> findStaleOrderPending(
@@ -238,14 +246,22 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
     );
 
     @Select("""
-            SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
-                   venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
-                   business_date, venue_zone_id, slot_count, quoted_total_amount,
-                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
-            FROM booking
-            WHERE booking_status = 'PENDING_PAYMENT'
-              AND hold_expires_at <= #{cutoffUtc}
-            ORDER BY hold_expires_at ASC
+            SELECT b.booking_id, b.user_id, b.venue_id, b.court_id, b.merchant_id_snapshot,
+                   b.venue_name_snapshot, b.court_code_snapshot, b.sport_type_snapshot,
+                   b.business_date, b.venue_zone_id, b.slot_count, b.quoted_total_amount,
+                   b.hold_expires_at, b.cancel_deadline_at, b.order_id, b.booking_status,
+                   b.created_at, b.updated_at, b.version
+            FROM booking b
+            WHERE b.booking_status = 'PENDING_PAYMENT'
+              AND b.hold_expires_at <= #{cutoffUtc}
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM booking_compensation_task t
+                  WHERE t.task_type = 'RECONCILE_PENDING_PAYMENT'
+                    AND t.booking_id = b.booking_id
+                    AND t.source_event_id = CONCAT('RECONCILE_PENDING_PAYMENT:', b.booking_id)
+              )
+            ORDER BY b.hold_expires_at ASC
             LIMIT #{limit}
             """)
     List<BookingEntity> findStalePendingPayment(
@@ -254,14 +270,22 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
     );
 
     @Select("""
-            SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
-                   venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
-                   business_date, venue_zone_id, slot_count, quoted_total_amount,
-                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
-            FROM booking
-            WHERE booking_status = 'CONFIRMING'
-              AND updated_at <= #{cutoffUtc}
-            ORDER BY updated_at ASC
+            SELECT b.booking_id, b.user_id, b.venue_id, b.court_id, b.merchant_id_snapshot,
+                   b.venue_name_snapshot, b.court_code_snapshot, b.sport_type_snapshot,
+                   b.business_date, b.venue_zone_id, b.slot_count, b.quoted_total_amount,
+                   b.hold_expires_at, b.cancel_deadline_at, b.order_id, b.booking_status,
+                   b.created_at, b.updated_at, b.version
+            FROM booking b
+            WHERE b.booking_status = 'CONFIRMING'
+              AND b.updated_at <= #{cutoffUtc}
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM booking_compensation_task t
+                  WHERE t.task_type = 'RECONCILE_CONFIRMING'
+                    AND t.booking_id = b.booking_id
+                    AND t.source_event_id = CONCAT('RECONCILE_CONFIRMING:', b.booking_id)
+              )
+            ORDER BY b.updated_at ASC
             LIMIT #{limit}
             """)
     List<BookingEntity> findStaleConfirming(
@@ -270,14 +294,22 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
     );
 
     @Select("""
-            SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
-                   venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
-                   business_date, venue_zone_id, slot_count, quoted_total_amount,
-                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
-            FROM booking
-            WHERE booking_status = 'RELEASING'
-              AND updated_at <= #{cutoffUtc}
-            ORDER BY updated_at ASC
+            SELECT b.booking_id, b.user_id, b.venue_id, b.court_id, b.merchant_id_snapshot,
+                   b.venue_name_snapshot, b.court_code_snapshot, b.sport_type_snapshot,
+                   b.business_date, b.venue_zone_id, b.slot_count, b.quoted_total_amount,
+                   b.hold_expires_at, b.cancel_deadline_at, b.order_id, b.booking_status,
+                   b.created_at, b.updated_at, b.version
+            FROM booking b
+            WHERE b.booking_status = 'RELEASING'
+              AND b.updated_at <= #{cutoffUtc}
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM booking_compensation_task t
+                  WHERE t.task_type = 'RECONCILE_RELEASING'
+                    AND t.booking_id = b.booking_id
+                    AND t.source_event_id = CONCAT('RECONCILE_RELEASING:', b.booking_id)
+              )
+            ORDER BY b.updated_at ASC
             LIMIT #{limit}
             """)
     List<BookingEntity> findStaleReleasing(
@@ -286,14 +318,22 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
     );
 
     @Select("""
-            SELECT booking_id, user_id, venue_id, court_id, merchant_id_snapshot,
-                   venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
-                   business_date, venue_zone_id, slot_count, quoted_total_amount,
-                   hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
-            FROM booking
-            WHERE booking_status = 'CANCEL_PENDING'
-              AND updated_at <= #{cutoffUtc}
-            ORDER BY updated_at ASC
+            SELECT b.booking_id, b.user_id, b.venue_id, b.court_id, b.merchant_id_snapshot,
+                   b.venue_name_snapshot, b.court_code_snapshot, b.sport_type_snapshot,
+                   b.business_date, b.venue_zone_id, b.slot_count, b.quoted_total_amount,
+                   b.hold_expires_at, b.cancel_deadline_at, b.order_id, b.booking_status,
+                   b.created_at, b.updated_at, b.version
+            FROM booking b
+            WHERE b.booking_status = 'CANCEL_PENDING'
+              AND b.updated_at <= #{cutoffUtc}
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM booking_compensation_task t
+                  WHERE t.task_type = 'RECONCILE_CANCEL_PENDING'
+                    AND t.booking_id = b.booking_id
+                    AND t.source_event_id = CONCAT('RECONCILE_CANCEL_PENDING:', b.booking_id, ':v', b.version)
+              )
+            ORDER BY b.updated_at ASC
             LIMIT #{limit}
             """)
     List<BookingEntity> findStaleCancelPending(

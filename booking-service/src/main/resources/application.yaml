@@ -11,6 +11,14 @@ spring:
   sql:
     init:
       mode: never
+  task:
+    scheduling:
+      pool:
+        size: 4
+      thread-name-prefix: booking-scheduler-
+      shutdown:
+        await-termination: true
+        await-termination-period: 10s
 
 management:
   endpoints:
@@ -45,6 +53,7 @@ booking:
     order-create-grace-seconds: 60
     order-refund-grace-seconds: 60
     stale-pending-seconds: 60
+    task-lease-seconds: 60
   rocketmq:
     enabled: true
     name-server: localhost:9876

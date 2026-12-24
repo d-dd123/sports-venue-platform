@@ -18,7 +18,7 @@
 | **I-07** | `user`、`venue-service` | 直接触发 | 已解决（见 [i-07](records/i-07-admin-mvcc-and-appeal-deadlock.md)） | 最后管理员保护存在 InnoDB RR MVCC 竞态；治理申诉审批与直接恢复存在 AB-BA 死锁 |
 | **I-08** | `order`、`gateway-service` | 条件触发 | 已解决（见 [i-08](records/i-08-order-no-and-authz-client.md)） | 订单冲突分支直出底层 SQL 异常；多实例单号取模存在同秒碰撞；网关授权反查将非业务 404/空体误判为 401 |
 | **I-09** | `order`、`booking-service` | 直接触发 | 已解决（见 [i-09](records/i-09-mq-inbox-outbox.md)） | Inbox 先查后插触发间隙锁死锁；RocketMQ Consumer 启动失败永不重连；迟到 `OrderPaid` 进 DLQ；Outbox 轮询慢与租约缺陷 |
-| **I-10** | `order`、`booking-service` | 直接触发 | 待处理 | 定时任务共用默认单线程池互饿；`reconcileStaleBookings` 存在 20 条 `DEAD` 队头阻塞；多实例缺防重 |
+| **I-10** | `order`、`booking-service` | 直接触发 | 已解决（见 [i-10](records/i-10-scheduling-and-dead-starvation.md)） | 定时任务共用默认单线程池互饿；`reconcileStaleBookings` 存在 20 条 `DEAD` 队头阻塞；多实例缺防重 |
 | **I-11** | 4 个业务服务 | 直接触发 | 待处理 | 商家审批事务内同步 HTTP 存在跨服务状态分裂；注册/改密/换手机号及 13 个商家写接口在事务内执行 BCrypt/HTTP/Redis |
 | **I-12** | `gateway`、`user-service` | 直接触发 | 待处理 | 网关鉴权零缓存，全量请求串行穿透 `user-service` 与 2 次 MySQL 查询 |
 | **I-13** | `venue`、`booking-service` | 直接触发 | 待处理 | 场馆发现、详情与可约规则快照零缓存（单次可约触发 8~9 次 SQL 且重复查 `merchant`），日期缺粗粒度前置拦截 |
@@ -93,11 +93,11 @@
   4. （已解决）Outbox 原仅靠 2s 轮询（50 条/批无 drain，必有 0~2s 延迟且单实例吞吐上限 ≤25 条/s）；`recoverStuckSending` 不递增 `attempt_count`（毒丸崩溃或写库异常会无限循环）；多实例下 `markSent`/`markRetry`/`markDead` 缺少租约 Fencing。
 
 ### I-10：定时任务默认单线程阻塞、`DEAD` 任务队头饥饿与多实例重复抢占
-- **位置**：[OrderTimeoutCloseService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderTimeoutCloseService.java#L52-L86)、[OrderOutboxRelayService.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/service/OrderOutboxRelayService.java#L49-L98)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L99-L160)、[BookingMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingMapper.java#L224-L302)
+- **位置**：[order-service/application.yaml](../../order-service/src/main/resources/application.yaml#L14-L21)、[booking-service/application.yaml](../../booking-service/src/main/resources/application.yaml#L14-L21)、[OrderTimeoutCloseService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderTimeoutCloseService.java#L60-L111)、[OrderMapper.java](../../order-service/src/main/java/com/sportsvenue/order/order/mapper/OrderMapper.java#L125-L141)、[OrderOutboxRelayService.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/service/OrderOutboxRelayService.java#L127-L169)、[MessageOutboxMapper.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/mapper/MessageOutboxMapper.java#L16-L31)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L99-L152)、[BookingCompensationTaskMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingCompensationTaskMapper.java#L30-L114)、[BookingMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingMapper.java#L224-L343)
 - **现象**：
-  1. `order-service` 与 `booking-service` 均未配置调度线程池（Spring Boot 默认 1 线程），单任务遇 MQ 或 HTTP 超时可阻塞同服务另一核心定时任务 100~150s 以上。
-  2. `reconcileStaleBookings` 的 5 个 `findStale*` 查询均按时间升序 `LIMIT 20` 且未排除已有 `DEAD` 任务的预约，叠加 `insertIgnore`：一旦某中间态累计 20 条未清理 `DEAD` 预约，后续异常预约将永久无法被扫到，且 `ORDER_PENDING`/`PENDING_PAYMENT` 对应用户的 `active_unpaid_user_guard` 将被永久卡死。
-  3. （多实例条件触发）定时扫描均无 `SKIP LOCKED` 或分布式锁防重，其中 `BookingCompensationService` 甚至无占领态，多实例会 N 倍并发重复反查 `order-service`。
+  1. （已解决）`order-service` 与 `booking-service` 原均未配置调度线程池（Spring Boot 默认 1 线程），单任务遇 MQ 或 HTTP 超时可阻塞同服务另一核心定时任务 100~150s 以上。
+  2. （已解决）`reconcileStaleBookings` 的 5 个 `findStale*` 查询原按时间升序 `LIMIT 20` 且未排除已有 `DEAD` 任务的预约，叠加 `insertIgnore`：一旦某中间态累计 20 条未清理 `DEAD` 预约，后续异常预约将永久无法被扫到，且 `ORDER_PENDING`/`PENDING_PAYMENT` 对应用户的 `active_unpaid_user_guard` 将被永久卡死。
+  3. （已解决）定时扫描原无 `SKIP LOCKED` 或执行租约防重，其中 `BookingCompensationService` 无占领态，多实例会 N 倍并发重复反查 `order-service`。
 
 ### I-11：长事务内执行同步远程 HTTP 与耗时 BCrypt 计算
 - **位置**：[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L196-L249)、[AccountService.java](../../user-service/src/main/java/com/sportsvenue/user/account/service/AccountService.java#L113-L211)、[RegistrationService.java](../../user-service/src/main/java/com/sportsvenue/user/auth/service/RegistrationService.java#L62-L118)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L97-L100)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L324-L337)、[L793-L804](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L793-L804)

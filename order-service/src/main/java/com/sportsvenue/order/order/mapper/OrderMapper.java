@@ -123,15 +123,18 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
     );
 
     @Select("""
-            SELECT order_id
+            SELECT order_id, order_no, booking_id, user_id, venue_id, court_id,
+                   merchant_id_snapshot, venue_name_snapshot, court_code_snapshot, sport_type_snapshot,
+                   business_date, venue_zone_id, slot_count, payment_deadline, total_amount,
+                   order_status, refund_status, refunded_amount, close_reason,
+                   paid_at, refunded_at, closed_at, created_at,
+                   updated_by_type, updated_by_id, updated_at, version
             FROM orders
             WHERE order_status = 'PENDING_PAYMENT'
               AND payment_deadline <= #{nowUtc}
             ORDER BY payment_deadline ASC, order_id ASC
-            LIMIT #{limit}
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED
             """)
-    List<Long> findExpiredPendingOrderIds(
-            @Param("nowUtc") LocalDateTime nowUtc,
-            @Param("limit") int limit
-    );
+    OrderEntity findNextExpiredPendingOrderForUpdateSkipLocked(@Param("nowUtc") LocalDateTime nowUtc);
 }

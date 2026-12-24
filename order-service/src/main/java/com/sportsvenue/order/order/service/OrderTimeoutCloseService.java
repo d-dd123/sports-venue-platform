@@ -18,11 +18,10 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 
 /**
- * 订单定时超时关单服务：扫描已过 15 分钟支付截止时间的 PENDING_PAYMENT 订单，
- * 在行锁事务内原子关闭为 CLOSED(TIMEOUT) 并同事务落库 OrderClosed Outbox 事件。
+ * 订单定时超时关单服务：通过 MySQL 8 FOR UPDATE SKIP LOCKED 逐单短事务领单关闭已过 15 分钟支付截止时间的 PENDING_PAYMENT 订单，
+ * 在行锁事务内原子关闭为 CLOSED(TIMEOUT) 并同事务落库 OrderClosed Outbox 事件，支持多实例无争抢横向扩展。
  */
 @Service
 public class OrderTimeoutCloseService {
@@ -58,48 +57,49 @@ public class OrderTimeoutCloseService {
     }
 
     /**
-     * 扫描并逐单关闭当前已到期未支付订单，返回本批次成功关单数量。
+     * 通过 FOR UPDATE SKIP LOCKED 逐单短事务关闭当前已到期未支付订单，返回本批次成功关单数量。
      */
     public int closeExpiredOrders() {
-        LocalDateTime nowUtc = currentUtcTime();
         int batchSize = Math.max(1, properties.getBatchSize());
-        List<Long> expiredOrderIds = orderMapper.findExpiredPendingOrderIds(nowUtc, batchSize);
-        if (expiredOrderIds.isEmpty()) {
-            return 0;
-        }
-
         int closedCount = 0;
-        for (Long orderId : expiredOrderIds) {
+
+        for (int i = 0; i < batchSize; i++) {
             try {
-                Boolean closed = transactionTemplate.execute(status -> closeSingleExpiredOrder(orderId));
-                if (Boolean.TRUE.equals(closed)) {
+                CloseStepOutcome outcome = transactionTemplate.execute(status -> closeNextExpiredOrder());
+                if (outcome == null || outcome == CloseStepOutcome.NO_MORE) {
+                    break;
+                }
+                if (outcome == CloseStepOutcome.CLOSED) {
                     closedCount++;
                 }
             } catch (Exception ex) {
-                log.error("订单定时超时关单处理失败，orderId={}", orderId, ex);
+                log.error("订单定时超时关单处理失败，终止本轮扫描等待下次调度", ex);
+                break;
             }
         }
         if (closedCount > 0) {
-            log.info("订单定时超时关单批次完成：scanned={}, closed={}", expiredOrderIds.size(), closedCount);
+            log.info("订单定时超时关单批次完成：closed={}", closedCount);
         }
         return closedCount;
     }
 
-    private boolean closeSingleExpiredOrder(Long orderId) {
-        OrderEntity order = orderMapper.findByIdForUpdate(orderId);
+    private CloseStepOutcome closeNextExpiredOrder() {
         LocalDateTime closeTimeUtc = currentUtcTime();
-        if (order == null
-                || !OrderStatus.PENDING_PAYMENT.equals(order.getOrderStatus())
+        OrderEntity order = orderMapper.findNextExpiredPendingOrderForUpdateSkipLocked(closeTimeUtc);
+        if (order == null) {
+            return CloseStepOutcome.NO_MORE;
+        }
+        if (!OrderStatus.PENDING_PAYMENT.equals(order.getOrderStatus())
                 || closeTimeUtc.isBefore(order.getPaymentDeadline())) {
-            return false;
+            return CloseStepOutcome.SKIPPED;
         }
 
-        int updatedRows = orderMapper.markClosedByTimeout(orderId, order.getVersion(), closeTimeUtc);
+        int updatedRows = orderMapper.markClosedByTimeout(order.getOrderId(), order.getVersion(), closeTimeUtc);
         if (updatedRows != 1) {
-            return false;
+            return CloseStepOutcome.SKIPPED;
         }
         orderOutboxService.saveOrderClosedEvent(
-                orderId,
+                order.getOrderId(),
                 order.getOrderNo(),
                 order.getBookingId(),
                 order.getUserId(),
@@ -107,7 +107,13 @@ public class OrderTimeoutCloseService {
                 order.getVersion() + 1L,
                 closeTimeUtc
         );
-        return true;
+        return CloseStepOutcome.CLOSED;
+    }
+
+    private enum CloseStepOutcome {
+        CLOSED,
+        SKIPPED,
+        NO_MORE
     }
 
     private LocalDateTime currentUtcTime() {

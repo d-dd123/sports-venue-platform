@@ -144,7 +144,19 @@
 - **效果记录**：[i-09-mq-inbox-outbox.md](records/i-09-mq-inbox-outbox.md)
 
 ### I-10：定时任务默认单线程阻塞、`DEAD` 任务队头饥饿与多实例重复抢占
-- 待解决后填入。
+- **状态**：已解决（零表结构变更）
+- **1. 配置 4 线程独立调度线程池与优雅停机**：
+  - `order-service` 与 `booking-service` 在 `application.yaml` 分别配置 `spring.task.scheduling.pool.size: 4`、独立线程前缀与 `await-termination: true`（`10s`），彻底隔离各 `@Scheduled` 任务避免互相饿死。
+  - **涉及文件**：[order-service/application.yaml](../../order-service/src/main/resources/application.yaml#L14-L21)、[booking-service/application.yaml](../../booking-service/src/main/resources/application.yaml#L14-L21)
+- **2. 消除 5 类 `findStale*` 的 `DEAD` 队头阻塞**：
+  - `BookingMapper` 全部 5 个 `findStale*` 查询追加精准命中 `uk_booking_compensation_dedupe (task_type, booking_id, source_event_id)` 的 `AND NOT EXISTS (...)` 过滤（`findStaleCancelPending` 对齐版本化去重键），已有任务的旧预约直接跳过。
+  - **涉及文件**：[BookingMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingMapper.java#L224-L343)
+- **3. 三大定时扫描器统一采用 MySQL 8 `FOR UPDATE SKIP LOCKED` 与执行租约 Fencing**：
+  - `BookingCompensationService` 新增短事务 `claimDueTasks`（`findDueTasksForUpdateSkipLocked` + `claimForExecution` 复用 `RETRYING` 状态并将 `next_attempt_at` 推迟到 `leaseUntilUtc`），事务外反查 `order-service`，5 处 `markRetry`/`markDead` 追加 `next_attempt_at = #{expectedLeaseUntilUtc}` Fencing；
+  - `OrderTimeoutCloseService` 改为最多 `batchSize` 次独立短事务调用 `findNextExpiredPendingOrderForUpdateSkipLocked`（`LIMIT 1 FOR UPDATE SKIP LOCKED`）原子关单；
+  - `OrderOutboxRelayService` 批捞改为短事务 `findDueEventsForUpdateSkipLocked` + 批量 `claimForSending`（省去每批 N 次 `selectById`），事务外投递。
+  - **涉及文件**：[BookingCompensationProperties.java](../../booking-service/src/main/java/com/sportsvenue/booking/config/BookingCompensationProperties.java)、[BookingCompensationTaskMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingCompensationTaskMapper.java#L30-L114)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L99-L152)、[OrderMapper.java](../../order-service/src/main/java/com/sportsvenue/order/order/mapper/OrderMapper.java#L125-L141)、[OrderTimeoutCloseService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderTimeoutCloseService.java#L60-L111)、[MessageOutboxMapper.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/mapper/MessageOutboxMapper.java#L16-L31)、[OrderOutboxRelayService.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/service/OrderOutboxRelayService.java#L127-L169)
+- **效果记录**：[i-10-scheduling-and-dead-starvation.md](records/i-10-scheduling-and-dead-starvation.md)
 
 ### I-11：长事务内执行同步远程 HTTP 与耗时 BCrypt 计算
 - 待解决后填入。

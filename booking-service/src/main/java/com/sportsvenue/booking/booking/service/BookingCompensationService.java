@@ -29,6 +29,8 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -94,7 +96,7 @@ public class BookingCompensationService {
     }
 
     /**
-     * 定时捞取到期的补偿任务并按任务类型分派收敛。
+     * 定时占领到期补偿任务（短事务 SKIP LOCKED + 执行租约推进）并在事务外按类型分派收敛。
      */
     @Scheduled(fixedDelayString = "${booking.compensation.poll-interval-ms:5000}")
     public void processDueCompensationTasks() {
@@ -102,20 +104,43 @@ public class BookingCompensationService {
             return;
         }
         LocalDateTime nowUtc = currentUtcMillis();
-        final List<BookingCompensationTaskEntity> dueTasks;
+        final List<BookingCompensationTaskEntity> claimedTasks;
         try {
-            dueTasks = compensationTaskMapper.findDueTasks(nowUtc, BATCH_LIMIT);
+            claimedTasks = claimDueTasks(nowUtc, BATCH_LIMIT);
         } catch (DataAccessException ex) {
-            log.warn("查询到期预约补偿任务失败，error={}", ex.getClass().getSimpleName());
+            log.warn("占领到期预约补偿任务失败，error={}", ex.getClass().getSimpleName());
             return;
         }
-        for (BookingCompensationTaskEntity task : dueTasks) {
+        for (BookingCompensationTaskEntity task : claimedTasks) {
             try {
                 handleSingleTask(task);
             } catch (Exception ex) {
                 log.error("执行预约补偿任务异常，taskId={}，bookingId={}", task.getTaskId(), task.getBookingId(), ex);
             }
         }
+    }
+
+    private List<BookingCompensationTaskEntity> claimDueTasks(LocalDateTime nowUtc, int limit) {
+        long leaseSeconds = effectiveGraceSeconds(properties.getTaskLeaseSeconds());
+        LocalDateTime leaseUntilUtc = nowUtc.plusSeconds(leaseSeconds);
+        List<BookingCompensationTaskEntity> claimed = transactionTemplate.execute(status -> {
+            List<BookingCompensationTaskEntity> candidates =
+                    compensationTaskMapper.findDueTasksForUpdateSkipLocked(nowUtc, limit);
+            if (candidates.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<BookingCompensationTaskEntity> locked = new ArrayList<>(candidates.size());
+            for (BookingCompensationTaskEntity candidate : candidates) {
+                if (compensationTaskMapper.claimForExecution(candidate.getTaskId(), nowUtc, leaseUntilUtc) == 1) {
+                    candidate.setTaskStatus(CompensationTaskStatus.RETRYING);
+                    candidate.setNextAttemptAt(leaseUntilUtc);
+                    candidate.setUpdatedAt(nowUtc);
+                    locked.add(candidate);
+                }
+            }
+            return locked;
+        });
+        return claimed == null ? Collections.emptyList() : claimed;
     }
 
     /**
@@ -395,13 +420,18 @@ public class BookingCompensationService {
                     LocalDateTime graceEndUtc = booking.getUpdatedAt()
                             .plusSeconds(effectiveGraceSeconds(properties.getOrderRefundGraceSeconds()));
                     if (!ORDER_REFUND_STATUS_FAILED.equals(order.refundStatus()) && nowUtc.isBefore(graceEndUtc)) {
-                        compensationTaskMapper.markRetry(
+                        int updated = compensationTaskMapper.markRetry(
                                 task.getTaskId(),
                                 safeAttemptCount(task),
                                 nowUtc.plusSeconds(GRACE_RETRY_DELAY_SECONDS),
                                 "WAITING_ORDER_REFUND_GRACE",
-                                nowUtc
+                                nowUtc,
+                                task.getNextAttemptAt()
                         );
+                        if (updated != 1) {
+                            log.warn("预约补偿任务租约已变更，放弃宽限期延后写回，taskId={}，bookingId={}",
+                                    task.getTaskId(), task.getBookingId());
+                        }
                         return;
                     }
                     Boolean reverted = transactionTemplate.execute(status -> {
@@ -532,13 +562,18 @@ public class BookingCompensationService {
 
         // 订单仍为 PENDING_PAYMENT 时不得标为 DONE：未到截止时间延后至截止点等待，已过截止时间按退避继续跟踪。
         if (nowUtc.isBefore(deadlineUtc)) {
-            compensationTaskMapper.markRetry(
+            int updated = compensationTaskMapper.markRetry(
                     task.getTaskId(),
                     safeAttemptCount(task),
                     deadlineUtc,
                     "WAITING_ORDER_PAYMENT_OR_CLOSE",
-                    nowUtc
+                    nowUtc,
+                    task.getNextAttemptAt()
             );
+            if (updated != 1) {
+                log.warn("预约补偿任务租约已变更，放弃延后至支付截止点，taskId={}，bookingId={}",
+                        task.getTaskId(), task.getBookingId());
+            }
             return;
         }
         scheduleRetryOrDead(task, "ORDER_STILL_PENDING_PAYMENT", nowUtc);
@@ -676,13 +711,18 @@ public class BookingCompensationService {
         LocalDateTime graceEndUtc = booking.getCreatedAt()
                 .plusSeconds(effectiveGraceSeconds(properties.getOrderCreateGraceSeconds()));
         if (nowUtc.isBefore(graceEndUtc)) {
-            compensationTaskMapper.markRetry(
+            int updated = compensationTaskMapper.markRetry(
                     task.getTaskId(),
                     safeAttemptCount(task),
                     nowUtc.plusSeconds(GRACE_RETRY_DELAY_SECONDS),
                     "WAITING_ORDER_GRACE",
-                    nowUtc
+                    nowUtc,
+                    task.getNextAttemptAt()
             );
+            if (updated != 1) {
+                log.warn("预约补偿任务租约已变更，放弃建单宽限期延后，taskId={}，bookingId={}",
+                        task.getTaskId(), task.getBookingId());
+            }
             return;
         }
 
@@ -773,19 +813,31 @@ public class BookingCompensationService {
         int nextAttempt = safeAttemptCount(task) + 1;
         String truncatedError = truncateErrorCode(errorCode);
         if (nextAttempt >= Math.max(1, properties.getMaxAttempts())) {
-            compensationTaskMapper.markDead(task.getTaskId(), nextAttempt, truncatedError, nowUtc);
-            log.error("预约补偿任务达到最大重试次数转入 DEAD，taskId={}，bookingId={}，errorCode={}",
-                    task.getTaskId(), task.getBookingId(), truncatedError);
+            int updated = compensationTaskMapper.markDead(
+                    task.getTaskId(), nextAttempt, truncatedError, nowUtc, task.getNextAttemptAt()
+            );
+            if (updated == 1) {
+                log.error("预约补偿任务达到最大重试次数转入 DEAD，taskId={}，bookingId={}，errorCode={}",
+                        task.getTaskId(), task.getBookingId(), truncatedError);
+            } else {
+                log.warn("预约补偿任务租约已变更，放弃标记 DEAD，taskId={}，bookingId={}，errorCode={}",
+                        task.getTaskId(), task.getBookingId(), truncatedError);
+            }
             return;
         }
         long delaySeconds = Math.min(300L, 5L * (1L << Math.min(6, nextAttempt - 1)));
-        compensationTaskMapper.markRetry(
+        int updated = compensationTaskMapper.markRetry(
                 task.getTaskId(),
                 nextAttempt,
                 nowUtc.plusSeconds(delaySeconds),
                 truncatedError,
-                nowUtc
+                nowUtc,
+                task.getNextAttemptAt()
         );
+        if (updated != 1) {
+            log.warn("预约补偿任务租约已变更，放弃写回 RETRYING，taskId={}，bookingId={}，errorCode={}",
+                    task.getTaskId(), task.getBookingId(), truncatedError);
+        }
     }
 
     private int safeAttemptCount(BookingCompensationTaskEntity task) {
