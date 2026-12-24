@@ -51,7 +51,7 @@ public class MerchantAppealController {
     @GetMapping("/me")
     public ResponseEntity<ApiResult<PageResult<GovernanceAppealSummary>>> listMyAppeals(
             @CurrentUser AuthenticatedUser currentUser,
-            @RequestParam(defaultValue = "1") @Min(value = 1, message = "page 不能小于 1") int page,
+            @RequestParam(defaultValue = "1") @Min(value = 1, message = "page 不能小于 1") @Max(value = 1000, message = "page 不能超过 1000") int page,
             @RequestParam(defaultValue = "20") @Min(value = 1, message = "pageSize 不能小于 1") @Max(value = 100, message = "pageSize 不能超过 100") int pageSize,
             @RequestParam(required = false) String targetType,
             @RequestParam(required = false) String status

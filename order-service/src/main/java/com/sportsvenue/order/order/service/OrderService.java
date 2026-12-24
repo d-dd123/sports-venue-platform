@@ -475,9 +475,10 @@ public class OrderService {
         Long venueId = parseOptionalPositiveId(rawVenueId, "venueId");
         LocalDate businessDate = parseOptionalBusinessDate(rawBusinessDate);
 
+        String orderNoPrefixPattern = toPrefixLikePattern(orderNo);
         LambdaQueryWrapper<OrderEntity> query = new LambdaQueryWrapper<OrderEntity>()
                 .eq(status != null, OrderEntity::getOrderStatus, status)
-                .like(orderNo != null, OrderEntity::getOrderNo, orderNo)
+                .apply(orderNoPrefixPattern != null, "order_no LIKE {0} ESCAPE '!'", orderNoPrefixPattern)
                 .eq(userId != null, OrderEntity::getUserId, userId)
                 .eq(merchantId != null, OrderEntity::getMerchantIdSnapshot, merchantId)
                 .eq(venueId != null, OrderEntity::getVenueId, venueId)
@@ -1252,8 +1253,8 @@ public class OrderService {
     }
 
     private void validatePagination(int page, int pageSize) {
-        if (page < 1) {
-            throw new InvalidOrderRequestException("page 必须大于或等于 1");
+        if (page < 1 || page > 1000) {
+            throw new InvalidOrderRequestException("page 必须在 1 到 1000 之间");
         }
         if (pageSize < 1 || pageSize > 100) {
             throw new InvalidOrderRequestException("pageSize 必须在 1 到 100 之间");
@@ -1280,6 +1281,17 @@ public class OrderService {
             throw new InvalidOrderRequestException("orderNo 长度不能超过 40 个字符");
         }
         return trimmed;
+    }
+
+    private String toPrefixLikePattern(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String escaped = raw.trim()
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+        return escaped + "%";
     }
 
     private Long parseOptionalPositiveId(String raw, String field) {

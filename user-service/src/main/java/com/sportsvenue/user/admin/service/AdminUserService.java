@@ -79,7 +79,7 @@ public class AdminUserService {
             String accountStatus
     ) {
         String normalizedPhone = normalizeOptionalPhoneFilter(phone);
-        String phonePattern = toContainsLikePattern(normalizedPhone);
+        String phonePattern = toPrefixLikePattern(normalizedPhone);
         String nicknamePattern = toContainsLikePattern(nickname);
         String normalizedStatus = normalizeOptionalStatusFilter(accountStatus);
 
@@ -359,6 +359,17 @@ public class AdminUserService {
             throw new AdminUserInvalidRequestException("操作说明不能为空");
         }
         return trimmed;
+    }
+
+    private String toPrefixLikePattern(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String escaped = raw.trim()
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+        return escaped + "%";
     }
 
     private String toContainsLikePattern(String raw) {

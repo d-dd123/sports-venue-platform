@@ -123,6 +123,11 @@ public class PriceRuleService {
             List<PriceRuleEntity> entities = priceRuleMapper.selectList(
                     Wrappers.lambdaQuery(PriceRuleEntity.class)
                             .eq(PriceRuleEntity::getVenueId, venueId)
+                            .and(wrapper -> wrapper
+                                    .eq(PriceRuleEntity::getCalendarScope, CalendarScope.WEEKLY)
+                                    .or(special -> special
+                                            .eq(PriceRuleEntity::getCalendarScope, CalendarScope.SPECIAL_DATE)
+                                            .ge(PriceRuleEntity::getBusinessDate, fromDate)))
             );
             return filterAndSortForDiscovery(entities, fromDate, activeCourtIds);
         } catch (DataAccessException exception) {
@@ -146,20 +151,16 @@ public class PriceRuleService {
             return priceRuleMapper.selectList(
                             Wrappers.lambdaQuery(PriceRuleEntity.class)
                                     .eq(PriceRuleEntity::getVenueId, venueId)
+                                    .and(wrapper -> wrapper
+                                            .nested(weekly -> weekly
+                                                    .eq(PriceRuleEntity::getCalendarScope, CalendarScope.WEEKLY)
+                                                    .eq(PriceRuleEntity::getWeekday, weekday))
+                                            .or(special -> special
+                                                    .eq(PriceRuleEntity::getCalendarScope, CalendarScope.SPECIAL_DATE)
+                                                    .eq(PriceRuleEntity::getBusinessDate, businessDate)))
                     )
                     .stream()
                     .filter(rule -> {
-                        if (CalendarScope.WEEKLY.equals(rule.getCalendarScope())) {
-                            if (!Objects.equals(rule.getWeekday(), weekday)) {
-                                return false;
-                            }
-                        } else if (CalendarScope.SPECIAL_DATE.equals(rule.getCalendarScope())) {
-                            if (!businessDate.equals(rule.getBusinessDate())) {
-                                return false;
-                            }
-                        } else {
-                            return false;
-                        }
                         if (PriceScope.COURT.equals(rule.getPriceScope())) {
                             return rule.getCourtId() != null && validCourtIds.contains(rule.getCourtId());
                         }

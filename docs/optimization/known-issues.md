@@ -7,26 +7,26 @@
 
 ## 问题总览
 
-| 编号 | 归属模块 | 状态 | 问题摘要 |
-| :--- | :--- | :---: | :--- |
-| **I-01** | 全部 4 个业务库 | 部分完成（见 [i-01](records/i-01-db-indexes.md)） | 缺少核心二级索引，写路径触发 InnoDB 全表 Next-Key 锁，高频查询全表扫描与前导 `%` 模糊查 |
-| **I-02** | `booking-service` | 待处理 | 建单 `Rejected` 分支先删占片后改状态且未校验影响行数，存在超卖风险；15 秒宽限期存在在途慢请求竞态 |
-| **I-03** | `booking-service` | 待处理 | 支付后二次取消的补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在状态滞留与 `result_code` 截断 |
-| **I-04** | `common`、`order-service` | 待处理 | `@PreAuthorize` 拒绝与部分 Spring MVC 4xx 异常被全局兜底拦截为 HTTP 500 |
-| **I-05** | `gateway-service` | 待处理 | 鉴权过滤器的错误捕获覆盖下游转发链，下游故障均被误报为认证服务不可用 |
-| **I-06** | `gateway-service` | 待处理 | `/internal/**` 封堵过滤器实为死代码，且缺少统一错误处理器与 CORS 配置 |
-| **I-07** | `gateway`、`user-service` | 待处理 | 网关鉴权无缓存，每请求同步穿透 `user-service` 与 2 次 MySQL 查询 |
-| **I-08** | `venue`、`booking-service` | 待处理 | 场馆发现、详情与可约时间片零缓存，单次可约查询触发多条 SQL 与远程调用 |
-| **I-09** | `booking`、`order-service` | 待处理 | `BigDecimal` 先 `setScale(2)` 后校验上限，存在大指数 OOM/CPU DoS 风险 |
-| **I-10** | 4 个业务服务 | 待处理 | 多处数据库事务内嵌套同步远程 HTTP 调用或耗时 BCrypt / Redis 操作 |
-| **I-11** | `order`、`gateway`、`common` | 待处理 | 订单冲突分支将底层 SQL 异常消息直出客户端；单号取模存在碰撞；`refund_status = FAILED` 死路与网关头透传边界不严 |
-| **I-12** | `user`、`venue-service` | 待处理 | 最后管理员保护存在 MVCC 快照竞态；治理申诉审批与直接恢复存在 AB-BA 死锁 |
-| **I-13** | `booking-service` | 待处理 | 热点抢单在进锁前穿透 `venue-service` 与数据库；锁释放后无已占片快速过滤且逐条插表 |
-| **I-14** | `booking`、`user-service` | 待处理 | 多 Key Redis Lua 脚本不兼容 Redis Cluster，且所有服务未配置 Lettuce 超时（默认 60s） |
-| **I-15** | `gateway` + 3 个业务服务 | 待处理 | 网关无限流、缺代理响应超时与 Netty 空闲驱逐；内部 `RestClient` 无连接池与熔断 |
-| **I-16** | `order`、`booking-service` | 待处理 | Outbox 纯轮询高延迟与租约覆盖隐患；RocketMQ 无保序、Consumer 不重连与 Inbox 死锁 |
-| **I-17** | `order`、`booking-service` | 待处理 | 定时任务共用单线程调度池且无多实例防重；补偿扫描存在 `DEAD` 任务队头阻塞 |
-| **I-18** | 全模块 | 待处理 | 幂等表与消息表无过期清理；缺少全链路追踪、监控指标与 500 排障日志 |
+| 编号       | 归属模块                       |                     状态                     | 问题摘要                                                                   |
+| :------- | :------------------------- | :----------------------------------------: | :--------------------------------------------------------------------- |
+| **I-01** | 全部 4 个业务库                  | 已解决（见 [i-01](records/i-01-db-indexes.md)）  | 缺少核心二级索引，写路径触发 InnoDB 全表 Next-Key 锁，高频查询全表扫描与前导 `%` 模糊查                |
+| **I-02** | `booking-service`          |                    待处理                     | 建单 `Rejected` 分支先删占片后改状态且未校验影响行数，存在超卖风险；15 秒宽限期存在在途慢请求竞态               |
+| **I-03** | `booking-service`          |                    待处理                     | 支付后二次取消的补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在状态滞留与 `result_code` 截断   |
+| **I-04** | `common`、`order-service`   |                    待处理                     | `@PreAuthorize` 拒绝与部分 Spring MVC 4xx 异常被全局兜底拦截为 HTTP 500               |
+| **I-05** | `gateway-service`          |                    待处理                     | 鉴权过滤器的错误捕获覆盖下游转发链，下游故障均被误报为认证服务不可用                                     |
+| **I-06** | `gateway-service`          |                    待处理                     | `/internal/**` 封堵过滤器实为死代码，且缺少统一错误处理器与 CORS 配置                          |
+| **I-07** | `gateway`、`user-service`   |                    待处理                     | 网关鉴权无缓存，每请求同步穿透 `user-service` 与 2 次 MySQL 查询                          |
+| **I-08** | `venue`、`booking-service`  |                    待处理                     | 场馆发现、详情与可约时间片零缓存，单次可约查询触发多条 SQL 与远程调用                                  |
+| **I-09** | `booking`、`order-service`  |                    待处理                     | `BigDecimal` 先 `setScale(2)` 后校验上限，存在大指数 OOM/CPU DoS 风险                |
+| **I-10** | 4 个业务服务                    |                    待处理                     | 多处数据库事务内嵌套同步远程 HTTP 调用或耗时 BCrypt / Redis 操作                            |
+| **I-11** | `order`、`gateway`、`common` |                    待处理                     | 订单冲突分支将底层 SQL 异常消息直出客户端；单号取模存在碰撞；`refund_status = FAILED` 死路与网关头透传边界不严 |
+| **I-12** | `user`、`venue-service`     |                    待处理                     | 最后管理员保护存在 MVCC 快照竞态；治理申诉审批与直接恢复存在 AB-BA 死锁                             |
+| **I-13** | `booking-service`          |                    待处理                     | 热点抢单在进锁前穿透 `venue-service` 与数据库；锁释放后无已占片快速过滤且逐条插表                      |
+| **I-14** | `booking`、`user-service`   |                    待处理                     | 多 Key Redis Lua 脚本不兼容 Redis Cluster，且所有服务未配置 Lettuce 超时（默认 60s）        |
+| **I-15** | `gateway` + 3 个业务服务        |                    待处理                     | 网关无限流、缺代理响应超时与 Netty 空闲驱逐；内部 `RestClient` 无连接池与熔断                      |
+| **I-16** | `order`、`booking-service`  |                    待处理                     | Outbox 纯轮询高延迟与租约覆盖隐患；RocketMQ 无保序、Consumer 不重连与 Inbox 死锁               |
+| **I-17** | `order`、`booking-service`  |                    待处理                     | 定时任务共用单线程调度池且无多实例防重；补偿扫描存在 `DEAD` 任务队头阻塞                               |
+| **I-18** | 全模块                        |                    待处理                     | 幂等表与消息表无过期清理；缺少全链路追踪、监控指标与 500 排障日志                                    |
 
 ---
 
@@ -38,7 +38,7 @@
   1. （已解决）`occupancy_slot`、`booking_idempotency`、`message_outbox` 无写条件索引，在 `REPEATABLE READ` 下触发 InnoDB 全表 Next-Key 排他锁。
   2. （已解决）`BookingMapper.countActiveUnpaidByUserId`、`PaymentRecordMapper.findSucceededByOrderId`、`RefundRecordMapper.findSucceededByOrderId` 未引用已有的唯一守卫列，绕过唯一索引。
   3. （已解决）`orders`、`booking`、`booking_compensation_task`、`venue`、`merchant`、`user_account`、`user_role` 的定时扫表与分页接口缺少二级索引。
-  4. （待处理）`orderNo`、`city`、`district`、`phone` 筛选使用前导 `%` 模糊查；`listPriceRulesForBookingDate` 全量捞出历史价格规则在内存过滤；分页接口未限制最大页码。
+  4. （已解决）`orderNo`、`city`、`district`、`phone` 筛选使用前导 `%` 模糊查；`listPriceRulesForBookingDate` 全量捞出历史价格规则在内存过滤；分页接口未限制最大页码。
 
 ### I-02：建单异常分支超卖风险与宽限期慢请求竞态
 - **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L883-L930)、[OrderServiceClient.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/support/OrderServiceClient.java#L70-L115)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L384-L422)

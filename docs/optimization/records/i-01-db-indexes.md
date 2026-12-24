@@ -57,3 +57,21 @@
 | `merchant` 平台入驻列表                     | `ALL` / `NULL` / `Using where; Using filesort`           | `ref` / `idx_merchant_status_created` / `NULL`                                           | 消除全表扫与 `filesort`        |
 | `user_account` 平台用户按状态分页              | `ALL` / `NULL` / `Using where; Using filesort`           | `ref`/`range` / `idx_user_status_created` / `NULL` 或 `Using index condition`             | 消除全表扫与 `filesort`        |
 | `user_role` 管理员人数统计                   | `ALL` / `NULL` / `Using where`（`rows=323`）               | `ref` / `idx_user_role_role_status` / `Using index`（`rows=1`）                            | 覆盖索引免回表，扫描行显著下降          |
+
+## 4. 右前缀匹配改写、价格规则 SQL 下推与分页最大页码限制
+
+### 解决的问题
+- 订单号 `orderNo`、场馆地区 `city`/`district`、用户手机号 `phone` 使用前导 `%` 模糊查导致已有索引失效（且 `orderNo` 未转义通配符）。
+- `PriceRuleService` 仅按 `venue_id` 全量捞出所有星期与过期历史特殊日期规则到内存过滤。
+- 4 个服务分页列表均未限制最大 `page` 页码，大偏移深分页存在拖垮 DB 风险。
+- 修改文件：[OrderService.java](../../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L478-L488)、[BookingService.java](../../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L223-L228)、[PublicVenueService.java](../../../venue-service/src/main/java/com/sportsvenue/venue/discovery/service/PublicVenueService.java#L87-L92)、[PriceRuleService.java](../../../venue-service/src/main/java/com/sportsvenue/venue/pricing/service/PriceRuleService.java#L123-L170)、[AdminUserService.java](../../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L81-L84) 及 7 个分页 Controller。
+
+### 前后效果变化（MySQL 8.0.46 `EXPLAIN` 实测）
+
+| 场景 / 语句                      | 改造前 (`type` / `key` / `rows` / `Extra`)                | 改造后 (`type` / `key` / `rows` / `Extra`)                                           | 变化                           |
+| :--------------------------- | :----------------------------------------------------- | :-------------------------------------------------------------------------------- | :--------------------------- |
+| `orders` `orderNo` 筛选        | `ALL` / `NULL` / `10` / `Using where; Using filesort`  | `range` / `uk_orders_order_no` / `1` / `Using index condition; Using filesort`    | 全表扫 → 命中唯一索引范围扫描             |
+| `venue` `city`/`district` 筛选 | `ALL` / `NULL` / `16` / `Using where`                  | `range` / `idx_venue_public_filter` / `2` / `Using index condition`               | 全表扫 → 命中复合索引与 ICP            |
+| `user_account` `phone` 筛选    | `ALL` / `NULL` / `313` / `Using where; Using filesort` | `range` / `uk_user_account_phone` / `2` / `Using index condition; Using filesort` | 全表扫 → 命中唯一索引范围扫描             |
+| `price_rule` 按营业日查询规则        | `ref` / `idx_price_venue_calendar` / `39` / `NULL`     | `range` / `idx_price_venue_calendar` / `8` / `Using index condition`              | 扫描行数 39 → 8（-79%），不再捞出过期历史规则 |
+| 全部 11 个分页入口                  | 无 `page` 上限                                            | 统一限制 `1 <= page <= 1000`（超限返回 400）                                                | 阻断恶意大偏移深分页                   |

@@ -276,7 +276,7 @@ paths:
         - $ref: '#/components/parameters/PageSize'
         - name: phone
           in: query
-          description: 登录手机号关键字（支持 1 至 11 位数字包含匹配）
+          description: 登录手机号前缀（支持 1 至 11 位数字前缀匹配）
           schema:
             type: string
             minLength: 1

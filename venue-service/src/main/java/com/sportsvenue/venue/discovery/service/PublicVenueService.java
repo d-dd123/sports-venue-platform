@@ -85,8 +85,8 @@ public class PublicVenueService {
             String keyword
     ) {
         String normalizedSportType = normalizeSportTypeFilter(sportType);
-        String cityPattern = toContainsLikePattern(city);
-        String districtPattern = toContainsLikePattern(district);
+        String cityPattern = toPrefixLikePattern(city);
+        String districtPattern = toPrefixLikePattern(district);
         String keywordPattern = toContainsLikePattern(keyword);
 
         try {
@@ -217,6 +217,20 @@ public class PublicVenueService {
         return courts.stream()
                 .map(court -> Long.parseLong(court.courtId()))
                 .collect(Collectors.toSet());
+    }
+
+    /**
+     * 将用户输入转换为 ESCAPE '!' 安全的 SQL LIKE 右前缀匹配模式（可命中二级索引）；空白输入返回 null。
+     */
+    public static String toPrefixLikePattern(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String escaped = raw.trim()
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+        return escaped + "%";
     }
 
     /**

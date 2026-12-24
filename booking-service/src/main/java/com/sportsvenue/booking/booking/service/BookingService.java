@@ -220,8 +220,8 @@ public class BookingService {
             int pageSize,
             String rawStatus
     ) {
-        if (page < 1) {
-            throw new InvalidBookingRequestException("page 必须大于或等于 1");
+        if (page < 1 || page > 1000) {
+            throw new InvalidBookingRequestException("page 必须在 1 到 1000 之间");
         }
         if (pageSize < 1 || pageSize > 100) {
             throw new InvalidBookingRequestException("pageSize 必须在 1 到 100 之间");

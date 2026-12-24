@@ -5,7 +5,7 @@
 ---
 
 ### I-01：数据库缺少二级索引、绕过已有索引与前导通配符查询
-- **状态**：部分完成（已解决第 1、2、3 项，第 4 项待解决后补充）
+- **状态**：已解决
 - **1. 消除核心写表 InnoDB 全表 Next-Key 锁**：
   - `sports_venue_booking_db.occupancy_slot` 新增 `KEY idx_occupancy_booking_status (booking_id, occupancy_status)`；
   - `sports_venue_booking_db.booking_idempotency` 新增 `KEY idx_booking_idem_booking_status (booking_id, operation_status)`；
@@ -22,6 +22,12 @@
   - `venue` 将 `idx_venue_merchant` 扩展为 `idx_venue_merchant_created` 并新增 `idx_venue_public_filter`；`price_rule` 将 `idx_price_venue` 扩展为 `idx_price_venue_calendar`；`merchant` 新增 `idx_merchant_status_created`；
   - `user_account` 新增 `idx_user_status_created`；`user_role` 新增 `idx_user_role_role_status`。
   - **涉及文件**：[20261224_i01_query_and_schedule_indexes.sql](../../database/migrations/20261224_i01_query_and_schedule_indexes.sql)、[booking-service.sql](../../database/booking-service.sql)、[order-service.sql](../../database/order-service.sql)、[venue-service.sql](../../database/venue-service.sql)、[user-service.sql](../../database/user-service.sql)、[database/README.md](../../database/README.md)、[BookingMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingMapper.java#L224-L238)
+- **4. 右前缀匹配改写、价格规则 SQL 下推与分页最大页码限制**：
+  - `OrderService.listAdminOrders` 的 `orderNo` 改为带 `ESCAPE '!'` 转义的右前缀匹配，命中 `uk_orders_order_no`；
+  - `PublicVenueService.listPublicVenues` 的 `city`/`district` 与 `AdminUserService.listUsers` 的 `phone` 改为右前缀匹配（`keyword`/`nickname` 保留包含匹配），并同步 [user-service-v1.yaml](../../user-service/src/main/resources/static/openapi/user-service-v1.yaml#L277-L281) 描述；
+  - `PriceRuleService` 的 `listPriceRulesForBookingDate` 与 `listPriceRulesForDiscovery` 将 `calendar_scope`/`weekday`/`business_date` 条件下推到 SQL，命中 `idx_price_venue_calendar`；
+  - 4 个服务全部 11 个分页入口统一限制 `page <= 1000`。
+  - **涉及文件**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L478-L488)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L223-L228)、[PublicVenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/discovery/service/PublicVenueService.java#L87-L92)、[PriceRuleService.java](../../venue-service/src/main/java/com/sportsvenue/venue/pricing/service/PriceRuleService.java#L123-L170)、[AdminUserService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L81-L84) 及 7 个 `@Validated` 分页 Controller。
 - **效果记录**：[i-01-db-indexes.md](records/i-01-db-indexes.md)
 
 ### I-02：建单异常分支超卖风险与宽限期慢请求竞态
