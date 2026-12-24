@@ -96,7 +96,6 @@ public class RefundRecordService {
     }
 
     private String buildRefundNo(Instant nowUtc, long refundId) {
-        long suffix = Math.floorMod(refundId, 1_000_000L);
-        return "RFD" + REFUND_NO_TIME_FORMATTER.format(nowUtc) + String.format("%06d", suffix);
+        return "RFD" + REFUND_NO_TIME_FORMATTER.format(nowUtc) + Long.toUnsignedString(refundId);
     }
 }

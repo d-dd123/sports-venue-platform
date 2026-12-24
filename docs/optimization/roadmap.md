@@ -112,7 +112,17 @@
 - **效果记录**：[i-07-admin-mvcc-and-appeal-deadlock.md](records/i-07-admin-mvcc-and-appeal-deadlock.md)
 
 ### I-08：订单冲突分支泄露 SQL 异常、多实例单号取模碰撞与网关授权反查误判
-- 待解决后填入。
+- **状态**：已解决
+- **1. 消除 4 处订单冲突兜底 SQL 异常泄露**：
+  - `OrderService` 的 4 个重复键冲突兜底分支改为服务端 `log.warn` 记录底层原因，客户端统一返回安全业务提示文案。
+  - **涉及文件**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L336-L338)、[L685-L687](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L685-L687)、[L896-L898](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L896-L898)、[L1039-L1041](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1039-L1041)
+- **2. 订单号与退款号嵌入完整雪花 ID 消除碰撞**：
+  - `OrderService.buildOrderNo` 与 `RefundRecordService.buildRefundNo` 移除 `% 1_000_000`，改为直接拼接完整 `Long.toUnsignedString(id)`（36 字符 ≤ `VARCHAR(40)`），多实例碰撞概率归零。
+  - **涉及文件**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1318-L1320)、[RefundRecordService.java](../../order-service/src/main/java/com/sportsvenue/order/refund/service/RefundRecordService.java#L98-L100)
+- **3. 收紧 `UserAuthorizationClient` 404 与空 2xx Fail-Closed 判定**：
+  - 404 响应解析响应体并前置 `.switchIfEmpty(Mono.error(...))`，仅 `code == "USER_NOT_FOUND"` 返回 `Mono.empty()`（401），非业务 404 与空 2xx 均抛出异常触发网关 `503 AUTH_STATE_UNAVAILABLE`。
+  - **涉及文件**：[UserAuthorizationClient.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/security/authz/UserAuthorizationClient.java#L35-L67)
+- **效果记录**：[i-08-order-no-and-authz-client.md](records/i-08-order-no-and-authz-client.md)
 
 ### I-09：Inbox 间隙锁死锁、Consumer 启动失败不重连、迟到 `OrderPaid` 进 DLQ 与 Outbox 缺陷
 - 待解决后填入。

@@ -16,7 +16,7 @@
 | **I-05** | `gateway-service` | 直接触发 | 已解决（见 [i-05](records/i-05-gateway-error-and-cors.md)） | 鉴权过滤器错误捕获覆盖下游转发链；`/internal/**` 封堵为死代码；缺少统一错误处理器与 `globalcors` |
 | **I-06** | `booking-service` | 直接触发 | 已解决（见 [i-06](records/i-06-booking-compensation-idempotency.md)） | 支付后二次取消补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在 `PROCESSING` 滞留 |
 | **I-07** | `user`、`venue-service` | 直接触发 | 已解决（见 [i-07](records/i-07-admin-mvcc-and-appeal-deadlock.md)） | 最后管理员保护存在 InnoDB RR MVCC 竞态；治理申诉审批与直接恢复存在 AB-BA 死锁 |
-| **I-08** | `order`、`gateway-service` | 条件触发 | 待处理 | 订单冲突分支直出底层 SQL 异常；多实例单号取模存在同秒碰撞；网关授权反查将非业务 404/空体误判为 401 |
+| **I-08** | `order`、`gateway-service` | 条件触发 | 已解决（见 [i-08](records/i-08-order-no-and-authz-client.md)） | 订单冲突分支直出底层 SQL 异常；多实例单号取模存在同秒碰撞；网关授权反查将非业务 404/空体误判为 401 |
 | **I-09** | `order`、`booking-service` | 直接触发 | 待处理 | Inbox 先查后插触发间隙锁死锁；RocketMQ Consumer 启动失败永不重连；迟到 `OrderPaid` 进 DLQ；Outbox 轮询慢与租约缺陷 |
 | **I-10** | `order`、`booking-service` | 直接触发 | 待处理 | 定时任务共用默认单线程池互饿；`reconcileStaleBookings` 存在 20 条 `DEAD` 队头阻塞；多实例缺防重 |
 | **I-11** | 4 个业务服务 | 直接触发 | 待处理 | 商家审批事务内同步 HTTP 存在跨服务状态分裂；注册/改密/换手机号及 13 个商家写接口在事务内执行 BCrypt/HTTP/Redis |
@@ -78,11 +78,11 @@
   2. （已解决）`reviewAppeal` 原按 `governance_appeal -> merchant/venue` 加锁，而直接恢复经同步同事务 `@EventListener` 按相反顺序加锁，并发操作同一目标会触发 AB-BA 死锁（Error 1213）。
 
 ### I-08：订单冲突分支泄露 SQL 异常、多实例单号取模碰撞与网关授权反查误判
-- **位置**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L336)、[L684](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L684)、[L894](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L894)、[L1036](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1036)、[L1315-L1318](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1315-L1318)、[RefundRecordService.java](../../order-service/src/main/java/com/sportsvenue/order/refund/service/RefundRecordService.java#L98-L101)、[UserAuthorizationClient.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/support/UserAuthorizationClient.java#L39-L55)
+- **位置**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L336-L338)、[L685-L687](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L685-L687)、[L896-L898](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L896-L898)、[L1039-L1041](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1039-L1041)、[L1318-L1320](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1318-L1320)、[RefundRecordService.java](../../order-service/src/main/java/com/sportsvenue/order/refund/service/RefundRecordService.java#L98-L100)、[UserAuthorizationClient.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/security/authz/UserAuthorizationClient.java#L35-L67)
 - **现象**：
-  1. `OrderService` 4 处冲突兜底分支将 `originalException.getMostSpecificCause().getMessage()` 拼入 `OrderConflictException` 并原样返回客户端（`create`/`refund` 经 `booking-service` 透传），暴露底层表名与索引名。
-  2. `buildOrderNo` / `buildRefundNo` 对雪花 ID 取模 `1_000_000`：单机几乎不碰，但**多实例部署**下特定节点 ID 差值在低流量同秒内有 50% 概率精确碰撞唯一索引（直接导致建单/退款失败并触发第 1 项 SQL 泄露）。
-  3. `UserAuthorizationClient` 遇到非业务 `404`（未校验 `code == "USER_NOT_FOUND"`）或空 2xx 响应体时均返回 `Mono.empty()`，被网关误判为 `401 AUTH_SESSION_STALE` 强制登出而非 503 Fail-Closed。
+  1. （已解决）`OrderService` 4 处冲突兜底分支原将 `originalException.getMostSpecificCause().getMessage()` 拼入 `OrderConflictException` 并原样返回客户端，暴露底层表名与索引名。
+  2. （已解决）`buildOrderNo` / `buildRefundNo` 原对雪花 ID 取模 `1_000_000`，多实例部署下同秒存在唯一索引碰撞风险。
+  3. （已解决）`UserAuthorizationClient` 原遇任意非业务 `404` 或空 2xx 响应体均返回 `Mono.empty()`，被网关误判为 `401 AUTH_SESSION_STALE` 强制登出而非 503 Fail-Closed。
 
 ### I-09：Inbox 间隙锁死锁、Consumer 启动失败不重连、迟到 `OrderPaid` 进 DLQ 与 Outbox 缺陷
 - **位置**：[MessageInboxService.java](../../booking-service/src/main/java/com/sportsvenue/booking/inbox/service/MessageInboxService.java#L29-L53)、[OrderEventRocketMqConsumer.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/support/OrderEventRocketMqConsumer.java#L41-L88)、[BookingOrderEventService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingOrderEventService.java#L65-L69)、[L175-L185](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingOrderEventService.java#L175-L185)、[OrderEventRocketMqProducer.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/support/OrderEventRocketMqProducer.java#L68-L74)、[OrderOutboxRelayService.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/service/OrderOutboxRelayService.java#L49-L124)、[MessageOutboxMapper.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/mapper/MessageOutboxMapper.java#L30-L95)

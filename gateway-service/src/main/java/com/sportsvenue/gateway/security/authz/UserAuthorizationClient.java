@@ -14,6 +14,7 @@ import reactor.core.publisher.Mono;
 public class UserAuthorizationClient {
 
     private static final String SUCCESS_CODE = "SUCCESS";
+    private static final String CODE_USER_NOT_FOUND = "USER_NOT_FOUND";
 
     private final WebClient userServiceWebClient;
     private final InternalServiceProperties internalServiceProperties;
@@ -30,7 +31,8 @@ public class UserAuthorizationClient {
     }
 
     /**
-     * 拉取用户权威授权状态；若 user-service 返回 404 则发出 empty，其余 4xx/5xx/超时向上抛出以触发 Fail-Closed 503。
+     * 拉取用户权威授权状态；仅当 user-service 返回业务 404（code=USER_NOT_FOUND）时发出 empty，
+     * 非业务 404、空响应体 2xx 及其他 4xx/5xx/超时均向上抛出异常以触发 Fail-Closed 503。
      */
     public Mono<UserAuthorizationSnapshot> fetchAuthorization(Long userId) {
         return userServiceWebClient.get()
@@ -38,14 +40,22 @@ public class UserAuthorizationClient {
                 .header(ServiceKeyVerifier.HEADER_NAME, internalServiceProperties.getServiceKey())
                 .exchangeToMono(response -> {
                     if (response.statusCode().value() == 404) {
-                        return response.releaseBody().then(Mono.empty());
+                        return response.bodyToMono(AuthorizationApiResponse.class)
+                                .switchIfEmpty(Mono.error(new IllegalStateException("user-service 返回了空响应体 404")))
+                                .flatMap(result -> {
+                                    if (CODE_USER_NOT_FOUND.equals(result.code())) {
+                                        return Mono.empty();
+                                    }
+                                    return Mono.error(new IllegalStateException(
+                                            "user-service 返回了非业务 404 响应，code=" + result.code()
+                                    ));
+                                });
                     }
                     if (response.statusCode().is2xxSuccessful()) {
                         return response.bodyToMono(AuthorizationApiResponse.class)
+                                .switchIfEmpty(Mono.error(new IllegalStateException("user-service 返回了空响应体授权响应")))
                                 .flatMap(result -> {
-                                    if (result == null
-                                            || !SUCCESS_CODE.equals(result.code())
-                                            || result.data() == null) {
+                                    if (!SUCCESS_CODE.equals(result.code()) || result.data() == null) {
                                         return Mono.error(new IllegalStateException("user-service 返回了无效授权响应"));
                                     }
                                     return Mono.just(result.data());

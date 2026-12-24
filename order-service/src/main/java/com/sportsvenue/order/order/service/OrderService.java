@@ -333,7 +333,9 @@ public class OrderService {
             log.error("Failed to resolve refund duplicate conflict for orderId={}", orderId, ex);
             throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
         }
-        throw new OrderConflictException("ORDER_REFUND_CONFLICT", "订单退款发生并发冲突: " + originalException.getMostSpecificCause().getMessage());
+        log.warn("订单退款发生并发唯一约束冲突，orderId={}，error={}",
+                orderId, originalException.getMostSpecificCause().getMessage());
+        throw new OrderConflictException("ORDER_REFUND_CONFLICT", "订单退款发生并发冲突，请刷新后重试");
     }
 
     private RefundTransactionOutcome resolveExistingRefundIdempotency(
@@ -681,7 +683,9 @@ public class OrderService {
             log.error("Failed to resolve payment duplicate conflict for orderId={}", orderId, ex);
             throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
         }
-        throw new OrderConflictException("ORDER_PAY_CONFLICT", "订单支付发生并发冲突: " + originalException.getMostSpecificCause().getMessage());
+        log.warn("订单支付发生并发唯一约束冲突，orderId={}，error={}",
+                orderId, originalException.getMostSpecificCause().getMessage());
+        throw new OrderConflictException("ORDER_PAY_CONFLICT", "订单支付发生并发冲突，请刷新后重试");
     }
 
     private PayTransactionOutcome resolveExistingPayIdempotency(
@@ -891,7 +895,9 @@ public class OrderService {
             log.error("Failed to resolve cancel duplicate conflict for orderId={}", orderId, ex);
             throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
         }
-        throw new OrderConflictException("ORDER_CANCEL_CONFLICT", "订单取消发生并发冲突: " + originalException.getMostSpecificCause().getMessage());
+        log.warn("订单取消发生并发唯一约束冲突，orderId={}，error={}",
+                orderId, originalException.getMostSpecificCause().getMessage());
+        throw new OrderConflictException("ORDER_CANCEL_CONFLICT", "订单取消发生并发冲突，请刷新后重试");
     }
 
     private CancelTransactionOutcome resolveExistingCancelIdempotency(
@@ -1033,7 +1039,9 @@ public class OrderService {
             log.error("Failed to resolve duplicate key conflict for bookingId={}", input.bookingId(), ex);
             throw new OrderServiceUnavailableException("订单服务暂时不可用，请稍后重试");
         }
-        throw new OrderConflictException("ORDER_CREATE_CONFLICT", "订单创建发生并发冲突: " + originalException.getMostSpecificCause().getMessage());
+        log.warn("订单创建发生并发唯一约束冲突，bookingId={}，error={}",
+                input.bookingId(), originalException.getMostSpecificCause().getMessage());
+        throw new OrderConflictException("ORDER_CREATE_CONFLICT", "订单创建发生并发冲突，请刷新后重试");
     }
 
     private OrderDetail handleExistingIdempotency(OrderIdempotencyEntity existingIdem, byte[] requestHash) {
@@ -1312,8 +1320,7 @@ public class OrderService {
     }
 
     private String buildOrderNo(Instant createdAtUtc, long orderId) {
-        long suffix = Math.floorMod(orderId, 1_000_000L);
-        return "ORD" + ORDER_NO_TIME_FORMATTER.format(createdAtUtc) + String.format("%06d", suffix);
+        return "ORD" + ORDER_NO_TIME_FORMATTER.format(createdAtUtc) + Long.toUnsignedString(orderId);
     }
 
     private record ValidatedCreateInput(
