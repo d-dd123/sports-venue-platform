@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS `merchant` (
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   PRIMARY KEY (`merchant_id`),
   UNIQUE KEY `uk_merchant_applicant_user` (`applicant_user_id`),
+  KEY `idx_merchant_status_created` (`merchant_status`, `created_at` DESC),
   CONSTRAINT `chk_merchant_contact_phone` CHECK (`contact_phone` REGEXP '^[0-9]{11}$'),
   CONSTRAINT `chk_merchant_status` CHECK (`merchant_status` IN ('PENDING', 'ACTIVE', 'REJECTED', 'DISABLED'))
 ) ENGINE=InnoDB COMMENT='商家经营主体及入驻申请生命周期权威';
@@ -38,7 +39,8 @@ CREATE TABLE IF NOT EXISTS `venue` (
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   PRIMARY KEY (`venue_id`),
-  KEY `idx_venue_merchant` (`merchant_id`),
+  KEY `idx_venue_merchant_created` (`merchant_id`, `created_at` DESC),
+  KEY `idx_venue_public_filter` (`review_status`, `venue_status`, `city`, `district`),
   CONSTRAINT `chk_venue_review_status` CHECK (`review_status` IN ('PENDING', 'APPROVED', 'REJECTED')),
   CONSTRAINT `chk_venue_status` CHECK (`venue_status` IN ('OFFLINE', 'OPEN', 'PAUSED', 'FORCED_OFFLINE'))
 ) ENGINE=InnoDB COMMENT='场馆基础信息、审核状态与运营状态';
@@ -116,7 +118,7 @@ CREATE TABLE IF NOT EXISTS `price_rule` (
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   PRIMARY KEY (`price_rule_id`),
-  KEY `idx_price_venue` (`venue_id`),
+  KEY `idx_price_venue_calendar` (`venue_id`, `calendar_scope`, `weekday`, `business_date`),
   CONSTRAINT `chk_price_scope` CHECK ((`price_scope` = 'SPORT_TYPE' AND `sport_type` IS NOT NULL AND `sport_type` IN ('BADMINTON', 'BASKETBALL', 'FOOTBALL', 'TENNIS', 'TABLE_TENNIS', 'SWIMMING', 'FITNESS', 'OTHER') AND `court_id` IS NULL) OR (`price_scope` = 'COURT' AND `court_id` IS NOT NULL AND `sport_type` IS NULL)),
   CONSTRAINT `chk_price_calendar` CHECK ((`calendar_scope` = 'WEEKLY' AND `weekday` IS NOT NULL AND `weekday` BETWEEN 1 AND 7 AND `business_date` IS NULL) OR (`calendar_scope` = 'SPECIAL_DATE' AND `weekday` IS NULL AND `business_date` IS NOT NULL)),
   CONSTRAINT `chk_price_amount` CHECK (`amount` >= 0.00)

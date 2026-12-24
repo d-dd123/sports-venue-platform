@@ -5,7 +5,7 @@
 ---
 
 ### I-01：数据库缺少二级索引、绕过已有索引与前导通配符查询
-- **状态**：部分完成（已解决第 1、2 项，其余项待解决后补充）
+- **状态**：部分完成（已解决第 1、2、3 项，第 4 项待解决后补充）
 - **1. 消除核心写表 InnoDB 全表 Next-Key 锁**：
   - `sports_venue_booking_db.occupancy_slot` 新增 `KEY idx_occupancy_booking_status (booking_id, occupancy_status)`；
   - `sports_venue_booking_db.booking_idempotency` 新增 `KEY idx_booking_idem_booking_status (booking_id, operation_status)`；
@@ -16,6 +16,12 @@
   - `PaymentRecordMapper.findSucceededByOrderId` 改用 `WHERE successful_order_guard = #{orderId} LIMIT 1` 命中 `uk_payment_success_guard`；
   - `RefundRecordMapper.findSucceededByOrderId` 改用 `WHERE successful_order_guard = #{orderId} LIMIT 1` 命中 `uk_refund_success_guard`。
   - **涉及文件**：[BookingMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingMapper.java#L16-L21)、[PaymentRecordMapper.java](../../order-service/src/main/java/com/sportsvenue/order/payment/mapper/PaymentRecordMapper.java#L36-L43)、[RefundRecordMapper.java](../../order-service/src/main/java/com/sportsvenue/order/refund/mapper/RefundRecordMapper.java#L40-L49)
+- **3. 为定时扫表与三端高频分页补齐 14 条二级索引**：
+  - `booking` 新增 `idx_booking_user_created`、`idx_booking_status_expires`、`idx_booking_status_updated`（同时 `findStaleOrderPending` 改用 `updated_at` 复用索引）；`booking_compensation_task` 新增 `idx_comp_task_status_next`；
+  - `orders` 新增 `idx_orders_status_deadline`、`idx_orders_user_created`、`idx_orders_merchant_created`、`idx_orders_created`；
+  - `venue` 将 `idx_venue_merchant` 扩展为 `idx_venue_merchant_created` 并新增 `idx_venue_public_filter`；`price_rule` 将 `idx_price_venue` 扩展为 `idx_price_venue_calendar`；`merchant` 新增 `idx_merchant_status_created`；
+  - `user_account` 新增 `idx_user_status_created`；`user_role` 新增 `idx_user_role_role_status`。
+  - **涉及文件**：[20261224_i01_query_and_schedule_indexes.sql](../../database/migrations/20261224_i01_query_and_schedule_indexes.sql)、[booking-service.sql](../../database/booking-service.sql)、[order-service.sql](../../database/order-service.sql)、[venue-service.sql](../../database/venue-service.sql)、[user-service.sql](../../database/user-service.sql)、[database/README.md](../../database/README.md)、[BookingMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingMapper.java#L224-L238)
 - **效果记录**：[i-01-db-indexes.md](records/i-01-db-indexes.md)
 
 ### I-02：建单异常分支超卖风险与宽限期慢请求竞态

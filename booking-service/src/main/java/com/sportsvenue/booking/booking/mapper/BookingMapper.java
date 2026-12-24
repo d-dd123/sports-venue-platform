@@ -228,8 +228,8 @@ public interface BookingMapper extends BaseMapper<BookingEntity> {
                    hold_expires_at, cancel_deadline_at, order_id, booking_status, created_at, updated_at, version
             FROM booking
             WHERE booking_status = 'ORDER_PENDING'
-              AND created_at <= #{cutoffUtc}
-            ORDER BY created_at ASC
+              AND updated_at <= #{cutoffUtc}
+            ORDER BY updated_at ASC
             LIMIT #{limit}
             """)
     List<BookingEntity> findStaleOrderPending(

@@ -37,7 +37,7 @@
 - **现象**：
   1. （已解决）`occupancy_slot`、`booking_idempotency`、`message_outbox` 无写条件索引，在 `REPEATABLE READ` 下触发 InnoDB 全表 Next-Key 排他锁。
   2. （已解决）`BookingMapper.countActiveUnpaidByUserId`、`PaymentRecordMapper.findSucceededByOrderId`、`RefundRecordMapper.findSucceededByOrderId` 未引用已有的唯一守卫列，绕过唯一索引。
-  3. （待处理）`orders`、`booking`、`booking_compensation_task`、`venue`、`merchant`、`user_account`、`user_role` 的定时扫表与分页接口缺少二级索引。
+  3. （已解决）`orders`、`booking`、`booking_compensation_task`、`venue`、`merchant`、`user_account`、`user_role` 的定时扫表与分页接口缺少二级索引。
   4. （待处理）`orderNo`、`city`、`district`、`phone` 筛选使用前导 `%` 模糊查；`listPriceRulesForBookingDate` 全量捞出历史价格规则在内存过滤；分页接口未限制最大页码。
 
 ### I-02：建单异常分支超卖风险与宽限期慢请求竞态

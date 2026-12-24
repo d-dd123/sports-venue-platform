@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS `user_account` (
   `version` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '乐观并发版本号',
   PRIMARY KEY (`user_id`),
   UNIQUE KEY `uk_user_account_phone` (`phone`),
+  KEY `idx_user_status_created` (`account_status`, `created_at` DESC, `user_id` DESC),
   CONSTRAINT `chk_user_account_phone_format` CHECK (`phone` REGEXP '^[0-9]{11}$'),
   CONSTRAINT `chk_user_account_status` CHECK (`account_status` IN ('ACTIVE', 'DISABLED'))
 ) ENGINE=InnoDB COMMENT='登录身份；不区分普通用户、商家或管理员账号类型';
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS `user_role` (
   `revoked_at` DATETIME(3) NULL COMMENT '撤销时间，按 UTC 写入',
   `assignment_status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '分配状态：ACTIVE/REVOKED',
   PRIMARY KEY (`user_id`, `role_id`),
+  KEY `idx_user_role_role_status` (`role_id`, `assignment_status`, `user_id`),
   CONSTRAINT `chk_user_role_status` CHECK (`assignment_status` IN ('ACTIVE', 'REVOKED')),
   CONSTRAINT `chk_user_role_revoked_at` CHECK ((`assignment_status` = 'ACTIVE' AND `revoked_at` IS NULL) OR (`assignment_status` = 'REVOKED' AND `revoked_at` IS NOT NULL))
 ) ENGINE=InnoDB COMMENT='账号多角色分配；账号与角色均由 user-service 本地事务校验';

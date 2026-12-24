@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS `booking` (
   PRIMARY KEY (`booking_id`),
   UNIQUE KEY `uk_booking_order_id` (`order_id`),
   UNIQUE KEY `uk_booking_active_unpaid_user` (`active_unpaid_user_guard`),
+  KEY `idx_booking_user_created` (`user_id`, `created_at` DESC, `booking_id` DESC),
+  KEY `idx_booking_status_expires` (`booking_status`, `hold_expires_at`),
+  KEY `idx_booking_status_updated` (`booking_status`, `updated_at`),
   CONSTRAINT `chk_booking_slot_count` CHECK (`slot_count` > 0),
   CONSTRAINT `chk_booking_amount` CHECK (`quoted_total_amount` >= 0.00),
   CONSTRAINT `chk_booking_status` CHECK (`booking_status` IN ('CREATING', 'ORDER_PENDING', 'PENDING_PAYMENT', 'CONFIRMING', 'CONFIRMED', 'CANCEL_PENDING', 'RELEASING', 'CANCELLED', 'EXPIRED', 'CREATE_FAILED'))
@@ -90,6 +93,7 @@ CREATE TABLE IF NOT EXISTS `booking_compensation_task` (
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间，按 UTC 写入',
   PRIMARY KEY (`task_id`),
   UNIQUE KEY `uk_booking_compensation_dedupe` (`task_type`, `booking_id`, `source_event_id`),
+  KEY `idx_comp_task_status_next` (`task_status`, `next_attempt_at`, `task_id`),
   CONSTRAINT `chk_booking_compensation_type` CHECK (`task_type` IN ('RECONCILE_ORDER_PENDING', 'RECONCILE_PENDING_PAYMENT', 'RECONCILE_CONFIRMING', 'RECONCILE_RELEASING', 'RECONCILE_CANCEL_PENDING')),
   CONSTRAINT `chk_booking_compensation_status` CHECK (`task_status` IN ('PENDING', 'RETRYING', 'DONE', 'DEAD'))
 ) ENGINE=InnoDB COMMENT='预约确认/释放恢复任务；不能替代预约或订单状态';
