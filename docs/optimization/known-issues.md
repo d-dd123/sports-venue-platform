@@ -10,7 +10,7 @@
 | 编号       | 归属模块                       |                     状态                     | 问题摘要                                                                   |
 | :------- | :------------------------- | :----------------------------------------: | :--------------------------------------------------------------------- |
 | **I-01** | 全部 4 个业务库                  | 已解决（见 [i-01](records/i-01-db-indexes.md)）  | 缺少核心二级索引，写路径触发 InnoDB 全表 Next-Key 锁，高频查询全表扫描与前导 `%` 模糊查                |
-| **I-02** | `booking-service`          |                    待处理                     | 建单 `Rejected` 分支先删占片后改状态且未校验影响行数，存在超卖风险；15 秒宽限期存在在途慢请求竞态               |
+| **I-02** | `booking-service`          | 已解决（见 [i-02](records/i-02-booking-order-consistency.md)） | `OrderServiceClient` 4xx/404 误判为确定性拒绝/不存在；建单与退款回调缺 CAS 影响行数校验；15 秒宽限期慢请求竞态 |
 | **I-03** | `booking-service`          |                    待处理                     | 支付后二次取消的补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在状态滞留与 `result_code` 截断   |
 | **I-04** | `common`、`order-service`   |                    待处理                     | `@PreAuthorize` 拒绝与部分 Spring MVC 4xx 异常被全局兜底拦截为 HTTP 500               |
 | **I-05** | `gateway-service`          |                    待处理                     | 鉴权过滤器的错误捕获覆盖下游转发链，下游故障均被误报为认证服务不可用                                     |
@@ -40,9 +40,12 @@
   3. （已解决）`orders`、`booking`、`booking_compensation_task`、`venue`、`merchant`、`user_account`、`user_role` 的定时扫表与分页接口缺少二级索引。
   4. （已解决）`orderNo`、`city`、`district`、`phone` 筛选使用前导 `%` 模糊查；`listPriceRulesForBookingDate` 全量捞出历史价格规则在内存过滤；分页接口未限制最大页码。
 
-### I-02：建单异常分支超卖风险与宽限期慢请求竞态
-- **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L883-L930)、[OrderServiceClient.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/support/OrderServiceClient.java#L70-L115)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L384-L422)
-- **现象**：`CreateOrderOutcome.Rejected` 分支先删 `occupancy_slot` 再调 `markCreateFailed` 且未校验影响行数（`Succeeded` 分支同理）；`OrderServiceClient` 将 `408`/`429`/非业务 `404` 归为 `Rejected`，可能误删已进入 `PENDING_PAYMENT` 的有效占片导致超卖；建单/退款慢请求超过 15 秒宽限期时，补偿任务可能提前释放或回退状态。
+### I-02：建单/退款回调状态机缺口、`OrderServiceClient` 4xx 误判与宽限期慢请求竞态
+- **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L498-L590)、[L912-L1038](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L912-L1038)、[OrderServiceClient.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/support/OrderServiceClient.java#L73-L210)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L389-L428)、[L673-L709](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L673-L709)
+- **现象**：
+  1. （已解决）`OrderServiceClient` 将 `408`/`429`/非业务 `404`/无业务 `code` 的 4xx 归为 `Rejected`，且 `getOrderByBookingId` 不校验响应体 `code == "ORDER_NOT_FOUND"` 直接当 `NotFound`，可能误触发占片释放或退款回退。
+  2. （已解决）`CreateOrderOutcome.Succeeded` 与 `RefundOrderOutcome.Rejected` 未校验状态更新影响行数（慢请求叠加补偿判失败后可能返回 `PENDING_PAYMENT` 幽灵单）；`CreateOrderOutcome.Rejected` 存在先删 `occupancy_slot` 再 `markCreateFailed` 且不检返回值的状态机防御性缺口。
+  3. （已解决）建单与退款补偿共用 15 秒宽限期（下限 5 秒），在途慢请求超过宽限期易被提前释放或回退。
 
 ### I-03：支付后二次取消补偿失效与幂等记录滞留/截断
 - **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L592-L608)、[L921](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L921)、[CompensationTaskType.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/constant/CompensationTaskType.java#L20-L22)、[BookingIdempotencyMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingIdempotencyMapper.java#L45-L59)

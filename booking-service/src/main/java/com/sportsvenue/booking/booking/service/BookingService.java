@@ -499,13 +499,18 @@ public class BookingService {
                 OrderLookupOutcome lookup = orderServiceClient.getOrderByBookingId(booking.getBookingId());
                 if (lookup instanceof OrderLookupOutcome.Found found && isOrderStillPaidAndUnrefunded(found.order())) {
                     LocalDateTime nowUtc = currentUtcMillis();
+                    Boolean reverted;
                     try {
-                        transactionTemplate.executeWithoutResult(status -> {
-                            bookingMapper.revertCancelPendingToConfirmedByVersion(
+                        reverted = transactionTemplate.execute(status -> {
+                            int updated = bookingMapper.revertCancelPendingToConfirmedByVersion(
                                     booking.getBookingId(),
                                     booking.getVersion(),
                                     nowUtc
                             );
+                            if (updated != 1) {
+                                status.setRollbackOnly();
+                                return false;
+                            }
                             bookingIdempotencyMapper.updateStatus(
                                     booking.getUserId(),
                                     idempotencyKey,
@@ -513,6 +518,7 @@ public class BookingService {
                                     truncateErrorCode(rejected.code()),
                                     nowUtc
                             );
+                            return true;
                         });
                     } catch (DataAccessException ex) {
                         log.error("退款被明确拒绝后回退 CANCEL_PENDING 失败，转入补偿核查，bookingId={}",
@@ -538,7 +544,32 @@ public class BookingService {
                                 )
                         );
                     }
-                    throw new BookingConflictException(rejected.code(), rejected.message());
+                    if (Boolean.TRUE.equals(reverted)) {
+                        throw new BookingConflictException(rejected.code(), rejected.message());
+                    }
+                    log.warn("退款被拒绝但预约状态已并发变更，跳过回退并核查最新状态，bookingId={}", booking.getBookingId());
+                    BookingEntity latest = null;
+                    try {
+                        latest = bookingMapper.selectById(booking.getBookingId());
+                    } catch (DataAccessException ex) {
+                        log.warn("核查取消预约最新状态失败，转入补偿核查，bookingId={}", booking.getBookingId(), ex);
+                    }
+                    if (latest != null && BookingStatus.CANCELLED.equals(latest.getBookingStatus())) {
+                        return new BookingCancelOutcome(
+                                false,
+                                new BookingCancelResult(
+                                        latest.getBookingId().toString(),
+                                        latest.getOrderId() == null ? null : latest.getOrderId().toString(),
+                                        BookingStatus.CANCELLED,
+                                        "REFUNDED",
+                                        null,
+                                        null,
+                                        latest.getQuotedTotalAmount(),
+                                        null,
+                                        cancelDeadlineUtc
+                                )
+                        );
+                    }
                 }
 
                 markCancelCompensatingAndEnqueue(
@@ -883,9 +914,20 @@ public class BookingService {
             case CreateOrderOutcome.Succeeded succeeded -> {
                 LocalDateTime nowUtc = currentUtcMillis();
                 LocalDateTime deadlineUtc = LocalDateTime.ofInstant(succeeded.paymentDeadline(), ZoneOffset.UTC);
+                Boolean transitioned;
                 try {
-                    transactionTemplate.executeWithoutResult(status -> {
-                        bookingMapper.markPendingPayment(booking.getBookingId(), succeeded.orderId(), deadlineUtc, nowUtc);
+                    transitioned = transactionTemplate.execute(status -> {
+                        int updated = bookingMapper.markPendingPaymentByVersion(
+                                booking.getBookingId(),
+                                succeeded.orderId(),
+                                deadlineUtc,
+                                booking.getVersion(),
+                                nowUtc
+                        );
+                        if (updated != 1) {
+                            status.setRollbackOnly();
+                            return false;
+                        }
                         occupancySlotMapper.updateHoldExpiresAtByBookingId(booking.getBookingId(), deadlineUtc, nowUtc);
                         bookingIdempotencyMapper.updateStatus(
                                 booking.getUserId(),
@@ -894,15 +936,20 @@ public class BookingService {
                                 "SUCCESS",
                                 nowUtc
                         );
+                        return true;
                     });
                 } catch (DataAccessException ex) {
                     log.error("订单已创建但回写预约失败，转入补偿，bookingId={}，orderId={}",
                             booking.getBookingId(), succeeded.orderId(), ex);
                     return enterCompensationPending(booking, slots, idempotencyKey, "BOOKING_FINALIZE_DB_ERROR");
                 }
+                if (!Boolean.TRUE.equals(transitioned)) {
+                    return resolveCreateOrderSucceededStateConflict(booking, slots, idempotencyKey, succeeded);
+                }
                 booking.setOrderId(succeeded.orderId());
                 booking.setHoldExpiresAt(deadlineUtc);
                 booking.setBookingStatus(BookingStatus.PENDING_PAYMENT);
+                booking.setVersion(booking.getVersion() + 1L);
                 return new BookingCreationOutcome(
                         false,
                         BookingCreateResult.from(booking, slots, succeeded.orderNo(), succeeded.paymentDeadline())
@@ -910,10 +957,19 @@ public class BookingService {
             }
             case CreateOrderOutcome.Rejected rejected -> {
                 LocalDateTime nowUtc = currentUtcMillis();
+                Boolean markedFailed;
                 try {
-                    transactionTemplate.executeWithoutResult(status -> {
+                    markedFailed = transactionTemplate.execute(status -> {
+                        int updated = bookingMapper.markCreateFailedByVersion(
+                                booking.getBookingId(),
+                                booking.getVersion(),
+                                nowUtc
+                        );
+                        if (updated != 1) {
+                            status.setRollbackOnly();
+                            return false;
+                        }
                         occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
-                        bookingMapper.markCreateFailed(booking.getBookingId(), nowUtc);
                         bookingIdempotencyMapper.updateStatus(
                                 booking.getUserId(),
                                 idempotencyKey,
@@ -921,10 +977,18 @@ public class BookingService {
                                 rejected.code(),
                                 nowUtc
                         );
+                        return true;
                     });
                 } catch (DataAccessException ex) {
                     log.error("建单被拒绝后清理占片失败，转入补偿，bookingId={}", booking.getBookingId(), ex);
                     enqueueOrderPendingCompensationTaskSafely(booking.getBookingId(), "ORDER_REJECT_CLEANUP_ERROR");
+                    throw new BookingConflictException("ORDER_REJECTED", rejected.message());
+                }
+                if (!Boolean.TRUE.equals(markedFailed)) {
+                    log.warn("建单被拒绝但预约状态已并发变更，跳过占片清理并交由对账核查，bookingId={}，rejectedCode={}",
+                            booking.getBookingId(), rejected.code());
+                    enqueueOrderPendingCompensationTaskSafely(booking.getBookingId(), "ORDER_REJECT_STATE_CONFLICT");
+                    throw new BookingConflictException("BOOKING_STATE_CONFLICT", "预约状态已变更，请刷新查看最新状态");
                 }
                 throw new BookingConflictException("ORDER_REJECTED", rejected.message());
             }
@@ -932,6 +996,45 @@ public class BookingService {
                 return enterCompensationPending(booking, slots, idempotencyKey, unknown.errorCode());
             }
         }
+    }
+
+    private BookingCreationOutcome resolveCreateOrderSucceededStateConflict(
+            BookingEntity booking,
+            List<BookingSlotEntity> slots,
+            String idempotencyKey,
+            CreateOrderOutcome.Succeeded succeeded
+    ) {
+        BookingEntity latest;
+        try {
+            latest = bookingMapper.selectById(booking.getBookingId());
+        } catch (DataAccessException ex) {
+            log.error("订单已创建但回写冲突后核查预约最新状态失败，转入补偿，bookingId={}，orderId={}",
+                    booking.getBookingId(), succeeded.orderId(), ex);
+            return enterCompensationPending(booking, slots, idempotencyKey, "BOOKING_FINALIZE_RECHECK_ERROR");
+        }
+        if (latest == null) {
+            log.error("订单已创建但回写时未查到预约记录，转入补偿，bookingId={}，orderId={}",
+                    booking.getBookingId(), succeeded.orderId());
+            return enterCompensationPending(booking, slots, idempotencyKey, "BOOKING_NOT_FOUND_ON_FINALIZE");
+        }
+        String latestStatus = latest.getBookingStatus();
+        if ((BookingStatus.PENDING_PAYMENT.equals(latestStatus) || BookingStatus.CONFIRMED.equals(latestStatus))
+                && succeeded.orderId().equals(latest.getOrderId())) {
+            return new BookingCreationOutcome(
+                    false,
+                    BookingCreateResult.from(latest, slots, succeeded.orderNo(), succeeded.paymentDeadline())
+            );
+        }
+        if (BookingStatus.CREATE_FAILED.equals(latestStatus)
+                || BookingStatus.CANCELLED.equals(latestStatus)
+                || BookingStatus.EXPIRED.equals(latestStatus)) {
+            log.error("订单创建成功但预约已处于终态（疑似慢请求超过宽限期），拒绝返回待支付结果，bookingId={}，orderId={}，latestStatus={}",
+                    latest.getBookingId(), succeeded.orderId(), latestStatus);
+            throw new BookingConflictException("BOOKING_STATE_CONFLICT", "预约状态已变更，请刷新查看最新状态");
+        }
+        log.warn("订单创建成功但预约状态发生并发变更，转入补偿收敛，bookingId={}，orderId={}，latestStatus={}",
+                latest.getBookingId(), succeeded.orderId(), latestStatus);
+        return enterCompensationPending(latest, slots, idempotencyKey, "BOOKING_FINALIZE_STATE_CONFLICT");
     }
 
     private BookingCreationOutcome enterCompensationPending(

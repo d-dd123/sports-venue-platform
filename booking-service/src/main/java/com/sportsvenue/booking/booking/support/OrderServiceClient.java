@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 调用 order-service 内部接口创建待支付订单与按预约反查订单权威状态的客户端。
@@ -29,6 +30,8 @@ public class OrderServiceClient {
     private static final String CODE_IN_PROGRESS = "ORDER_CREATION_IN_PROGRESS";
     private static final String CODE_REFUND_IN_PROGRESS = "ORDER_REFUND_IN_PROGRESS";
     private static final String CODE_ALREADY_REFUNDED = "ORDER_ALREADY_REFUNDED";
+    private static final String CODE_ORDER_NOT_FOUND = "ORDER_NOT_FOUND";
+    private static final Set<Integer> DETERMINISTIC_REJECT_STATUSES = Set.of(400, 409, 422);
 
     private final RestClient orderServiceRestClient;
     private final InternalServiceProperties internalServiceProperties;
@@ -70,7 +73,7 @@ public class OrderServiceClient {
         } catch (HttpClientErrorException ex) {
             int statusCode = ex.getStatusCode().value();
             ErrorBody errorBody = parseErrorBody(ex.getResponseBodyAsString());
-            if (statusCode == 401 || statusCode == 403 || CODE_IN_PROGRESS.equals(errorBody.code())) {
+            if (!isDeterministicCreateRejection(statusCode, errorBody)) {
                 log.warn("调用 order-service 建单结果待收敛，bookingId={}，status={}，code={}",
                         command.bookingId(), statusCode, errorBody.code());
                 return new CreateOrderOutcome.Unknown(
@@ -80,7 +83,7 @@ public class OrderServiceClient {
             }
             return new CreateOrderOutcome.Rejected(
                     statusCode,
-                    errorBody.code() != null ? errorBody.code() : "ORDER_REJECTED",
+                    errorBody.code(),
                     errorBody.message() != null ? errorBody.message() : "订单创建被拒绝"
             );
         } catch (RestClientException | NumberFormatException ex) {
@@ -106,7 +109,14 @@ public class OrderServiceClient {
             }
             return new OrderLookupOutcome.Found(envelope.data());
         } catch (HttpClientErrorException.NotFound ex) {
-            return new OrderLookupOutcome.NotFound();
+            ErrorBody errorBody = parseErrorBody(ex.getResponseBodyAsString());
+            if (CODE_ORDER_NOT_FOUND.equals(errorBody.code())) {
+                return new OrderLookupOutcome.NotFound();
+            }
+            log.warn("反查订单状态收到非业务 404，视为暂不可用，bookingId={}，code={}", bookingId, errorBody.code());
+            return new OrderLookupOutcome.Unavailable(
+                    errorBody.code() != null ? errorBody.code() : "HTTP_404_NON_BUSINESS"
+            );
         } catch (RestClientException ex) {
             log.warn("反查订单状态失败，bookingId={}，error={}", bookingId, ex.getClass().getSimpleName());
             return new OrderLookupOutcome.Unavailable(ex.getClass().getSimpleName());
@@ -147,7 +157,7 @@ public class OrderServiceClient {
                         errorBody.message() != null ? errorBody.message() : "订单已完成退款"
                 );
             }
-            if (statusCode == 401 || statusCode == 403 || CODE_REFUND_IN_PROGRESS.equals(errorBody.code())) {
+            if (!isDeterministicRefundRejection(statusCode, errorBody)) {
                 log.warn("调用 order-service 退款结果待收敛，orderId={}，status={}，code={}",
                         orderId, statusCode, errorBody.code());
                 return new RefundOrderOutcome.Unknown(
@@ -157,7 +167,7 @@ public class OrderServiceClient {
             }
             return new RefundOrderOutcome.Rejected(
                     statusCode,
-                    errorBody.code() != null ? errorBody.code() : "ORDER_REFUND_REJECTED",
+                    errorBody.code(),
                     errorBody.message() != null ? errorBody.message() : "订单退款被拒绝"
             );
         } catch (RestClientException | NumberFormatException ex) {
@@ -167,14 +177,33 @@ public class OrderServiceClient {
         }
     }
 
+    private boolean isDeterministicCreateRejection(int statusCode, ErrorBody errorBody) {
+        if (errorBody.code() == null || CODE_IN_PROGRESS.equals(errorBody.code())) {
+            return false;
+        }
+        return DETERMINISTIC_REJECT_STATUSES.contains(statusCode);
+    }
+
+    private boolean isDeterministicRefundRejection(int statusCode, ErrorBody errorBody) {
+        if (errorBody.code() == null || CODE_REFUND_IN_PROGRESS.equals(errorBody.code())) {
+            return false;
+        }
+        if (statusCode == 404) {
+            return CODE_ORDER_NOT_FOUND.equals(errorBody.code());
+        }
+        return DETERMINISTIC_REJECT_STATUSES.contains(statusCode);
+    }
+
     private ErrorBody parseErrorBody(String body) {
         if (body == null || body.isBlank()) {
             return new ErrorBody(null, null);
         }
         try {
             JsonNode root = objectMapper.readTree(body);
-            String code = root.hasNonNull("code") ? root.get("code").asText() : null;
-            String message = root.hasNonNull("message") ? root.get("message").asText() : null;
+            String rawCode = root.hasNonNull("code") ? root.get("code").asText().trim() : null;
+            String code = (rawCode == null || rawCode.isEmpty()) ? null : rawCode;
+            String rawMessage = root.hasNonNull("message") ? root.get("message").asText().trim() : null;
+            String message = (rawMessage == null || rawMessage.isEmpty()) ? null : rawMessage;
             return new ErrorBody(code, message);
         } catch (Exception ignored) {
             return new ErrorBody(null, null);

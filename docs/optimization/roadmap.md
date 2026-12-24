@@ -30,8 +30,23 @@
   - **涉及文件**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L478-L488)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L223-L228)、[PublicVenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/discovery/service/PublicVenueService.java#L87-L92)、[PriceRuleService.java](../../venue-service/src/main/java/com/sportsvenue/venue/pricing/service/PriceRuleService.java#L123-L170)、[AdminUserService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L81-L84) 及 7 个 `@Validated` 分页 Controller。
 - **效果记录**：[i-01-db-indexes.md](records/i-01-db-indexes.md)
 
-### I-02：建单异常分支超卖风险与宽限期慢请求竞态
-- 待解决后填入。
+### I-02：建单/退款回调状态机缺口、`OrderServiceClient` 4xx 误判与宽限期慢请求竞态
+- **状态**：已解决
+- **1. 收紧 `OrderServiceClient` 4xx 分类与 404 业务码校验**：
+  - `createOrder` 仅对 `400`/`409`/`422` 且响应体包含非空业务 `code`（且非 `ORDER_CREATION_IN_PROGRESS`）的响应返回 `Rejected`，其余 `401`/`403`/`408`/`429`/`404` 及无业务 `code` 响应一律归为 `Unknown` 走补偿对账；
+  - `getOrderByBookingId` 收到 `404` 时解析响应体，仅 `code == "ORDER_NOT_FOUND"` 返回 `NotFound`，其余非业务 `404` 返回 `Unavailable`；
+  - `refundOrder` 对齐收紧，仅 `400`/`409`/`422` 或业务 `404(ORDER_NOT_FOUND)` 且含非空业务 `code`（非 `ORDER_REFUND_IN_PROGRESS`）才判 `Rejected`。
+  - **涉及文件**：[OrderServiceClient.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/support/OrderServiceClient.java#L73-L210)
+- **2. 加固 `BookingService` 建单与退款回调的状态机 CAS 校验**：
+  - `CreateOrderOutcome.Succeeded` 改为 `markPendingPaymentByVersion` 并校验 `updated == 1`；若 `0` 行则回滚并回查最新预约：已同单 `PENDING_PAYMENT`/`CONFIRMED` 正常返回，已处于 `CREATE_FAILED`/关闭终态记 `ERROR` 告警并抛 `BOOKING_STATE_CONFLICT`（拒绝返回幽灵单），其余转补偿；
+  - `CreateOrderOutcome.Rejected` 改为先 `markCreateFailedByVersion` 校验 `updated == 1` 再删 `occupancy_slot` 与更新幂等状态；`0` 行直接回滚不碰占片，补写对账任务并抛 `BOOKING_STATE_CONFLICT`；
+  - `RefundOrderOutcome.Rejected` 校验 `revertCancelPendingToConfirmedByVersion == 1` 才写幂等 `FAILED` 并抛业务冲突，`0` 行回滚并复核最新状态（已 `CANCELLED` 返回取消结果，否则转补偿）。
+  - **涉及文件**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L498-L590)、[L912-L1038](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L912-L1038)
+- **3. 建单与退款宽限期解耦并放大安全阈值**：
+  - `BookingCompensationProperties` 与 `application.yaml` 将 `order-create-grace-seconds` 默认值调为 `60s`，新增独立的 `order-refund-grace-seconds`（默认 `60s`）；
+  - `BookingCompensationService` 引入 `effectiveGraceSeconds`，保底不低于 `max(30s, orderServiceTimeout * 3)`。
+  - **涉及文件**：[BookingCompensationProperties.java](../../booking-service/src/main/java/com/sportsvenue/booking/config/BookingCompensationProperties.java#L17-L20)、[application.yaml](../../booking-service/src/main/resources/application.yaml#L44-L47)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L392-L394)、[L673-L675](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L673-L675)、[L816-L822](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L816-L822)
+- **效果记录**：[i-02-booking-order-consistency.md](records/i-02-booking-order-consistency.md)
 
 ### I-03：支付后二次取消补偿失效与幂等记录滞留/截断
 - 待解决后填入。

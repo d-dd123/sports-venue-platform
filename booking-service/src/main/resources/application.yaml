@@ -42,7 +42,8 @@ booking:
     poll-interval-ms: 5000
     reconcile-interval-ms: 30000
     max-attempts: 8
-    order-create-grace-seconds: 15
+    order-create-grace-seconds: 60
+    order-refund-grace-seconds: 60
     stale-pending-seconds: 60
   rocketmq:
     enabled: true

@@ -15,6 +15,7 @@ public class BookingCompensationProperties {
     private long pollIntervalMs = 5000L;
     private long reconcileIntervalMs = 30000L;
     private int maxAttempts = 8;
-    private long orderCreateGraceSeconds = 15L;
+    private long orderCreateGraceSeconds = 60L;
+    private long orderRefundGraceSeconds = 60L;
     private long stalePendingSeconds = 60L;
 }

@@ -14,6 +14,7 @@ import com.sportsvenue.booking.booking.support.OrderServiceClient;
 import com.sportsvenue.booking.booking.support.OrderServiceClient.OrderLookupOutcome;
 import com.sportsvenue.booking.booking.support.OrderServiceClient.OrderStatusPayload;
 import com.sportsvenue.booking.config.BookingCompensationProperties;
+import com.sportsvenue.booking.config.OrderServiceClientProperties;
 import com.sportsvenue.booking.occupancy.mapper.OccupancySlotMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +43,7 @@ public class BookingCompensationService {
 
     private static final Logger log = LoggerFactory.getLogger(BookingCompensationService.class);
     private static final int BATCH_LIMIT = 20;
+    private static final long MIN_GRACE_SECONDS = 30L;
     private static final long GRACE_RETRY_DELAY_SECONDS = 5L;
     private static final long CONFIRM_HANDOFF_DELAY_SECONDS = 5L;
     private static final String ORDER_STATUS_PENDING_PAYMENT = "PENDING_PAYMENT";
@@ -65,6 +67,7 @@ public class BookingCompensationService {
     private final OccupancySlotMapper occupancySlotMapper;
     private final OrderServiceClient orderServiceClient;
     private final BookingCompensationProperties properties;
+    private final OrderServiceClientProperties orderServiceClientProperties;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
@@ -75,6 +78,7 @@ public class BookingCompensationService {
             OccupancySlotMapper occupancySlotMapper,
             OrderServiceClient orderServiceClient,
             BookingCompensationProperties properties,
+            OrderServiceClientProperties orderServiceClientProperties,
             PlatformTransactionManager transactionManager,
             Clock applicationClock
     ) {
@@ -84,6 +88,7 @@ public class BookingCompensationService {
         this.occupancySlotMapper = occupancySlotMapper;
         this.orderServiceClient = orderServiceClient;
         this.properties = properties;
+        this.orderServiceClientProperties = orderServiceClientProperties;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.clock = applicationClock;
     }
@@ -385,7 +390,7 @@ public class BookingCompensationService {
                         && (order.refundStatus() == null || "NONE".equals(order.refundStatus())
                         || ORDER_REFUND_STATUS_FAILED.equals(order.refundStatus()))) {
                     LocalDateTime graceEndUtc = booking.getUpdatedAt()
-                            .plusSeconds(Math.max(5L, properties.getOrderCreateGraceSeconds()));
+                            .plusSeconds(effectiveGraceSeconds(properties.getOrderRefundGraceSeconds()));
                     if (!ORDER_REFUND_STATUS_FAILED.equals(order.refundStatus()) && nowUtc.isBefore(graceEndUtc)) {
                         compensationTaskMapper.markRetry(
                                 task.getTaskId(),
@@ -665,7 +670,8 @@ public class BookingCompensationService {
             return;
         }
 
-        LocalDateTime graceEndUtc = booking.getCreatedAt().plusSeconds(Math.max(5L, properties.getOrderCreateGraceSeconds()));
+        LocalDateTime graceEndUtc = booking.getCreatedAt()
+                .plusSeconds(effectiveGraceSeconds(properties.getOrderCreateGraceSeconds()));
         if (nowUtc.isBefore(graceEndUtc)) {
             compensationTaskMapper.markRetry(
                     task.getTaskId(),
@@ -805,6 +811,14 @@ public class BookingCompensationService {
         task.setCreatedAt(nowUtc);
         task.setUpdatedAt(nowUtc);
         compensationTaskMapper.insertIgnore(task);
+    }
+
+    private long effectiveGraceSeconds(long configuredGraceSeconds) {
+        long timeoutSeconds = orderServiceClientProperties.getTimeout() == null
+                ? 5L
+                : Math.max(1L, orderServiceClientProperties.getTimeout().toSeconds());
+        long minSafeGraceSeconds = Math.max(MIN_GRACE_SECONDS, timeoutSeconds * 3L);
+        return Math.max(minSafeGraceSeconds, configuredGraceSeconds);
     }
 
     private LocalDateTime currentUtcMillis() {
