@@ -2,6 +2,7 @@ package com.sportsvenue.common.auth.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sportsvenue.common.auth.support.GatewayHeaderAuthenticationFilter;
+import com.sportsvenue.common.auth.support.SecurityApiExceptionHandler;
 import com.sportsvenue.common.auth.support.SecurityErrorResponseWriter;
 import com.sportsvenue.common.auth.support.ServiceKeyAuthenticationFilter;
 import com.sportsvenue.common.auth.verifier.GatewayAuthProperties;
@@ -60,6 +61,12 @@ public class ServiceSecurityAutoConfiguration {
     @ConditionalOnMissingBean
     public SecurityErrorResponseWriter securityErrorResponseWriter(ObjectMapper objectMapper) {
         return new SecurityErrorResponseWriter(objectMapper);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public SecurityApiExceptionHandler securityApiExceptionHandler() {
+        return new SecurityApiExceptionHandler();
     }
 
     /**

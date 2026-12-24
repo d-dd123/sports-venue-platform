@@ -12,7 +12,7 @@
 | **I-01** | 全部 4 个业务库 | 直接触发 | 已解决（见 [i-01](records/i-01-db-indexes.md)） | 缺少核心二级索引，写路径触发 InnoDB 全表 Next-Key 锁，高频查询全表扫描与前导 `%` 模糊查 |
 | **I-02** | `booking-service` | 直接触发 | 已解决（见 [i-02](records/i-02-booking-order-consistency.md)） | `OrderServiceClient` 4xx/404 误判为确定性拒绝/不存在；建单与退款回调缺 CAS 影响行数校验；15 秒宽限期慢请求竞态 |
 | **I-03** | `booking`、`order-service` | 直接触发 | 已解决（见 [i-03](records/i-03-bigdecimal-dos.md)） | `BigDecimal` 先 `setScale(2)` 后校验上限，存在科学计数法 CPU/OOM DoS 漏洞 |
-| **I-04** | `common`、`order`、`booking-service` | 直接触发 | 待处理 | 全局异常处理器吞掉 `@PreAuthorize` 权限异常与标准 MVC 4xx 返回 HTTP 500，且 500 仅打异常类名缺排障日志 |
+| **I-04** | `common`、`order`、`booking-service` | 直接触发 | 已解决（见 [i-04](records/i-04-exception-handler.md)） | 全局异常处理器吞掉 `@PreAuthorize` 权限异常与标准 MVC 4xx 返回 HTTP 500，且 500 仅打异常类名缺排障日志 |
 | **I-05** | `gateway-service` | 直接触发 | 待处理 | 鉴权过滤器错误捕获覆盖下游转发链；`/internal/**` 封堵为死代码；缺少统一错误处理器与 `globalcors` |
 | **I-06** | `booking-service` | 直接触发 | 待处理 | 支付后二次取消补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在 `PROCESSING` 滞留 |
 | **I-07** | `user`、`venue-service` | 直接触发 | 待处理 | 最后管理员保护存在 InnoDB RR MVCC 竞态；治理申诉审批与直接恢复存在 AB-BA 死锁 |
@@ -51,10 +51,10 @@
 - **现象**：（已解决）`normalizeMoney` 原先执行 `raw.setScale(2, RoundingMode.UNNECESSARY)` 再校验 `MAX_AMOUNT`，且 DTO 缺少 `@DecimalMax`。Jackson 允许直接反序列化短文本大指数数值（如 `1e5000000`），`stripTrailingZeros().scale()` 为负数可绕过小数位校验，随后 `setScale(2)` 触发巨型 `BigInteger` 分配（JDK 21 实测仅 `1e500000` 即耗 CPU 165ms+），且支付接口在查库前即可直接触发。
 
 ### I-04：全局异常处理器吞掉权限与标准 MVC 4xx 异常，且 500 缺少排障日志
-- **位置**：[ApiExceptionHandler.java](../../common/src/main/java/com/sportsvenue/common/web/ApiExceptionHandler.java#L30-L123)、[MerchantOrderController.java](../../order-service/src/main/java/com/sportsvenue/order/order/controller/MerchantOrderController.java#L22)、[AvailabilityController.java](../../booking-service/src/main/java/com/sportsvenue/booking/availability/controller/AvailabilityController.java#L38)
+- **位置**：[ApiExceptionHandler.java](../../common/src/main/java/com/sportsvenue/common/web/ApiExceptionHandler.java#L30-L202)、[SecurityApiExceptionHandler.java](../../common/src/main/java/com/sportsvenue/common/auth/support/SecurityApiExceptionHandler.java)、[ServiceSecurityAutoConfiguration.java](../../common/src/main/java/com/sportsvenue/common/auth/config/ServiceSecurityAutoConfiguration.java#L65-L69)
 - **现象**：
-  1. `@ExceptionHandler(Exception.class)` 在 `DispatcherServlet` 内直接拦截并转为 HTTP 500：`@PreAuthorize` 抛出的 `AuthorizationDeniedException`（因 `/api/merchant/**` 未在 URL 层设角色拦截，普通用户访问直接返 500 而非 403）、`MissingServletRequestParameterException`、`NoResourceFoundException`、`HttpRequestMethodNotSupportedException` 及 `HttpMediaTypeNotSupportedException`（顺手可一并补齐 `HandlerMethodValidationException` 防止后续新增 Controller 漏标 `@Validated`）。
-  2. 兜底 500 分支仅输出 `exception.getClass().getSimpleName()`，未打印堆栈、请求路径与上下文，线上出现未预期 500 无法定位根因。
+  1. （已解决）`@ExceptionHandler(Exception.class)` 原在 `DispatcherServlet` 内直接拦截并转为 HTTP 500：`@PreAuthorize` 抛出的 `AuthorizationDeniedException`（因 `/api/merchant/**` 未在 URL 层设角色拦截，普通用户访问直接返 500 而非 403）、`MissingServletRequestParameterException`、`NoResourceFoundException`、`HttpRequestMethodNotSupportedException` 及 `HttpMediaTypeNotSupportedException`（同时已补齐 `HandlerMethodValidationException`）。
+  2. （已解决）兜底 500 分支原仅输出 `exception.getClass().getSimpleName()`，未打印堆栈与请求路径，线上出现未预期 500 无法定位根因。
 
 ### I-05：网关错误边界覆盖下游转发链、`/internal/**` 封堵失效，缺统一错误处理器与 CORS
 - **位置**：[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L106-L125)、[InternalPathBlockFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/InternalPathBlockFilter.java#L15-L44)、[gateway-service/application.yaml](../../gateway-service/src/main/resources/application.yaml#L13-L29)

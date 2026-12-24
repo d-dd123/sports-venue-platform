@@ -59,7 +59,15 @@
 - **效果记录**：[i-03-bigdecimal-dos.md](records/i-03-bigdecimal-dos.md)
 
 ### I-04：全局异常处理器吞掉权限与标准 MVC 4xx 异常，且 500 缺少排障日志
-- 待解决后填入。
+- **状态**：已解决
+- **1. 新增高优先级安全异常处理器**：
+  - 在 `common.auth.support` 新增 `SecurityApiExceptionHandler`（`@RestControllerAdvice` + `Ordered.HIGHEST_PRECEDENCE`），由 `ServiceSecurityAutoConfiguration` 按 Servlet + Spring Security 条件自动注册，优先处理 `AccessDeniedException`（返回 `403 FORBIDDEN`）与 `AuthenticationException`（返回 `401 AUTH_INVALID_TOKEN`），避免被通用 500 兜底吞掉。
+  - **涉及文件**：[SecurityApiExceptionHandler.java](../../common/src/main/java/com/sportsvenue/common/auth/support/SecurityApiExceptionHandler.java)、[ServiceSecurityAutoConfiguration.java](../../common/src/main/java/com/sportsvenue/common/auth/config/ServiceSecurityAutoConfiguration.java#L65-L69)
+- **2. 补齐标准 MVC 4xx 处理与 500 排障日志**：
+  - `ApiExceptionHandler` 新增 `MissingServletRequestParameterException`（400）、`HandlerMethodValidationException`（400）、`NoResourceFoundException`（404）、`HttpRequestMethodNotSupportedException`（405）与 `HttpMediaTypeNotSupportedException`（415）处理；
+  - `handleUnexpected` 注入 `HttpServletRequest`，记录 `method`、`path`（仅 URI 路径，不含查询串/请求头/请求体）与完整异常堆栈。
+  - **涉及文件**：[ApiExceptionHandler.java](../../common/src/main/java/com/sportsvenue/common/web/ApiExceptionHandler.java#L77-L202)
+- **效果记录**：[i-04-exception-handler.md](records/i-04-exception-handler.md)
 
 ### I-05：网关错误边界覆盖下游转发链、`/internal/**` 封堵失效，缺统一错误处理器与 CORS
 - 待解决后填入。
