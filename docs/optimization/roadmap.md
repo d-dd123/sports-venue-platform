@@ -86,7 +86,18 @@
 - **效果记录**：[i-05-gateway-error-and-cors.md](records/i-05-gateway-error-and-cors.md)
 
 ### I-06：支付后二次取消补偿键冲突丢失 & `booking_idempotency` 滞留 `PROCESSING`
-- 待解决后填入。
+- **状态**：已解决
+- **1. 为 `RECONCILE_CANCEL_PENDING` 去重键引入 `booking.version`**：
+  - `CompensationTaskType` 新增 `cancelPendingSourceEventId(bookingId, bookingVersion)`（格式 `RECONCILE_CANCEL_PENDING:{bookingId}:v{version}`），`BookingService.markCancelCompensatingAndEnqueue` 与 `BookingCompensationService.enqueueStaleBookings` 统一调用，实现“同轮严格去重、回退后二次取消不冲突”。
+  - **涉及文件**：[CompensationTaskType.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/constant/CompensationTaskType.java#L24-L32)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L628-L631)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L184-L199)
+- **2. 修复幂等记录 `PROCESSING` 滞留与终态回退**：
+  - `BookingIdempotencyMapper.updateCompensatingByBookingId` 扩展为 `operation_status IN ('PROCESSING', 'COMPENSATING')`（命中 `idx_booking_idem_booking_status`）；
+  - `BookingIdempotencyMapper.updateStatus` 增加 `operation_status IN ('PROCESSING', 'COMPENSATING')` 守卫，避免晚到的 `COMPENSATING` 写入覆盖已 `SUCCEEDED`/`FAILED` 的终态记录。
+  - **涉及文件**：[BookingIdempotencyMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingIdempotencyMapper.java#L28-L68)
+- **3. 统一 `result_code` 按 48 字符截断**：
+  - `BookingService` 新增 `truncateResultCode`（上限 48，对齐 `VARCHAR(48)`）并应用于幂等状态写入点。
+  - **涉及文件**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L514-L520)、[L616-L622](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L616-L622)、[L973-L979](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L973-L979)、[L1254-L1260](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L1254-L1260)
+- **效果记录**：[i-06-booking-compensation-idempotency.md](records/i-06-booking-compensation-idempotency.md)
 
 ### I-07：最后管理员保护 MVCC 竞态 & 治理申诉 AB-BA 死锁
 - 待解决后填入。

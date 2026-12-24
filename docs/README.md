@@ -32,6 +32,6 @@
 - [后端问题追踪与优化总览](optimization/README.md)：目录说明与已落地改造速查。
 - [后端已知问题清单](optimization/known-issues.md)：`I-01` ~ `I-17` 经源码核实的问题台账与处理状态。
 - [后端问题对应解决方案](optimization/roadmap.md)：与 `I-01` ~ `I-17` 一一对应的已落地解决方案。
-- 改造前后效果记录见 `docs/optimization/records/`（已收录 [I-01](optimization/records/i-01-db-indexes.md)、[I-02](optimization/records/i-02-booking-order-consistency.md)、[I-03](optimization/records/i-03-bigdecimal-dos.md)、[I-04](optimization/records/i-04-exception-handler.md)、[I-05](optimization/records/i-05-gateway-error-and-cors.md)）。
+- 改造前后效果记录见 `docs/optimization/records/`（已收录 [I-01](optimization/records/i-01-db-indexes.md)、[I-02](optimization/records/i-02-booking-order-consistency.md)、[I-03](optimization/records/i-03-bigdecimal-dos.md)、[I-04](optimization/records/i-04-exception-handler.md)、[I-05](optimization/records/i-05-gateway-error-and-cors.md)、[I-06](optimization/records/i-06-booking-compensation-idempotency.md)）。
 
 > 商家主体及申请/治理申诉归 `venue-service`；登录账号、`USER`/`MERCHANT`/`PLATFORM_ADMIN` 全局角色和商家成员授权关系归 `user-service`。商家主体和授权关系不构成独立登录账号。

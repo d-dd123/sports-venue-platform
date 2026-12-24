@@ -183,11 +183,14 @@ public class BookingCompensationService {
 
     private void enqueueStaleBookings(List<BookingEntity> bookings, String taskType, LocalDateTime nowUtc) {
         for (BookingEntity booking : bookings) {
+            String sourceEventId = CompensationTaskType.RECONCILE_CANCEL_PENDING.equals(taskType)
+                    ? CompensationTaskType.cancelPendingSourceEventId(booking.getBookingId(), booking.getVersion())
+                    : CompensationTaskType.sourceEventId(taskType, booking.getBookingId());
             enqueueTaskIgnore(
                     booking.getBookingId(),
                     booking.getOrderId(),
                     taskType,
-                    CompensationTaskType.sourceEventId(taskType, booking.getBookingId()),
+                    sourceEventId,
                     nowUtc,
                     null,
                     nowUtc

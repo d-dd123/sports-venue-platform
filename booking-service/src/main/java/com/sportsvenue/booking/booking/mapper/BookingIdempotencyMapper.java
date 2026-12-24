@@ -25,6 +25,10 @@ public interface BookingIdempotencyMapper extends BaseMapper<BookingIdempotencyE
             @Param("idempotencyKey") String idempotencyKey
     );
 
+    /**
+     * 更新当前处于进行中（PROCESSING/COMPENSATING）的幂等记录状态，
+     * 防止晚到的异步/回退写路径把已终态（SUCCEEDED/FAILED）的幂等行回写为 COMPENSATING。
+     */
     @Update("""
             UPDATE booking_idempotency
             SET operation_status = #{operationStatus},
@@ -33,6 +37,7 @@ public interface BookingIdempotencyMapper extends BaseMapper<BookingIdempotencyE
                 version = version + 1
             WHERE user_id = #{userId}
               AND idempotency_key = #{idempotencyKey}
+              AND operation_status IN ('PROCESSING', 'COMPENSATING')
             """)
     int updateStatus(
             @Param("userId") Long userId,
@@ -42,6 +47,10 @@ public interface BookingIdempotencyMapper extends BaseMapper<BookingIdempotencyE
             @Param("updatedAt") LocalDateTime updatedAt
     );
 
+    /**
+     * 补偿与事件消费收敛该预约下仍处于 PROCESSING 或 COMPENSATING 的幂等记录，
+     * 避免慢请求冲突、崩溃或清理失败导致幂等记录永久滞留 PROCESSING（命中 idx_booking_idem_booking_status）。
+     */
     @Update("""
             UPDATE booking_idempotency
             SET operation_status = #{operationStatus},
@@ -49,7 +58,7 @@ public interface BookingIdempotencyMapper extends BaseMapper<BookingIdempotencyE
                 updated_at = #{updatedAt},
                 version = version + 1
             WHERE booking_id = #{bookingId}
-              AND operation_status = 'COMPENSATING'
+              AND operation_status IN ('PROCESSING', 'COMPENSATING')
             """)
     int updateCompensatingByBookingId(
             @Param("bookingId") Long bookingId,

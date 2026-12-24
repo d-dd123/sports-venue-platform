@@ -14,7 +14,7 @@
 | **I-03** | `booking`、`order-service` | 直接触发 | 已解决（见 [i-03](records/i-03-bigdecimal-dos.md)） | `BigDecimal` 先 `setScale(2)` 后校验上限，存在科学计数法 CPU/OOM DoS 漏洞 |
 | **I-04** | `common`、`order`、`booking-service` | 直接触发 | 已解决（见 [i-04](records/i-04-exception-handler.md)） | 全局异常处理器吞掉 `@PreAuthorize` 权限异常与标准 MVC 4xx 返回 HTTP 500，且 500 仅打异常类名缺排障日志 |
 | **I-05** | `gateway-service` | 直接触发 | 已解决（见 [i-05](records/i-05-gateway-error-and-cors.md)） | 鉴权过滤器错误捕获覆盖下游转发链；`/internal/**` 封堵为死代码；缺少统一错误处理器与 `globalcors` |
-| **I-06** | `booking-service` | 直接触发 | 待处理 | 支付后二次取消补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在 `PROCESSING` 滞留 |
+| **I-06** | `booking-service` | 直接触发 | 已解决（见 [i-06](records/i-06-booking-compensation-idempotency.md)） | 支付后二次取消补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在 `PROCESSING` 滞留 |
 | **I-07** | `user`、`venue-service` | 直接触发 | 待处理 | 最后管理员保护存在 InnoDB RR MVCC 竞态；治理申诉审批与直接恢复存在 AB-BA 死锁 |
 | **I-08** | `order`、`gateway-service` | 条件触发 | 待处理 | 订单冲突分支直出底层 SQL 异常；多实例单号取模存在同秒碰撞；网关授权反查将非业务 404/空体误判为 401 |
 | **I-09** | `order`、`booking-service` | 直接触发 | 待处理 | Inbox 先查后插触发间隙锁死锁；RocketMQ Consumer 启动失败永不重连；迟到 `OrderPaid` 进 DLQ；Outbox 轮询慢与租约缺陷 |
@@ -65,11 +65,11 @@
   4. （已解决）网关原无 `globalcors`，独立域前端触发跨域 `OPTIONS` 预检会被拒绝无法完成预检。
 
 ### I-06：支付后二次取消补偿键冲突丢失 & `booking_idempotency` 滞留 `PROCESSING`
-- **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L607-L643)、[L973-L1038](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L973-L1038)、[CompensationTaskType.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/constant/CompensationTaskType.java#L20-L22)、[BookingIdempotencyMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingIdempotencyMapper.java#L45-L59)
+- **位置**：[CompensationTaskType.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/constant/CompensationTaskType.java#L24-L32)、[BookingIdempotencyMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingIdempotencyMapper.java#L28-L68)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L607-L643)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java#L184-L199)
 - **现象**：
-  1. `RECONCILE_CANCEL_PENDING` 的 `source_event_id` 固定为 `RECONCILE_CANCEL_PENDING:{bookingId}`，首次取消失败回退 `CONFIRMED` 后任务仅标 `DONE` 不删行，用户发起二次取消时 `insertIgnore` 被唯一索引静默忽略，再遇退款超时或 MQ 丢失将永久卡死 `CANCEL_PENDING`。
-  2. `updateCompensatingByBookingId` 仅匹配 `COMPENSATING` 不覆盖 `PROCESSING`，在建单慢请求状态冲突、被拒清理失败或写库异常路径下，幂等记录将永久滞留 `PROCESSING`，导致客户端用原 `Idempotency-Key` 重试持续报错 `409 BOOKING_IN_PROGRESS`。
-  3. （低成本顺手加固）`booking_idempotency.result_code` 列宽 `VARCHAR(48)`，部分写入点按 64 截断或未截断（当前 `order-service` 错误码最长 24 字符暂不触发，应统一按 48 截断）。
+  1. （已解决）`RECONCILE_CANCEL_PENDING` 的 `source_event_id` 原固定为 `RECONCILE_CANCEL_PENDING:{bookingId}`，首次取消失败回退 `CONFIRMED` 后任务仅标 `DONE` 不删行，用户发起二次取消时 `insertIgnore` 被唯一索引静默忽略，再遇退款超时或 MQ 丢失将永久卡死 `CANCEL_PENDING`。
+  2. （已解决）`updateCompensatingByBookingId` 原仅匹配 `COMPENSATING` 不覆盖 `PROCESSING`，且 `updateStatus` 缺终态保护；在慢请求冲突或清理失败时导致幂等记录滞留 `PROCESSING`，或在快速事件到达时被晚到写入回退为 `COMPENSATING`。
+  3. （已解决）`booking_idempotency.result_code` 列宽 `VARCHAR(48)`，写点已统一按 48 截断。
 
 ### I-07：最后管理员保护 MVCC 竞态 & 治理申诉 AB-BA 死锁
 - **位置**：[AdminUserService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L114-L127)、[L228-L247](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L228-L247)、[UserRoleMapper.java](../../user-service/src/main/java/com/sportsvenue/user/role/mapper/UserRoleMapper.java#L67-L77)、[GovernanceAppealService.java](../../venue-service/src/main/java/com/sportsvenue/venue/appeal/service/GovernanceAppealService.java#L302-L331)、[L358-L379](../../venue-service/src/main/java/com/sportsvenue/venue/appeal/service/GovernanceAppealService.java#L358-L379)、[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L314-L332)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L421-L430)

@@ -515,7 +515,7 @@ public class BookingService {
                                     booking.getUserId(),
                                     idempotencyKey,
                                     BookingIdempotencyStatus.FAILED,
-                                    truncateErrorCode(rejected.code()),
+                                    truncateResultCode(rejected.code()),
                                     nowUtc
                             );
                             return true;
@@ -617,7 +617,7 @@ public class BookingService {
                         booking.getUserId(),
                         idempotencyKey,
                         BookingIdempotencyStatus.COMPENSATING,
-                        resultCode,
+                        truncateResultCode(resultCode),
                         nowUtc
                 );
                 BookingCompensationTaskEntity task = new BookingCompensationTaskEntity();
@@ -625,9 +625,9 @@ public class BookingService {
                 task.setBookingId(booking.getBookingId());
                 task.setOrderId(booking.getOrderId());
                 task.setTaskType(CompensationTaskType.RECONCILE_CANCEL_PENDING);
-                task.setSourceEventId(CompensationTaskType.sourceEventId(
-                        CompensationTaskType.RECONCILE_CANCEL_PENDING,
-                        booking.getBookingId()
+                task.setSourceEventId(CompensationTaskType.cancelPendingSourceEventId(
+                        booking.getBookingId(),
+                        booking.getVersion()
                 ));
                 task.setTaskStatus(CompensationTaskStatus.PENDING);
                 task.setAttemptCount(0);
@@ -974,7 +974,7 @@ public class BookingService {
                                 booking.getUserId(),
                                 idempotencyKey,
                                 BookingIdempotencyStatus.FAILED,
-                                rejected.code(),
+                                truncateResultCode(rejected.code()),
                                 nowUtc
                         );
                         return true;
@@ -1247,6 +1247,14 @@ public class BookingService {
 
     private LocalDateTime currentUtcMillis() {
         return LocalDateTime.ofInstant(Instant.now(clock).truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
+    }
+
+    private String truncateResultCode(String resultCode) {
+        if (resultCode == null || resultCode.isBlank()) {
+            return null;
+        }
+        String trimmed = resultCode.trim();
+        return trimmed.length() <= 48 ? trimmed : trimmed.substring(0, 48);
     }
 
     private String truncateErrorCode(String errorCode) {
