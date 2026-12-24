@@ -44,12 +44,19 @@ public interface MessageOutboxMapper extends BaseMapper<MessageOutboxEntity> {
 
     @Update("""
             UPDATE message_outbox
-            SET publish_status = 'RETRY',
-                last_error = COALESCE(last_error, 'SENDING_LEASE_EXPIRED')
+            SET publish_status = CASE
+                    WHEN attempt_count + 1 >= #{maxAttempts} THEN 'DEAD'
+                    ELSE 'RETRY'
+                END,
+                attempt_count = attempt_count + 1,
+                last_error = 'SENDING_LEASE_EXPIRED'
             WHERE publish_status = 'SENDING'
               AND next_attempt_at <= #{nowUtc}
             """)
-    int recoverStuckSending(@Param("nowUtc") LocalDateTime nowUtc);
+    int recoverStuckSending(
+            @Param("nowUtc") LocalDateTime nowUtc,
+            @Param("maxAttempts") int maxAttempts
+    );
 
     @Update("""
             UPDATE message_outbox
@@ -58,10 +65,12 @@ public interface MessageOutboxMapper extends BaseMapper<MessageOutboxEntity> {
                 last_error = NULL
             WHERE event_id = #{eventId}
               AND publish_status = 'SENDING'
+              AND next_attempt_at = #{expectedLeaseUntilUtc}
             """)
     int markSent(
             @Param("eventId") String eventId,
-            @Param("attemptCount") int attemptCount
+            @Param("attemptCount") int attemptCount,
+            @Param("expectedLeaseUntilUtc") LocalDateTime expectedLeaseUntilUtc
     );
 
     @Update("""
@@ -72,12 +81,14 @@ public interface MessageOutboxMapper extends BaseMapper<MessageOutboxEntity> {
                 last_error = #{lastError}
             WHERE event_id = #{eventId}
               AND publish_status = 'SENDING'
+              AND next_attempt_at = #{expectedLeaseUntilUtc}
             """)
     int markRetry(
             @Param("eventId") String eventId,
             @Param("attemptCount") int attemptCount,
             @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
-            @Param("lastError") String lastError
+            @Param("lastError") String lastError,
+            @Param("expectedLeaseUntilUtc") LocalDateTime expectedLeaseUntilUtc
     );
 
     @Update("""
@@ -87,10 +98,12 @@ public interface MessageOutboxMapper extends BaseMapper<MessageOutboxEntity> {
                 last_error = #{lastError}
             WHERE event_id = #{eventId}
               AND publish_status = 'SENDING'
+              AND next_attempt_at = #{expectedLeaseUntilUtc}
             """)
     int markDead(
             @Param("eventId") String eventId,
             @Param("attemptCount") int attemptCount,
-            @Param("lastError") String lastError
+            @Param("lastError") String lastError,
+            @Param("expectedLeaseUntilUtc") LocalDateTime expectedLeaseUntilUtc
     );
 }

@@ -61,9 +61,9 @@ public class OrderEventRocketMqProducer {
     }
 
     /**
-     * 发送订单领域事件到 RocketMQ（Tag 为 eventType，Key 为 eventId）。
+     * 发送订单领域事件到 RocketMQ（Tag 为 eventType，Key 为 eventId，按 shardingKey 路由至同一队列保序）。
      */
-    public SendResult send(String eventType, String eventId, String payloadJson) throws Exception {
+    public SendResult send(String eventType, String eventId, String shardingKey, String payloadJson) throws Exception {
         DefaultMQProducer activeProducer = ensureStarted();
         Message message = new Message(
                 properties.getTopic(),
@@ -71,7 +71,16 @@ public class OrderEventRocketMqProducer {
                 eventId,
                 payloadJson.getBytes(StandardCharsets.UTF_8)
         );
-        SendResult sendResult = activeProducer.send(message);
+        SendResult sendResult;
+        if (shardingKey != null && !shardingKey.isBlank()) {
+            sendResult = activeProducer.send(
+                    message,
+                    (mqs, msg, arg) -> mqs.get(Math.floorMod(arg.toString().hashCode(), mqs.size())),
+                    shardingKey
+            );
+        } else {
+            sendResult = activeProducer.send(message);
+        }
         if (sendResult == null || sendResult.getSendStatus() != SendStatus.SEND_OK) {
             throw new IllegalStateException("RocketMQ 发送状态未确认: "
                     + (sendResult == null ? "null" : sendResult.getSendStatus()));
@@ -91,7 +100,16 @@ public class OrderEventRocketMqProducer {
             mqProducer.setNamesrvAddr(properties.getNameServer());
             mqProducer.setSendMsgTimeout(properties.getSendMsgTimeoutMs());
             mqProducer.setRetryTimesWhenSendFailed(0);
-            mqProducer.start();
+            try {
+                mqProducer.start();
+            } catch (Exception ex) {
+                try {
+                    mqProducer.shutdown();
+                } catch (Exception shutdownEx) {
+                    log.debug("清理启动失败的 RocketMQ Producer 资源时发生异常", shutdownEx);
+                }
+                throw ex;
+            }
             this.producer = mqProducer;
             this.started = true;
             log.info("Order RocketMQ Producer 启动成功，nameServer={}，topic={}，group={}",

@@ -44,5 +44,6 @@ order:
     send-msg-timeout-ms: 3000
     poll-interval-ms: 2000
     batch-size: 50
+    max-batches-per-run: 20
     max-attempts: 10
     sending-timeout-seconds: 60

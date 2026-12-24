@@ -20,4 +20,5 @@ public class BookingRocketMqProperties {
     private String topic = "sports-venue-order-events";
     private int consumeThreadMin = 2;
     private int consumeThreadMax = 8;
+    private long reconnectIntervalMs = 10000L;
 }

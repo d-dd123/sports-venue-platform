@@ -7,6 +7,8 @@ import com.sportsvenue.order.outbox.constant.OutboxPublishStatus;
 import com.sportsvenue.order.outbox.entity.MessageOutboxEntity;
 import com.sportsvenue.order.outbox.mapper.MessageOutboxMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -22,10 +24,16 @@ import java.util.Map;
 public class OrderOutboxService {
 
     private final MessageOutboxMapper messageOutboxMapper;
+    private final OrderOutboxRelayService orderOutboxRelayService;
     private final ObjectMapper objectMapper;
 
-    public OrderOutboxService(MessageOutboxMapper messageOutboxMapper, ObjectMapper objectMapper) {
+    public OrderOutboxService(
+            MessageOutboxMapper messageOutboxMapper,
+            OrderOutboxRelayService orderOutboxRelayService,
+            ObjectMapper objectMapper
+    ) {
         this.messageOutboxMapper = messageOutboxMapper;
+        this.orderOutboxRelayService = orderOutboxRelayService;
         this.objectMapper = objectMapper;
     }
 
@@ -147,6 +155,20 @@ public class OrderOutboxService {
         entity.setLastError(null);
         entity.setCreatedAt(nowUtc);
         messageOutboxMapper.insert(entity);
+        triggerRelayAfterCommit(eventId);
+    }
+
+    private void triggerRelayAfterCommit(String eventId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    orderOutboxRelayService.requestAsyncPublish(eventId);
+                }
+            });
+            return;
+        }
+        orderOutboxRelayService.requestAsyncPublish(eventId);
     }
 
     private String serializePayload(Map<String, Object> payload) {

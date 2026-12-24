@@ -52,3 +52,4 @@ booking:
     topic: sports-venue-order-events
     consume-thread-min: 2
     consume-thread-max: 8
+    reconnect-interval-ms: 10000

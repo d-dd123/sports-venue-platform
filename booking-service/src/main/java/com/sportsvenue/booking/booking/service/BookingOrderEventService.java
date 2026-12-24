@@ -12,6 +12,9 @@ import com.sportsvenue.booking.booking.entity.BookingEntity;
 import com.sportsvenue.booking.booking.mapper.BookingCompensationTaskMapper;
 import com.sportsvenue.booking.booking.mapper.BookingIdempotencyMapper;
 import com.sportsvenue.booking.booking.mapper.BookingMapper;
+import com.sportsvenue.booking.booking.support.OrderServiceClient;
+import com.sportsvenue.booking.booking.support.OrderServiceClient.OrderLookupOutcome;
+import com.sportsvenue.booking.booking.support.OrderServiceClient.OrderStatusPayload;
 import com.sportsvenue.booking.config.BookingRocketMqProperties;
 import com.sportsvenue.booking.inbox.service.MessageInboxService;
 import com.sportsvenue.booking.occupancy.mapper.OccupancySlotMapper;
@@ -42,6 +45,7 @@ public class BookingOrderEventService {
     private static final String EVENT_ORDER_PAID = "OrderPaid";
     private static final String EVENT_ORDER_CLOSED = "OrderClosed";
     private static final String EVENT_ORDER_REFUNDED = "ORDER_REFUNDED";
+    private static final String ORDER_STATUS_REFUNDED = "REFUNDED";
     private static final String CLOSE_REASON_USER_CANCEL = "USER_CANCEL";
     private static final String CLOSE_REASON_TIMEOUT = "TIMEOUT";
     private static final long CONFIRM_HANDOFF_DELAY_SECONDS = 5L;
@@ -74,6 +78,7 @@ public class BookingOrderEventService {
     private final OccupancySlotMapper occupancySlotMapper;
     private final BookingIdempotencyMapper bookingIdempotencyMapper;
     private final BookingCompensationTaskMapper compensationTaskMapper;
+    private final OrderServiceClient orderServiceClient;
     private final BookingRocketMqProperties properties;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
@@ -85,6 +90,7 @@ public class BookingOrderEventService {
             OccupancySlotMapper occupancySlotMapper,
             BookingIdempotencyMapper bookingIdempotencyMapper,
             BookingCompensationTaskMapper compensationTaskMapper,
+            OrderServiceClient orderServiceClient,
             BookingRocketMqProperties properties,
             PlatformTransactionManager transactionManager,
             Clock applicationClock
@@ -95,6 +101,7 @@ public class BookingOrderEventService {
         this.occupancySlotMapper = occupancySlotMapper;
         this.bookingIdempotencyMapper = bookingIdempotencyMapper;
         this.compensationTaskMapper = compensationTaskMapper;
+        this.orderServiceClient = orderServiceClient;
         this.properties = properties;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.clock = applicationClock;
@@ -161,6 +168,9 @@ public class BookingOrderEventService {
             safeRecordRetry(consumerName, parsed, nowUtc, outcome.errorCode());
             return false;
         }
+        if (outcome.status() == OutcomeType.VERIFY_REFUNDED_CANCELLED) {
+            return verifyLateOrderPaidOnCancelledBooking(consumerName, parsed, nowUtc);
+        }
         safeRecordRetry(consumerName, parsed, nowUtc, outcome.errorCode());
         return false;
     }
@@ -176,6 +186,18 @@ public class BookingOrderEventService {
                 || BookingStatus.CANCEL_PENDING.equals(booking.getBookingStatus())) {
             messageInboxService.markDone(consumerName, event.eventId(), nowUtc);
             return EventOutcome.DONE;
+        }
+        if (BookingStatus.CANCELLED.equals(booking.getBookingStatus())) {
+            String refundedEventId = "ORDER_REFUNDED:" + event.orderId();
+            if (event.orderId().equals(booking.getOrderId())
+                    && messageInboxService.isDone(consumerName, refundedEventId)) {
+                log.info("收到迟到 OrderPaid 事件，预约已消费对应 ORDER_REFUNDED 进入 CANCELLED 终态，幂等标记 DONE 跳过：eventId={}，bookingId={}，orderId={}",
+                        event.eventId(), booking.getBookingId(), event.orderId());
+                messageInboxService.markDone(consumerName, event.eventId(), nowUtc);
+                return EventOutcome.DONE;
+            }
+            status.setRollbackOnly();
+            return EventOutcome.verifyRefundedCancelled();
         }
         if (CLOSED_BOOKING_STATUSES.contains(booking.getBookingStatus())) {
             log.error("收到 OrderPaid 事件但预约已处于关闭终态，回滚等待人工/补偿核查：eventId={}，bookingId={}，status={}",
@@ -325,6 +347,60 @@ public class BookingOrderEventService {
         log.info("消费 ORDER_REFUNDED 成功并释放全部时间片：eventId={}，bookingId={}，orderId={}",
                 event.eventId(), booking.getBookingId(), event.orderId());
         return EventOutcome.DONE;
+    }
+
+    /**
+     * 事务外核查已处于 CANCELLED 的预约是否对应已退款订单：
+     * 若订单权威状态为 REFUNDED 且 orderId 匹配，说明该 OrderPaid 为补偿/退款后的合法迟到事件，直接标记 DONE 避免进 DLQ。
+     */
+    private boolean verifyLateOrderPaidOnCancelledBooking(
+            String consumerName,
+            ParsedOrderEvent parsed,
+            LocalDateTime nowUtc
+    ) {
+        OrderLookupOutcome lookup = orderServiceClient.getOrderByBookingId(parsed.bookingId());
+        switch (lookup) {
+            case OrderLookupOutcome.Found found -> {
+                OrderStatusPayload order = found.order();
+                if (ORDER_STATUS_REFUNDED.equals(order.orderStatus())
+                        && parsed.orderId().toString().equals(order.orderId())) {
+                    try {
+                        transactionTemplate.executeWithoutResult(status -> {
+                            boolean alreadyDone = messageInboxService.claimInCurrentTransaction(
+                                    consumerName, parsed.eventId(), parsed.eventType(), nowUtc
+                            );
+                            if (!alreadyDone) {
+                                messageInboxService.markDone(consumerName, parsed.eventId(), nowUtc);
+                            }
+                        });
+                        log.info("收到迟到 OrderPaid 事件且核实订单已为 REFUNDED 终态，幂等标记 DONE 跳过：eventId={}，bookingId={}，orderId={}",
+                                parsed.eventId(), parsed.bookingId(), parsed.orderId());
+                        return true;
+                    } catch (DataAccessException ex) {
+                        log.warn("标记迟到 OrderPaid 事件 DONE 失败，将稍后重试：eventId={}，bookingId={}",
+                                parsed.eventId(), parsed.bookingId(), ex);
+                        safeRecordRetry(consumerName, parsed, nowUtc, ex.getClass().getSimpleName());
+                        return false;
+                    }
+                }
+                log.error("收到 OrderPaid 事件但预约已 CANCELLED 且订单状态不符，回滚等待核查：eventId={}，bookingId={}，eventOrderId={}，actualOrderId={}，orderStatus={}",
+                        parsed.eventId(), parsed.bookingId(), parsed.orderId(), order.orderId(), order.orderStatus());
+                safeRecordRetry(consumerName, parsed, nowUtc, "BOOKING_ALREADY_CLOSED_BEFORE_PAID");
+                return false;
+            }
+            case OrderLookupOutcome.NotFound ignored -> {
+                log.error("收到 OrderPaid 事件但预约已 CANCELLED 且未查到关联订单，等待核查：eventId={}，bookingId={}",
+                        parsed.eventId(), parsed.bookingId());
+                safeRecordRetry(consumerName, parsed, nowUtc, "ORDER_NOT_FOUND_FOR_PAID_EVENT");
+                return false;
+            }
+            case OrderLookupOutcome.Unavailable unavailable -> {
+                log.warn("核查迟到 OrderPaid 对应订单状态失败，将稍后重试：eventId={}，bookingId={}，errorCode={}",
+                        parsed.eventId(), parsed.bookingId(), unavailable.errorCode());
+                safeRecordRetry(consumerName, parsed, nowUtc, unavailable.errorCode());
+                return false;
+            }
+        }
     }
 
     private void handoffToConfirming(Long bookingId, Long orderId, LocalDateTime nowUtc) {
@@ -477,12 +553,15 @@ public class BookingOrderEventService {
     private enum OutcomeType {
         DONE,
         RETRY,
-        SLOT_COUNT_MISMATCH
+        SLOT_COUNT_MISMATCH,
+        VERIFY_REFUNDED_CANCELLED
     }
 
     private record EventOutcome(OutcomeType status, String errorCode) {
 
         private static final EventOutcome DONE = new EventOutcome(OutcomeType.DONE, null);
+        private static final EventOutcome VERIFY_REFUNDED_CANCELLED =
+                new EventOutcome(OutcomeType.VERIFY_REFUNDED_CANCELLED, "VERIFY_REFUNDED_CANCELLED");
 
         private static EventOutcome retry(String errorCode) {
             return new EventOutcome(OutcomeType.RETRY, errorCode);
@@ -490,6 +569,10 @@ public class BookingOrderEventService {
 
         private static EventOutcome slotCountMismatch() {
             return new EventOutcome(OutcomeType.SLOT_COUNT_MISMATCH, "OCCUPANCY_COUNT_MISMATCH");
+        }
+
+        private static EventOutcome verifyRefundedCancelled() {
+            return VERIFY_REFUNDED_CANCELLED;
         }
     }
 }

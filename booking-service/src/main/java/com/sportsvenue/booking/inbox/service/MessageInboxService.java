@@ -22,7 +22,7 @@ public class MessageInboxService {
     }
 
     /**
-     * 在当前事务内占领事件处理权。
+     * 在当前事务内占领事件处理权（采用 Insert-First 避免 InnoDB RR 下先查空隙加 Gap Lock 导致并发死锁）。
      *
      * @return true 表示本事件已处于 DONE 终态（可直接幂等跳过）；false 表示已占领为 PROCESSING 需继续处理
      */
@@ -32,14 +32,6 @@ public class MessageInboxService {
             String eventType,
             LocalDateTime nowUtc
     ) {
-        MessageInboxEntity existing = messageInboxMapper.findByKeyForUpdate(consumerName, eventId);
-        if (existing != null) {
-            if (InboxProcessStatus.DONE.equals(existing.getProcessStatus())) {
-                return true;
-            }
-            messageInboxMapper.markProcessing(consumerName, eventId);
-            return false;
-        }
         MessageInboxEntity entity = new MessageInboxEntity();
         entity.setConsumerName(consumerName);
         entity.setEventId(eventId);
@@ -48,8 +40,29 @@ public class MessageInboxService {
         entity.setReceivedAt(nowUtc);
         entity.setProcessedAt(null);
         entity.setLastError(null);
-        messageInboxMapper.insertProcessing(entity);
+
+        if (messageInboxMapper.insertIgnoreProcessing(entity) == 1) {
+            return false;
+        }
+
+        MessageInboxEntity existing = messageInboxMapper.findByKeyForUpdate(consumerName, eventId);
+        if (existing == null) {
+            messageInboxMapper.insertProcessing(entity);
+            return false;
+        }
+        if (InboxProcessStatus.DONE.equals(existing.getProcessStatus())) {
+            return true;
+        }
+        messageInboxMapper.markProcessing(consumerName, eventId);
         return false;
+    }
+
+    /**
+     * 检查指定事件是否已消费完成（只读主键查询，不加行锁）。
+     */
+    public boolean isDone(String consumerName, String eventId) {
+        String status = messageInboxMapper.findProcessStatus(consumerName, eventId);
+        return InboxProcessStatus.DONE.equals(status);
     }
 
     /**

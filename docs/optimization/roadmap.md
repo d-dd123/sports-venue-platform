@@ -125,7 +125,23 @@
 - **效果记录**：[i-08-order-no-and-authz-client.md](records/i-08-order-no-and-authz-client.md)
 
 ### I-09：Inbox 间隙锁死锁、Consumer 启动失败不重连、迟到 `OrderPaid` 进 DLQ 与 Outbox 缺陷
-- 待解决后填入。
+- **状态**：已解决（零表结构变更）
+- **1. Inbox 改用 Insert-First 消除 InnoDB Gap Lock 死锁**：
+  - `MessageInboxMapper` 新增 `insertIgnoreProcessing`（`INSERT IGNORE`）与只读点查 `findProcessStatus`；
+  - `MessageInboxService.claimInCurrentTransaction` 改为先 `INSERT IGNORE` 直接持行 X 锁（零 Gap Lock），仅在已存在（返回 `0`）时才 `findByKeyForUpdate`（命中已有行仅加 Record Lock）。
+  - **涉及文件**：[MessageInboxMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/inbox/mapper/MessageInboxMapper.java#L29-L50)、[MessageInboxService.java](../../booking-service/src/main/java/com/sportsvenue/booking/inbox/service/MessageInboxService.java#L29-L66)
+- **2. RocketMQ Consumer 升级 `SmartLifecycle` 并增加自动重连**：
+  - `OrderEventRocketMqConsumer` 改为实现 `SmartLifecycle`（`Ordered.LOWEST_PRECEDENCE - 100` 晚启先停），启动失败清理半初始化实例并拉起守护线程按 `booking.rocketmq.reconnect-interval-ms`（默认 `10000ms`）定时重连直至恢复。
+  - **涉及文件**：[OrderEventRocketMqConsumer.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/support/OrderEventRocketMqConsumer.java)、[BookingRocketMqProperties.java](../../booking-service/src/main/java/com/sportsvenue/booking/config/BookingRocketMqProperties.java)、[booking-service/application.yaml](../../booking-service/src/main/resources/application.yaml#L53-L55)
+- **3. 发送按订单分区路由，消费端优雅收敛已退款迟到 `OrderPaid`**：
+  - `OrderEventRocketMqProducer.send` 按 `aggregateId`（`orderId`）通过 `MessageQueueSelector` 路由至同一队列；
+  - `BookingOrderEventService.handleOrderPaidInTx` 遇 `CANCELLED` 先本地检查 `ORDER_REFUNDED:{orderId}` 是否已 `DONE`，否则回滚并在事务外反查 `orderServiceClient.getOrderByBookingId`，核实订单权威状态为 `REFUNDED` 后开启短事务标记 `DONE` 跳过，避免进 DLQ。
+  - **涉及文件**：[OrderEventRocketMqProducer.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/support/OrderEventRocketMqProducer.java#L66-L108)、[BookingOrderEventService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingOrderEventService.java#L180-L199)、[L347-L392](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingOrderEventService.java#L347-L392)
+- **4. Outbox 事务后异步唤醒、多批 drain、超时租约计数与 Fencing**：
+  - `MessageOutboxMapper.recoverStuckSending` 回收超时租约时先判 `attempt_count + 1 >= maxAttempts` 转 `DEAD`/`RETRY` 再递增 `attempt_count`；`markSent`/`markRetry`/`markDead` 增加 `AND next_attempt_at = #{expectedLeaseUntilUtc}` 租约 Fencing；
+  - `OrderOutboxRelayService` 改为最多 `order.rocketmq.max-batches-per-run`（默认 20 批）drain 循环并校验 Fencing 更新行数，新增有界异步投递线程池供 `OrderOutboxService` 在 `afterCommit` 毫秒级唤醒。
+  - **涉及文件**：[MessageOutboxMapper.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/mapper/MessageOutboxMapper.java#L45-L108)、[OrderOutboxRelayService.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/service/OrderOutboxRelayService.java)、[OrderOutboxService.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/service/OrderOutboxService.java#L140-L173)、[OrderRocketMqProperties.java](../../order-service/src/main/java/com/sportsvenue/order/config/OrderRocketMqProperties.java)、[order-service/application.yaml](../../order-service/src/main/resources/application.yaml#L45-L49)
+- **效果记录**：[i-09-mq-inbox-outbox.md](records/i-09-mq-inbox-outbox.md)
 
 ### I-10：定时任务默认单线程阻塞、`DEAD` 任务队头饥饿与多实例重复抢占
 - 待解决后填入。

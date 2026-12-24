@@ -26,6 +26,28 @@ public interface MessageInboxMapper extends BaseMapper<MessageInboxEntity> {
             @Param("eventId") String eventId
     );
 
+    @Select("""
+            SELECT process_status
+            FROM message_inbox
+            WHERE consumer_name = #{consumerName}
+              AND event_id = #{eventId}
+            """)
+    String findProcessStatus(
+            @Param("consumerName") String consumerName,
+            @Param("eventId") String eventId
+    );
+
+    @Insert("""
+            INSERT IGNORE INTO message_inbox (
+                consumer_name, event_id, event_type, process_status,
+                received_at, processed_at, last_error
+            ) VALUES (
+                #{consumerName}, #{eventId}, #{eventType}, #{processStatus},
+                #{receivedAt}, #{processedAt}, #{lastError}
+            )
+            """)
+    int insertIgnoreProcessing(MessageInboxEntity entity);
+
     @Insert("""
             INSERT INTO message_inbox (
                 consumer_name, event_id, event_type, process_status,

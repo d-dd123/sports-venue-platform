@@ -21,6 +21,7 @@ public class OrderRocketMqProperties {
     private int sendMsgTimeoutMs = 3000;
     private long pollIntervalMs = 2000L;
     private int batchSize = 50;
+    private int maxBatchesPerRun = 20;
     private int maxAttempts = 10;
     private long sendingTimeoutSeconds = 60L;
 }
