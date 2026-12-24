@@ -13,7 +13,7 @@
 | **I-02** | `booking-service` | 直接触发 | 已解决（见 [i-02](records/i-02-booking-order-consistency.md)） | `OrderServiceClient` 4xx/404 误判为确定性拒绝/不存在；建单与退款回调缺 CAS 影响行数校验；15 秒宽限期慢请求竞态 |
 | **I-03** | `booking`、`order-service` | 直接触发 | 已解决（见 [i-03](records/i-03-bigdecimal-dos.md)） | `BigDecimal` 先 `setScale(2)` 后校验上限，存在科学计数法 CPU/OOM DoS 漏洞 |
 | **I-04** | `common`、`order`、`booking-service` | 直接触发 | 已解决（见 [i-04](records/i-04-exception-handler.md)） | 全局异常处理器吞掉 `@PreAuthorize` 权限异常与标准 MVC 4xx 返回 HTTP 500，且 500 仅打异常类名缺排障日志 |
-| **I-05** | `gateway-service` | 直接触发 | 待处理 | 鉴权过滤器错误捕获覆盖下游转发链；`/internal/**` 封堵为死代码；缺少统一错误处理器与 `globalcors` |
+| **I-05** | `gateway-service` | 直接触发 | 已解决（见 [i-05](records/i-05-gateway-error-and-cors.md)） | 鉴权过滤器错误捕获覆盖下游转发链；`/internal/**` 封堵为死代码；缺少统一错误处理器与 `globalcors` |
 | **I-06** | `booking-service` | 直接触发 | 待处理 | 支付后二次取消补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在 `PROCESSING` 滞留 |
 | **I-07** | `user`、`venue-service` | 直接触发 | 待处理 | 最后管理员保护存在 InnoDB RR MVCC 竞态；治理申诉审批与直接恢复存在 AB-BA 死锁 |
 | **I-08** | `order`、`gateway-service` | 条件触发 | 待处理 | 订单冲突分支直出底层 SQL 异常；多实例单号取模存在同秒碰撞；网关授权反查将非业务 404/空体误判为 401 |
@@ -57,12 +57,12 @@
   2. （已解决）兜底 500 分支原仅输出 `exception.getClass().getSimpleName()`，未打印堆栈与请求路径，线上出现未预期 500 无法定位根因。
 
 ### I-05：网关错误边界覆盖下游转发链、`/internal/**` 封堵失效，缺统一错误处理器与 CORS
-- **位置**：[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L106-L125)、[InternalPathBlockFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/InternalPathBlockFilter.java#L15-L44)、[gateway-service/application.yaml](../../gateway-service/src/main/resources/application.yaml#L13-L29)
+- **位置**：[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L106-L176)、[InternalPathBlockFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/InternalPathBlockFilter.java)、[GatewayErrorWebExceptionHandler.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayErrorWebExceptionHandler.java)、[gateway-service/application.yaml](../../gateway-service/src/main/resources/application.yaml#L9-L48)
 - **现象**：
-  1. `GatewayAuthenticationFilter` 的 `.onErrorResume(...)` 包裹了含 `chain.filter(...)` 在内的整个响应式链，受保护接口遇到下游连接拒绝、断连或代理超时时均被误报为 `503 AUTH_STATE_UNAVAILABLE`（注：下游存活返回 HTTP 500 不会触发）。
-  2. `InternalPathBlockFilter` 实现 `GlobalFilter`（仅路由命中后触发），但路由表不含 `/internal/**`，实为死代码（虽未泄漏至下游，但落入 Spring Boot 默认 404 JSON，违背 `ApiResult` 契约）。
-  3. 网关无自定义 `ErrorWebExceptionHandler`，路由未命中或下游故障释放后均返回非 `ApiResult` 默认错误体。
-  4. 网关无 `globalcors`，而过滤器将 `OPTIONS` 放行至下游被安全链拒返 401（当前同源/Vite 代理模式不触发，独立域前端部署时 100% 触发）。
+  1. （已解决）`GatewayAuthenticationFilter` 的 `.onErrorResume(...)` 原包裹了含 `chain.filter(...)` 在内的整个响应式链，受保护接口遇到下游连接拒绝、断连或代理超时时均被误报为 `503 AUTH_STATE_UNAVAILABLE`。
+  2. （已解决）`InternalPathBlockFilter` 原实现 `GlobalFilter`（仅路由命中后触发），因路由表不含 `/internal/**` 而沦为死代码，外部请求落入 Spring Boot 默认 404 JSON。
+  3. （已解决）网关原无自定义 `ErrorWebExceptionHandler`，路由未命中或下游连接故障均返回非 `ApiResult` 默认错误体。
+  4. （已解决）网关原无 `globalcors`，独立域前端触发跨域 `OPTIONS` 预检会被拒绝无法完成预检。
 
 ### I-06：支付后二次取消补偿键冲突丢失 & `booking_idempotency` 滞留 `PROCESSING`
 - **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L607-L643)、[L973-L1038](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L973-L1038)、[CompensationTaskType.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/constant/CompensationTaskType.java#L20-L22)、[BookingIdempotencyMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/mapper/BookingIdempotencyMapper.java#L45-L59)

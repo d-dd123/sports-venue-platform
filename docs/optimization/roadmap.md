@@ -70,7 +70,20 @@
 - **效果记录**：[i-04-exception-handler.md](records/i-04-exception-handler.md)
 
 ### I-05：网关错误边界覆盖下游转发链、`/internal/**` 封堵失效，缺统一错误处理器与 CORS
-- 待解决后填入。
+- **状态**：已解决
+- **1. 收缩 `GatewayAuthenticationFilter` 的 `.onErrorResume(...)` 作用域**：
+  - 将会话与权威授权校验提取为 `resolveAuthorization(parsed)`，`.onErrorResume` 仅捕获该校验链异常并返回 `503 AUTH_STATE_UNAVAILABLE`；下游转发 `forwardAuthorized -> chain.filter(...)` 移至外层 `.flatMap(...)`，下游故障不再误报为认证服务不可用。
+  - **涉及文件**：[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L106-L176)
+- **2. 将 `/internal/**` 封堵升级为 WebFlux `WebFilter`**：
+  - `InternalPathBlockFilter` 从 `GlobalFilter` 改为 `WebFilter, Ordered`（`Ordered.HIGHEST_PRECEDENCE`），在路由匹配前直接拦截 `/internal` 与 `/internal/**`，返回 `403 FORBIDDEN` `ApiResult`。
+  - **涉及文件**：[InternalPathBlockFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/InternalPathBlockFilter.java)
+- **3. 新增网关统一 `ErrorWebExceptionHandler`**：
+  - 新增 `GatewayErrorWebExceptionHandler`（`@Order(-2)` 优先于默认 `-1`），将路由未命中（404）、下游连接异常（502）、超时（504）、服务不可用（503）及未预期异常（500）统一输出为 `ApiResult` JSON。
+  - **涉及文件**：[GatewayErrorWebExceptionHandler.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayErrorWebExceptionHandler.java)
+- **4. 配置网关 `globalcors`**：
+  - 在 `spring.cloud.gateway.server.webflux.globalcors` 下为 `/api/**` 启用白名单跨域配置（默认允许 `http://localhost:*` 与 `http://127.0.0.1:*`），使预检 `OPTIONS` 在网关层直接闭环响应。
+  - **涉及文件**：[gateway-service/application.yaml](../../gateway-service/src/main/resources/application.yaml#L9-L29)
+- **效果记录**：[i-05-gateway-error-and-cors.md](records/i-05-gateway-error-and-cors.md)
 
 ### I-06：支付后二次取消补偿键冲突丢失 & `booking_idempotency` 滞留 `PROCESSING`
 - 待解决后填入。

@@ -103,46 +103,60 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
             );
         }
 
-        return sessionChecker.sessionExists(parsed.sessionId())
-                .flatMap(exists -> {
-                    if (!Boolean.TRUE.equals(exists)) {
-                        return writeStaleSession(exchange);
-                    }
-                    return userAuthorizationClient.fetchAuthorization(parsed.userId())
-                            .map(Optional::of)
-                            .defaultIfEmpty(Optional.empty())
-                            .flatMap(optionalAuthz -> forwardIfAuthorized(exchange, chain, request, parsed, optionalAuthz));
-                })
+        return resolveAuthorization(parsed)
                 .onErrorResume(exception -> {
                     log.error("网关校验会话或权威授权状态失败，sessionId={}，错误类型={}",
                             parsed.sessionId(), exception.getClass().getSimpleName());
-                    return errorResponseWriter.write(
+                    return Mono.just(AuthCheckResult.unavailable());
+                })
+                .flatMap(result -> switch (result.status()) {
+                    case UNAVAILABLE -> errorResponseWriter.write(
                             exchange,
                             HttpStatus.SERVICE_UNAVAILABLE,
                             "AUTH_STATE_UNAVAILABLE",
                             "认证服务暂时不可用，请稍后重试"
                     );
+                    case STALE -> writeStaleSession(exchange);
+                    case AUTHORIZED -> forwardAuthorized(exchange, chain, request, parsed, result.snapshot());
                 });
     }
 
-    private Mono<Void> forwardIfAuthorized(
-            ServerWebExchange exchange,
-            GatewayFilterChain chain,
-            ServerHttpRequest request,
+    private Mono<AuthCheckResult> resolveAuthorization(ParsedAccessToken parsed) {
+        return sessionChecker.sessionExists(parsed.sessionId())
+                .flatMap(exists -> {
+                    if (!Boolean.TRUE.equals(exists)) {
+                        return Mono.just(AuthCheckResult.stale());
+                    }
+                    return userAuthorizationClient.fetchAuthorization(parsed.userId())
+                            .map(Optional::of)
+                            .defaultIfEmpty(Optional.empty())
+                            .map(optionalAuthz -> evaluateAuthorization(parsed, optionalAuthz));
+                });
+    }
+
+    private AuthCheckResult evaluateAuthorization(
             ParsedAccessToken parsed,
             Optional<UserAuthorizationSnapshot> optionalAuthz
     ) {
         if (optionalAuthz.isEmpty()) {
-            return writeStaleSession(exchange);
+            return AuthCheckResult.stale();
         }
-
         UserAuthorizationSnapshot authz = optionalAuthz.get();
         if (!ACTIVE_STATUS.equals(authz.accountStatus())
                 || !Objects.equals(authz.tokenVersion(), parsed.tokenVersion())
                 || authz.roles().isEmpty()) {
-            return writeStaleSession(exchange);
+            return AuthCheckResult.stale();
         }
+        return AuthCheckResult.authorized(authz);
+    }
 
+    private Mono<Void> forwardAuthorized(
+            ServerWebExchange exchange,
+            GatewayFilterChain chain,
+            ServerHttpRequest request,
+            ParsedAccessToken parsed,
+            UserAuthorizationSnapshot authz
+    ) {
         ServerHttpRequest mutated = request.mutate()
                 .headers(headers -> {
                     GatewayAuthHeaders.ALL_TRUSTED_HEADERS.forEach(headers::remove);
@@ -206,5 +220,29 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
             }
         }
         return false;
+    }
+
+    private enum AuthCheckStatus {
+        AUTHORIZED,
+        STALE,
+        UNAVAILABLE
+    }
+
+    private record AuthCheckResult(AuthCheckStatus status, UserAuthorizationSnapshot snapshot) {
+
+        private static final AuthCheckResult STALE_RESULT = new AuthCheckResult(AuthCheckStatus.STALE, null);
+        private static final AuthCheckResult UNAVAILABLE_RESULT = new AuthCheckResult(AuthCheckStatus.UNAVAILABLE, null);
+
+        private static AuthCheckResult authorized(UserAuthorizationSnapshot snapshot) {
+            return new AuthCheckResult(AuthCheckStatus.AUTHORIZED, snapshot);
+        }
+
+        private static AuthCheckResult stale() {
+            return STALE_RESULT;
+        }
+
+        private static AuthCheckResult unavailable() {
+            return UNAVAILABLE_RESULT;
+        }
     }
 }

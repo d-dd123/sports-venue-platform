@@ -10,6 +10,23 @@ spring:
     gateway:
       server:
         webflux:
+          globalcors:
+            add-to-simple-url-handler-mapping: true
+            cors-configurations:
+              '[/api/**]':
+                allowed-origin-patterns:
+                  - http://localhost:*
+                  - http://127.0.0.1:*
+                allowed-methods:
+                  - GET
+                  - POST
+                  - PUT
+                  - PATCH
+                  - DELETE
+                  - OPTIONS
+                allowed-headers:
+                  - "*"
+                max-age: 3600
           routes:
             - id: user-service
               uri: http://localhost:8081

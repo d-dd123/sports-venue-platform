@@ -12,3 +12,4 @@
 | **I-02** | 建单/退款回调状态机、4xx 分类与宽限期治理 | 已解决 | 收紧 `OrderServiceClient` 4xx/404 业务码判定；建单与退款回调补齐 CAS 影响行数校验与先改状态再删占片；建单/退款宽限期解耦并提升至 `60s`（保底 `>=30s`） | [i-02-booking-order-consistency.md](records/i-02-booking-order-consistency.md) |
 | **I-03** | `BigDecimal` 科学计数法 CPU/OOM DoS 修复 | 已解决 | 金额范围校验前置到 `setScale` 之前并补齐 4 个 DTO 的 `@DecimalMax`；`1e500000` 拒绝耗时从 `165ms`（166万位大整数）降至 `71μs` 零分配 | [i-03-bigdecimal-dos.md](records/i-03-bigdecimal-dos.md) |
 | **I-04** | 全局异常处理器补齐 403/4xx 与 500 排障日志 | 已解决 | 新增高优先级 `SecurityApiExceptionHandler` 拦截 `@PreAuthorize` 返 403；补齐 5 类 MVC 4xx（400/404/405/415）；500 补打请求路径与堆栈 | [i-04-exception-handler.md](records/i-04-exception-handler.md) |
+| **I-05** | 网关错误边界、`/internal/**` 封堵、统一错误体与 CORS | 已解决 | 收缩 `onErrorResume` 不再吞下游故障；`/internal/**` 改 `WebFilter` 实测返 403；新增 `ErrorWebExceptionHandler` 统一 `ApiResult`；启用 `globalcors` 实测放行本机预检 | [i-05-gateway-error-and-cors.md](records/i-05-gateway-error-and-cors.md) |
