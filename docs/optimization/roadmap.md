@@ -100,7 +100,16 @@
 - **效果记录**：[i-06-booking-compensation-idempotency.md](records/i-06-booking-compensation-idempotency.md)
 
 ### I-07：最后管理员保护 MVCC 竞态 & 治理申诉 AB-BA 死锁
-- 待解决后填入。
+- **状态**：已解决
+- **1. 消除最后管理员保护 InnoDB RR MVCC 竞态**：
+  - `AdminUserService.updateUserStatus`（停用分支）与 `setPlatformAdminRole` 将 `roleService.lockActiveRole(PLATFORM_ADMIN)` 提前到事务内首条 SQL（早于 `loadRequiredAccount` 等普通 `SELECT`），避免提前固定旧 ReadView；
+  - `UserRoleMapper.countOtherActiveAccountUsersWithActiveRole` 追加 `FOR SHARE` 强制当前读。
+  - **涉及文件**：[AdminUserService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L113-L133)、[L227-L237](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L227-L237)、[UserRoleMapper.java](../../user-service/src/main/java/com/sportsvenue/user/role/mapper/UserRoleMapper.java#L64-L82)
+- **2. 统一治理申诉审批与直接恢复的加锁顺序**：
+  - `MerchantMapper` 与 `VenueMapper` 新增 `selectByIdForUpdate`，`MerchantService.updateMerchantStatus` 与 `VenueService.restoreVenue` 改用 `selectByIdForUpdate` 当前读；
+  - `GovernanceAppealService.reviewAppeal` 审批通过时改为先锁 `merchant`/`venue`，再锁 `governance_appeal` 并二次校验 `PENDING`，与直接恢复路径统一为严格 `merchant/venue -> governance_appeal` 锁顺序。
+  - **涉及文件**：[MerchantMapper.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/mapper/MerchantMapper.java#L10-L18)、[VenueMapper.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/mapper/VenueMapper.java#L13-L22)、[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L298)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L416)、[GovernanceAppealService.java](../../venue-service/src/main/java/com/sportsvenue/venue/appeal/service/GovernanceAppealService.java#L301-L355)
+- **效果记录**：[i-07-admin-mvcc-and-appeal-deadlock.md](records/i-07-admin-mvcc-and-appeal-deadlock.md)
 
 ### I-08：订单冲突分支泄露 SQL 异常、多实例单号取模碰撞与网关授权反查误判
 - 待解决后填入。

@@ -15,7 +15,7 @@
 | **I-04** | `common`、`order`、`booking-service` | 直接触发 | 已解决（见 [i-04](records/i-04-exception-handler.md)） | 全局异常处理器吞掉 `@PreAuthorize` 权限异常与标准 MVC 4xx 返回 HTTP 500，且 500 仅打异常类名缺排障日志 |
 | **I-05** | `gateway-service` | 直接触发 | 已解决（见 [i-05](records/i-05-gateway-error-and-cors.md)） | 鉴权过滤器错误捕获覆盖下游转发链；`/internal/**` 封堵为死代码；缺少统一错误处理器与 `globalcors` |
 | **I-06** | `booking-service` | 直接触发 | 已解决（见 [i-06](records/i-06-booking-compensation-idempotency.md)） | 支付后二次取消补偿去重键冲突导致补偿丢失；`booking_idempotency` 存在 `PROCESSING` 滞留 |
-| **I-07** | `user`、`venue-service` | 直接触发 | 待处理 | 最后管理员保护存在 InnoDB RR MVCC 竞态；治理申诉审批与直接恢复存在 AB-BA 死锁 |
+| **I-07** | `user`、`venue-service` | 直接触发 | 已解决（见 [i-07](records/i-07-admin-mvcc-and-appeal-deadlock.md)） | 最后管理员保护存在 InnoDB RR MVCC 竞态；治理申诉审批与直接恢复存在 AB-BA 死锁 |
 | **I-08** | `order`、`gateway-service` | 条件触发 | 待处理 | 订单冲突分支直出底层 SQL 异常；多实例单号取模存在同秒碰撞；网关授权反查将非业务 404/空体误判为 401 |
 | **I-09** | `order`、`booking-service` | 直接触发 | 待处理 | Inbox 先查后插触发间隙锁死锁；RocketMQ Consumer 启动失败永不重连；迟到 `OrderPaid` 进 DLQ；Outbox 轮询慢与租约缺陷 |
 | **I-10** | `order`、`booking-service` | 直接触发 | 待处理 | 定时任务共用默认单线程池互饿；`reconcileStaleBookings` 存在 20 条 `DEAD` 队头阻塞；多实例缺防重 |
@@ -72,10 +72,10 @@
   3. （已解决）`booking_idempotency.result_code` 列宽 `VARCHAR(48)`，写点已统一按 48 截断。
 
 ### I-07：最后管理员保护 MVCC 竞态 & 治理申诉 AB-BA 死锁
-- **位置**：[AdminUserService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L114-L127)、[L228-L247](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L228-L247)、[UserRoleMapper.java](../../user-service/src/main/java/com/sportsvenue/user/role/mapper/UserRoleMapper.java#L67-L77)、[GovernanceAppealService.java](../../venue-service/src/main/java/com/sportsvenue/venue/appeal/service/GovernanceAppealService.java#L302-L331)、[L358-L379](../../venue-service/src/main/java/com/sportsvenue/venue/appeal/service/GovernanceAppealService.java#L358-L379)、[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L314-L332)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L421-L430)
+- **位置**：[AdminUserService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L113-L133)、[L227-L237](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L227-L237)、[UserRoleMapper.java](../../user-service/src/main/java/com/sportsvenue/user/role/mapper/UserRoleMapper.java#L64-L82)、[GovernanceAppealService.java](../../venue-service/src/main/java/com/sportsvenue/venue/appeal/service/GovernanceAppealService.java#L301-L355)、[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L298)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L416)
 - **现象**：
-  1. `updateUserStatus` 与 `setPlatformAdminRole` 在 InnoDB `REPEATABLE READ` 下均先执行普通 `SELECT` 固定事务 ReadView，再执行 `lockActiveRole`，随后的管理员人数统计仍是无锁快照读，双管理员并发互停或互撤权限可绕过保护将活跃管理员清零。
-  2. `reviewAppeal` 审批通过时锁顺序为 `governance_appeal -> merchant/venue`，而管理员直接恢复通过同步同事务 `@EventListener` 触发 `closePendingAppeals`，锁顺序相反（`merchant/venue -> governance_appeal`），并发操作同一目标必然触发 InnoDB AB-BA 死锁（Error 1213）。
+  1. （已解决）`updateUserStatus` 与 `setPlatformAdminRole` 原在 InnoDB `REPEATABLE READ` 下先执行普通 `SELECT` 固定 ReadView，再 `lockActiveRole`，且计数为无锁快照读，双管理员并发互停或互撤权限可将活跃管理员清零。
+  2. （已解决）`reviewAppeal` 原按 `governance_appeal -> merchant/venue` 加锁，而直接恢复经同步同事务 `@EventListener` 按相反顺序加锁，并发操作同一目标会触发 AB-BA 死锁（Error 1213）。
 
 ### I-08：订单冲突分支泄露 SQL 异常、多实例单号取模碰撞与网关授权反查误判
 - **位置**：[OrderService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L336)、[L684](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L684)、[L894](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L894)、[L1036](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1036)、[L1315-L1318](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderService.java#L1315-L1318)、[RefundRecordService.java](../../order-service/src/main/java/com/sportsvenue/order/refund/service/RefundRecordService.java#L98-L101)、[UserAuthorizationClient.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/support/UserAuthorizationClient.java#L39-L55)

@@ -11,6 +11,16 @@ import org.apache.ibatis.annotations.Select;
 public interface VenueMapper extends BaseMapper<VenueEntity> {
 
     @Select("""
+            SELECT venue_id, merchant_id, venue_name, description, contact_phone,
+                   province, city, district, address, zone_id,
+                   review_status, venue_status, status_reason, created_at, updated_at, version
+            FROM venue
+            WHERE venue_id = #{venueId}
+            FOR UPDATE
+            """)
+    VenueEntity selectByIdForUpdate(@Param("venueId") Long venueId);
+
+    @Select("""
             <script>
             SELECT v.venue_id, v.merchant_id, v.venue_name, v.description, v.contact_phone,
                    v.province, v.city, v.district, v.address, v.zone_id,

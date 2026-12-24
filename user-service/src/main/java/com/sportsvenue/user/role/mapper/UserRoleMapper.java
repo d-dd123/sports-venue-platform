@@ -62,7 +62,7 @@ public interface UserRoleMapper extends BaseMapper<UserRoleEntity> {
     long countActiveUsersByRoleCode(@Param("roleCode") String roleCode);
 
     /**
-     * 统计除目标用户外，仍拥有指定生效角色且账号处于 ACTIVE 状态的用户数量（用于最后管理员保护校验）。
+     * 统计除目标用户外，仍拥有指定生效角色且账号处于 ACTIVE 状态的用户数量（使用 FOR SHARE 当前读，配合角色行锁防止最后管理员保护 MVCC 竞态）。
      */
     @Select("""
             SELECT COUNT(1)
@@ -74,6 +74,7 @@ public interface UserRoleMapper extends BaseMapper<UserRoleEntity> {
               AND r.role_status = 'ACTIVE'
               AND ua.account_status = 'ACTIVE'
               AND ua.user_id <> #{excludeUserId}
+            FOR SHARE
             """)
     long countOtherActiveAccountUsersWithActiveRole(
             @Param("roleCode") String roleCode,

@@ -110,20 +110,25 @@ public class AdminUserService {
         String targetStatus = normalizeRequiredStatus(request.accountStatus());
         String reason = normalizeRequiredReason(request.reason());
 
+        if (AccountStatus.DISABLED.equals(targetStatus) && Objects.equals(operator.userId(), targetUserId)) {
+            throw new AdminUserConflictException("不能停用当前登录的管理员账号");
+        }
+
         try {
+            if (AccountStatus.DISABLED.equals(targetStatus)) {
+                // 必须在事务内任何普通 SELECT 之前先锁 PLATFORM_ADMIN 角色行，
+                // 避免 InnoDB RR 提前固定 ReadView 导致双管理员并发互停绕过最后管理员保护。
+                roleService.lockActiveRole(RoleCode.PLATFORM_ADMIN);
+            }
+
             UserAccountEntity target = loadRequiredAccount(targetUserId);
             List<String> roles = userRoleMapper.findActiveRoleCodesByUserId(targetUserId);
 
-            if (AccountStatus.DISABLED.equals(targetStatus)) {
-                if (Objects.equals(operator.userId(), targetUserId)) {
-                    throw new AdminUserConflictException("不能停用当前登录的管理员账号");
-                }
-                roleService.lockActiveRole(RoleCode.PLATFORM_ADMIN);
-                if (roles.contains(RoleCode.PLATFORM_ADMIN)
-                        && userRoleMapper.countOtherActiveAccountUsersWithActiveRole(
-                        RoleCode.PLATFORM_ADMIN, targetUserId) == 0) {
-                    throw new AdminUserConflictException("系统必须至少保留一名有效的平台管理员");
-                }
+            if (AccountStatus.DISABLED.equals(targetStatus)
+                    && roles.contains(RoleCode.PLATFORM_ADMIN)
+                    && userRoleMapper.countOtherActiveAccountUsersWithActiveRole(
+                    RoleCode.PLATFORM_ADMIN, targetUserId) == 0) {
+                throw new AdminUserConflictException("系统必须至少保留一名有效的平台管理员");
             }
 
             if (Objects.equals(target.getAccountStatus(), targetStatus)) {
@@ -225,12 +230,13 @@ public class AdminUserService {
         }
 
         try {
+            // 先锁 PLATFORM_ADMIN 角色行，再读取账号与角色状态，确保在 InnoDB RR 下读取已提交最新视图。
+            roleService.lockActiveRole(RoleCode.PLATFORM_ADMIN);
+
             UserAccountEntity target = loadRequiredAccount(targetUserId);
             if (!AccountStatus.ACTIVE.equals(target.getAccountStatus())) {
                 throw new AdminUserConflictException("仅支持管理处于启用状态的账号");
             }
-
-            roleService.lockActiveRole(RoleCode.PLATFORM_ADMIN);
 
             final boolean changed;
             final String action;

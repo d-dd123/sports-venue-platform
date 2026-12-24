@@ -299,6 +299,26 @@ public class GovernanceAppealService {
         String reason = request.reason().trim();
 
         try {
+            boolean approve = AppealReviewDecision.APPROVE.equals(decision);
+            MerchantEntity lockedMerchant = null;
+            VenueEntity lockedVenue = null;
+
+            if (approve) {
+                // 统一加锁顺序为 merchant/venue -> governance_appeal，与管理员直接恢复路径保持一致，消除 AB-BA 死锁。
+                GovernanceAppealEntity snapshot = appealMapper.selectById(appealId);
+                if (snapshot == null) {
+                    throw new AppealNotFoundException("申诉记录不存在");
+                }
+                if (!AppealStatus.PENDING.equals(snapshot.getAppealStatus())) {
+                    throw new AppealStateConflictException("该申诉已被处理或自动关闭，请勿重复审核");
+                }
+                if (AppealTargetType.MERCHANT.equals(snapshot.getTargetType())) {
+                    lockedMerchant = merchantMapper.selectByIdForUpdate(snapshot.getMerchantId());
+                } else {
+                    lockedVenue = venueMapper.selectByIdForUpdate(snapshot.getVenueId());
+                }
+            }
+
             GovernanceAppealEntity existing = appealMapper.selectByIdForUpdate(appealId);
             if (existing == null) {
                 throw new AppealNotFoundException("申诉记录不存在");
@@ -307,7 +327,6 @@ public class GovernanceAppealService {
                 throw new AppealStateConflictException("该申诉已被处理或自动关闭，请勿重复审核");
             }
 
-            boolean approve = AppealReviewDecision.APPROVE.equals(decision);
             String targetAppealStatus = approve ? AppealStatus.APPROVED : AppealStatus.REJECTED;
             long beforeVersion = existing.getVersion() == null ? 0L : existing.getVersion();
             long afterVersion = beforeVersion + 1;
@@ -327,7 +346,7 @@ public class GovernanceAppealService {
             }
 
             if (approve) {
-                restoreTargetOnApproval(admin, existing, reason);
+                restoreTargetOnApproval(admin, existing, reason, lockedMerchant, lockedVenue);
             }
 
             auditService.recordSuccess(
@@ -381,11 +400,15 @@ public class GovernanceAppealService {
     private void restoreTargetOnApproval(
             AuthenticatedUser admin,
             GovernanceAppealEntity appeal,
-            String reviewReason
+            String reviewReason,
+            MerchantEntity lockedMerchant,
+            VenueEntity lockedVenue
     ) {
         String restoreReason = truncate("申诉通过自动恢复：" + reviewReason, 512);
         if (AppealTargetType.MERCHANT.equals(appeal.getTargetType())) {
-            MerchantEntity merchant = merchantMapper.selectById(appeal.getMerchantId());
+            MerchantEntity merchant = lockedMerchant != null
+                    ? lockedMerchant
+                    : merchantMapper.selectByIdForUpdate(appeal.getMerchantId());
             if (merchant == null) {
                 throw new AppealNotFoundException("关联商家主体不存在");
             }
@@ -405,7 +428,9 @@ public class GovernanceAppealService {
         if (merchant == null || !MerchantStatus.ACTIVE.equals(merchant.getMerchantStatus())) {
             throw new AppealStateConflictException("所属商家主体当前非启用状态，请先恢复商家主体后再通过场馆申诉");
         }
-        VenueEntity venue = venueMapper.selectById(appeal.getVenueId());
+        VenueEntity venue = lockedVenue != null
+                ? lockedVenue
+                : venueMapper.selectByIdForUpdate(appeal.getVenueId());
         if (venue == null) {
             throw new AppealNotFoundException("关联场馆不存在");
         }

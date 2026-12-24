@@ -413,7 +413,10 @@ public class VenueService {
         String reason = request.reason().trim();
 
         try {
-            VenueEntity existing = loadRequiredVenueEntity(venueId);
+            VenueEntity existing = venueMapper.selectByIdForUpdate(venueId);
+            if (existing == null) {
+                throw new VenueNotFoundException("场馆不存在");
+            }
             if (!VenueStatus.FORCED_OFFLINE.equals(existing.getVenueStatus())) {
                 throw new VenueStateConflictException("仅处于平台强制下架状态的场馆可执行恢复操作");
             }

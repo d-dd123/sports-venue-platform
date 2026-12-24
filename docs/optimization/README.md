@@ -14,3 +14,4 @@
 | **I-04** | 全局异常处理器补齐 403/4xx 与 500 排障日志 | 已解决 | 新增高优先级 `SecurityApiExceptionHandler` 拦截 `@PreAuthorize` 返 403；补齐 5 类 MVC 4xx（400/404/405/415）；500 补打请求路径与堆栈 | [i-04-exception-handler.md](records/i-04-exception-handler.md) |
 | **I-05** | 网关错误边界、`/internal/**` 封堵、统一错误体与 CORS | 已解决 | 收缩 `onErrorResume` 不再吞下游故障；`/internal/**` 改 `WebFilter` 实测返 403；新增 `ErrorWebExceptionHandler` 统一 `ApiResult`；启用 `globalcors` 实测放行本机预检 | [i-05-gateway-error-and-cors.md](records/i-05-gateway-error-and-cors.md) |
 | **I-06** | 二次取消补偿去重键与幂等状态滞留修复 | 已解决 | 取消补偿去重键引入 `:v{booking.version}` 防二次取消丢失；幂等收敛覆盖 `PROCESSING` 且禁回退终态；统一 `result_code` 48 字符截断 | [i-06-booking-compensation-idempotency.md](records/i-06-booking-compensation-idempotency.md) |
+| **I-07** | 最后管理员 MVCC 竞态与治理申诉 AB-BA 死锁修复 | 已解决 | 管理员停用/撤权前置 `role` 行锁 + `FOR SHARE` 当前读杜绝管理员清零；申诉审批统一先锁 `merchant/venue` 再锁 `governance_appeal` 消除 AB-BA 死锁 | [i-07-admin-mvcc-and-appeal-deadlock.md](records/i-07-admin-mvcc-and-appeal-deadlock.md) |

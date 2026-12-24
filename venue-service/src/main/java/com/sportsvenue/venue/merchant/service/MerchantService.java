@@ -295,7 +295,7 @@ public class MerchantService {
         String reason = request.reason().trim();
 
         try {
-            MerchantEntity entity = merchantMapper.selectById(merchantId);
+            MerchantEntity entity = merchantMapper.selectByIdForUpdate(merchantId);
             if (entity == null) {
                 throw new MerchantNotFoundException("商家主体不存在");
             }
