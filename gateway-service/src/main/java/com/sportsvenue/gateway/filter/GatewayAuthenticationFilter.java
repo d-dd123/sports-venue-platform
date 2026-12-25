@@ -2,6 +2,7 @@ package com.sportsvenue.gateway.filter;
 
 import com.sportsvenue.common.auth.constant.GatewayAuthHeaders;
 import com.sportsvenue.common.auth.verifier.GatewayAuthProperties;
+import com.sportsvenue.gateway.security.authz.ReactiveAuthorizationCache;
 import com.sportsvenue.gateway.security.authz.UserAuthorizationClient;
 import com.sportsvenue.gateway.security.authz.UserAuthorizationSnapshot;
 import com.sportsvenue.gateway.security.jwt.InvalidAccessTokenException;
@@ -53,6 +54,7 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
 
     private final JwtAccessTokenVerifier jwtAccessTokenVerifier;
     private final ReactiveSessionChecker sessionChecker;
+    private final ReactiveAuthorizationCache authorizationCache;
     private final UserAuthorizationClient userAuthorizationClient;
     private final GatewayAuthProperties gatewayAuthProperties;
     private final GatewayErrorResponseWriter errorResponseWriter;
@@ -60,12 +62,14 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
     public GatewayAuthenticationFilter(
             JwtAccessTokenVerifier jwtAccessTokenVerifier,
             ReactiveSessionChecker sessionChecker,
+            ReactiveAuthorizationCache authorizationCache,
             UserAuthorizationClient userAuthorizationClient,
             GatewayAuthProperties gatewayAuthProperties,
             GatewayErrorResponseWriter errorResponseWriter
     ) {
         this.jwtAccessTokenVerifier = jwtAccessTokenVerifier;
         this.sessionChecker = sessionChecker;
+        this.authorizationCache = authorizationCache;
         this.userAuthorizationClient = userAuthorizationClient;
         this.gatewayAuthProperties = gatewayAuthProperties;
         this.errorResponseWriter = errorResponseWriter;
@@ -122,16 +126,34 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
     }
 
     private Mono<AuthCheckResult> resolveAuthorization(ParsedAccessToken parsed) {
-        return sessionChecker.sessionExists(parsed.sessionId())
-                .flatMap(exists -> {
+        return Mono.zip(
+                        sessionChecker.sessionExists(parsed.sessionId()),
+                        authorizationCache.findCached(parsed.userId())
+                )
+                .flatMap(tuple -> {
+                    Boolean exists = tuple.getT1();
+                    Optional<UserAuthorizationSnapshot> cached = tuple.getT2();
                     if (!Boolean.TRUE.equals(exists)) {
                         return Mono.just(AuthCheckResult.stale());
+                    }
+                    if (cached.isPresent() && !isTokenNewerThanCached(parsed, cached.get())) {
+                        return Mono.just(evaluateAuthorization(parsed, cached));
                     }
                     return userAuthorizationClient.fetchAuthorization(parsed.userId())
                             .map(Optional::of)
                             .defaultIfEmpty(Optional.empty())
                             .map(optionalAuthz -> evaluateAuthorization(parsed, optionalAuthz));
                 });
+    }
+
+    /**
+     * 若访问令牌携带的 tokenVersion 大于缓存快照版本（说明已发生版本递增且缓存偶发滞后），
+     * 穿透回源 user-service 刷新缓存，避免误拒合法新会话。
+     */
+    private boolean isTokenNewerThanCached(ParsedAccessToken parsed, UserAuthorizationSnapshot cached) {
+        return parsed.tokenVersion() != null
+                && cached.tokenVersion() != null
+                && parsed.tokenVersion() > cached.tokenVersion();
     }
 
     private AuthCheckResult evaluateAuthorization(

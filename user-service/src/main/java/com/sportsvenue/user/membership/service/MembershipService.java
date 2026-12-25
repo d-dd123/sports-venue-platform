@@ -15,6 +15,7 @@ import com.sportsvenue.user.membership.exception.MerchantMembershipNotFoundExcep
 import com.sportsvenue.user.membership.mapper.MerchantMembershipMapper;
 import com.sportsvenue.user.role.constant.RoleCode;
 import com.sportsvenue.user.role.service.RoleService;
+import com.sportsvenue.user.security.authz.AuthorizationSnapshotCacheService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -36,15 +37,18 @@ public class MembershipService {
     private final MerchantMembershipMapper membershipMapper;
     private final UserAccountMapper userAccountMapper;
     private final RoleService roleService;
+    private final AuthorizationSnapshotCacheService authorizationSnapshotCacheService;
 
     public MembershipService(
             MerchantMembershipMapper membershipMapper,
             UserAccountMapper userAccountMapper,
-            RoleService roleService
+            RoleService roleService,
+            AuthorizationSnapshotCacheService authorizationSnapshotCacheService
     ) {
         this.membershipMapper = membershipMapper;
         this.userAccountMapper = userAccountMapper;
         this.roleService = roleService;
+        this.authorizationSnapshotCacheService = authorizationSnapshotCacheService;
     }
 
     /**
@@ -145,6 +149,7 @@ public class MembershipService {
 
             if (membershipChanged || roleNewlyAssigned) {
                 incrementTokenVersion(userId, operatorUserId);
+                authorizationSnapshotCacheService.evictAfterCommit(userId);
             }
 
             saved = membershipMapper.selectById(membershipId);

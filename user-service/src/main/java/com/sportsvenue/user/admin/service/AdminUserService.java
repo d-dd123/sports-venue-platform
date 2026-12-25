@@ -22,6 +22,7 @@ import com.sportsvenue.user.role.constant.RoleStatus;
 import com.sportsvenue.user.role.dto.UserRoleCodeRow;
 import com.sportsvenue.user.role.mapper.UserRoleMapper;
 import com.sportsvenue.user.role.service.RoleService;
+import com.sportsvenue.user.security.authz.AuthorizationSnapshotCacheService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -55,17 +56,20 @@ public class AdminUserService {
     private final UserRoleMapper userRoleMapper;
     private final RoleService roleService;
     private final AdminAuditService adminAuditService;
+    private final AuthorizationSnapshotCacheService authorizationSnapshotCacheService;
 
     public AdminUserService(
             UserAccountMapper userAccountMapper,
             UserRoleMapper userRoleMapper,
             RoleService roleService,
-            AdminAuditService adminAuditService
+            AdminAuditService adminAuditService,
+            AuthorizationSnapshotCacheService authorizationSnapshotCacheService
     ) {
         this.userAccountMapper = userAccountMapper;
         this.userRoleMapper = userRoleMapper;
         this.roleService = roleService;
         this.adminAuditService = adminAuditService;
+        this.authorizationSnapshotCacheService = authorizationSnapshotCacheService;
     }
 
     /**
@@ -152,6 +156,7 @@ public class AdminUserService {
             if (userAccountMapper.update(null, update) != 1) {
                 throw new AdminUserConflictException("目标账号状态已被其他操作修改，请刷新后重试");
             }
+            authorizationSnapshotCacheService.evictAfterCommit(targetUserId);
 
             adminAuditService.recordSuccess(
                     operator.userId(),
@@ -267,6 +272,7 @@ public class AdminUserService {
                 if (userAccountMapper.update(null, update) != 1) {
                     throw new AdminUserConflictException("目标账号授权状态已被其他操作修改，请刷新后重试");
                 }
+                authorizationSnapshotCacheService.evictAfterCommit(targetUserId);
             }
 
             adminAuditService.recordSuccess(

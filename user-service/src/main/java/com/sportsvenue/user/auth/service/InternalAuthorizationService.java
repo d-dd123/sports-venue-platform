@@ -6,6 +6,7 @@ import com.sportsvenue.user.auth.dto.UserAuthorizationState;
 import com.sportsvenue.user.auth.exception.AuthStateUnavailableException;
 import com.sportsvenue.user.auth.exception.UserNotFoundException;
 import com.sportsvenue.user.role.mapper.UserRoleMapper;
+import com.sportsvenue.user.security.authz.AuthorizationSnapshotCacheService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -24,13 +25,16 @@ public class InternalAuthorizationService {
 
     private final UserAccountMapper userAccountMapper;
     private final UserRoleMapper userRoleMapper;
+    private final AuthorizationSnapshotCacheService authorizationSnapshotCacheService;
 
     public InternalAuthorizationService(
             UserAccountMapper userAccountMapper,
-            UserRoleMapper userRoleMapper
+            UserRoleMapper userRoleMapper,
+            AuthorizationSnapshotCacheService authorizationSnapshotCacheService
     ) {
         this.userAccountMapper = userAccountMapper;
         this.userRoleMapper = userRoleMapper;
+        this.authorizationSnapshotCacheService = authorizationSnapshotCacheService;
     }
 
     /**
@@ -51,6 +55,13 @@ public class InternalAuthorizationService {
                     userId, exception.getClass().getSimpleName());
             throw new AuthStateUnavailableException();
         }
+
+        authorizationSnapshotCacheService.putIfNewer(
+                account.getUserId(),
+                account.getAccountStatus(),
+                roles,
+                account.getTokenVersion()
+        );
 
         return new UserAuthorizationState(
                 account.getUserId().toString(),

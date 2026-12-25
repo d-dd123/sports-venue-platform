@@ -20,7 +20,7 @@
 | **I-09** | `order`、`booking-service` | 直接触发 | 已解决（见 [i-09](records/i-09-mq-inbox-outbox.md)） | Inbox 先查后插触发间隙锁死锁；RocketMQ Consumer 启动失败永不重连；迟到 `OrderPaid` 进 DLQ；Outbox 轮询慢与租约缺陷 |
 | **I-10** | `order`、`booking-service` | 直接触发 | 已解决（见 [i-10](records/i-10-scheduling-and-dead-starvation.md)） | 定时任务共用默认单线程池互饿；`reconcileStaleBookings` 存在 20 条 `DEAD` 队头阻塞；多实例缺防重 |
 | **I-11** | 4 个业务服务 | 直接触发 | 已解决（见 [i-11](records/i-11-transaction-boundaries.md)） | 商家审批事务内同步 HTTP 存在跨服务状态分裂；注册/改密/换手机号及 13 个商家写接口在事务内执行 BCrypt/HTTP/Redis |
-| **I-12** | `gateway`、`user-service` | 直接触发 | 待处理 | 网关鉴权零缓存，全量请求串行穿透 `user-service` 与 2 次 MySQL 查询 |
+| **I-12** | `gateway`、`user-service` | 直接触发 | 已解决（见 [i-12](records/i-12-gateway-auth-cache.md)） | 网关鉴权零缓存，全量请求串行穿透 `user-service` 与 2 次 MySQL 查询 |
 | **I-13** | `venue`、`booking-service` | 直接触发 | 待处理 | 场馆发现、详情与可约规则快照零缓存（单次可约触发 8~9 次 SQL 且重复查 `merchant`），日期缺粗粒度前置拦截 |
 | **I-14** | `booking-service` | 直接触发 | 待处理 | 热点抢单进锁前穿透 `booking_idempotency` 与 `venue-service`，放锁后缺已占片前置过滤导致反复开写事务回滚 |
 | **I-15** | `gateway` + 3 个业务服务 | 直接触发 | 待处理 | 网关无限流、缺代理超时与 Netty 空闲驱逐；内部 `RestClient` 无可控连接池，非核心昵称查询缺超时/隔离 |
@@ -107,8 +107,8 @@
   3. （已解决）**事务内只读 HTTP 占连接**：`VenueService`、`CourtService`、`ScheduleService`、`PriceRuleService`、`GovernanceAppealService` 共 13 个商家写接口原均在 `@Transactional` 首行同步 HTTP 查询 `merchantId`；另 `BookingService` 建单（且套在 Redis 锁内）与取消在同幂等键并发竞态时原也在事务内同步 HTTP 反查订单。
 
 ### I-12：网关鉴权零缓存，全量请求穿透 `user-service` 与 MySQL
-- **位置**：[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L106-L115)、[InternalAuthorizationService.java](../../user-service/src/main/java/com/sportsvenue/user/auth/service/InternalAuthorizationService.java#L39-L61)
-- **现象**：除 5 个公开路由与 `OPTIONS` 外，全站几乎所有 API 请求均串行执行 1 次 Redis 会话检查 + 1 次跨服务 HTTP 调 `user-service` + 2 次 `user_db` 查询，`user-service` 及其数据库成为全平台吞吐上限与单点依赖。（注：引入缓存须采用共享 Redis 快照并在 `user-service` 全部 5 处授权变更点 `afterCommit` 主动失效，避免破坏停用/改密/撤权实时生效要求。）
+- **位置**：[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L129-L157)、[ReactiveAuthorizationCache.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/security/authz/ReactiveAuthorizationCache.java)、[AuthorizationSnapshotCacheService.java](../../user-service/src/main/java/com/sportsvenue/user/security/authz/AuthorizationSnapshotCacheService.java)、[InternalAuthorizationService.java](../../user-service/src/main/java/com/sportsvenue/user/auth/service/InternalAuthorizationService.java#L41-L69)、[AccountService.java](../../user-service/src/main/java/com/sportsvenue/user/account/service/AccountService.java#L157-L214)、[AdminUserService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L157-L276)、[MembershipService.java](../../user-service/src/main/java/com/sportsvenue/user/membership/service/MembershipService.java#L150-L154)、[PlatformAdminInitializer.java](../../user-service/src/main/java/com/sportsvenue/user/config/PlatformAdminInitializer.java#L118-L125)
+- **现象**：（已解决）除 5 个公开路由与 `OPTIONS` 外，全站几乎所有 API 请求原均串行执行 1 次 Redis 会话检查 + 1 次跨服务 HTTP 调 `user-service` + 2 次 `user_db` 查询，`user-service` 及其数据库成为全平台吞吐上限与单点依赖。现已引入共享 Redis 授权快照缓存（`auth:authz:{userId}`）与 `user-service` 全部 6 处授权变更点 `afterCommit` 主动失效，兼顾高吞吐与停用/改密/撤权实时生效。
 
 ### I-13：场馆发现、详情与可约规则快照零缓存，查询冗余与日期缺粗粒度前置拦截
 - **位置**：[AvailabilityService.java](../../booking-service/src/main/java/com/sportsvenue/booking/availability/service/AvailabilityService.java#L68-L188)、[PublicVenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/discovery/service/PublicVenueService.java#L79-L186)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L598-L629)

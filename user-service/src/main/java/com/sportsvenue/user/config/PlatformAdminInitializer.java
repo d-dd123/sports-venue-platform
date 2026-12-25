@@ -8,6 +8,7 @@ import com.sportsvenue.user.account.mapper.UserAccountMapper;
 import com.sportsvenue.user.role.constant.RoleCode;
 import com.sportsvenue.user.role.mapper.UserRoleMapper;
 import com.sportsvenue.user.role.service.RoleService;
+import com.sportsvenue.user.security.authz.AuthorizationSnapshotCacheService;
 import com.sportsvenue.user.security.password.PasswordHasher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +43,7 @@ public class PlatformAdminInitializer implements ApplicationRunner {
     private final UserRoleMapper userRoleMapper;
     private final RoleService roleService;
     private final PasswordHasher passwordHasher;
+    private final AuthorizationSnapshotCacheService authorizationSnapshotCacheService;
     private final TransactionTemplate transactionTemplate;
 
     public PlatformAdminInitializer(
@@ -50,6 +52,7 @@ public class PlatformAdminInitializer implements ApplicationRunner {
             UserRoleMapper userRoleMapper,
             RoleService roleService,
             PasswordHasher passwordHasher,
+            AuthorizationSnapshotCacheService authorizationSnapshotCacheService,
             PlatformTransactionManager transactionManager
     ) {
         this.properties = properties;
@@ -57,6 +60,7 @@ public class PlatformAdminInitializer implements ApplicationRunner {
         this.userRoleMapper = userRoleMapper;
         this.roleService = roleService;
         this.passwordHasher = passwordHasher;
+        this.authorizationSnapshotCacheService = authorizationSnapshotCacheService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -117,6 +121,7 @@ public class PlatformAdminInitializer implements ApplicationRunner {
                         .set(UserAccountEntity::getUpdatedByUserId, adminUserId)
                         .setSql("token_version = token_version + 1, version = version + 1");
                 userAccountMapper.update(null, bump);
+                authorizationSnapshotCacheService.evictAfterCommit(adminUserId);
             }
         }
 

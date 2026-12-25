@@ -174,7 +174,16 @@
 - **效果记录**：[i-11-transaction-boundaries.md](records/i-11-transaction-boundaries.md)
 
 ### I-12：网关鉴权零缓存，全量请求穿透 `user-service` 与 MySQL
-- 待解决后填入。
+- **状态**：已解决（零表结构变更，含 JMeter 改前/改后实测对比与主动失效验证）
+- **1. `user-service` 共享 Redis 授权快照管理与全写点主动失效**：
+  - 新增 `AuthorizationSnapshotCacheService` 维护 `auth:authz:{userId}`（TTL `300s ± 30s` 随机抖动），`putIfNewer` 使用单 Key Lua 原子比较 `tokenVersion` 防旧快照回填，`evictAfterCommit` 在事务提交后主动删除缓存；
+  - `InternalAuthorizationService.getAuthorizationState` 查库后回填缓存；`AccountService`（换手机号、改密）、`AdminUserService`（启停账号、授/撤管理员）、`MembershipService`（激活商家成员）与 `PlatformAdminInitializer` 共 6 处授权变更点全部接入 `evictAfterCommit`。
+  - **涉及文件**：[AuthorizationSnapshotCacheService.java](../../user-service/src/main/java/com/sportsvenue/user/security/authz/AuthorizationSnapshotCacheService.java)、[InternalAuthorizationService.java](../../user-service/src/main/java/com/sportsvenue/user/auth/service/InternalAuthorizationService.java#L41-L69)、[AccountService.java](../../user-service/src/main/java/com/sportsvenue/user/account/service/AccountService.java#L157-L214)、[AdminUserService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminUserService.java#L157-L276)、[MembershipService.java](../../user-service/src/main/java/com/sportsvenue/user/membership/service/MembershipService.java#L150-L154)、[PlatformAdminInitializer.java](../../user-service/src/main/java/com/sportsvenue/user/config/PlatformAdminInitializer.java#L118-L125)
+- **2. `gateway-service` 响应式并发查缓存与版本防旧值穿透**：
+  - 新增 `ReactiveAuthorizationCache` 读取 `auth:authz:{userId}`（Redis 故障按 Fail-Closed 向上抛异常触发 503）；
+  - `GatewayAuthenticationFilter.resolveAuthorization` 使用 `Mono.zip` 单 RTT 并发查会话与授权快照，命中且 `tokenVersion` 不大于缓存版本时直接放行/拦截（0 次 HTTP、0 次 MySQL）；当 JWT 的 `tokenVersion` 大于缓存版本时自动穿透回源刷新。
+  - **涉及文件**：[ReactiveAuthorizationCache.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/security/authz/ReactiveAuthorizationCache.java)、[GatewayAuthenticationFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java#L129-L157)
+- **效果记录**：[i-12-gateway-auth-cache.md](records/i-12-gateway-auth-cache.md)（50 线程 20s 实测：TPS `1,186.61` → `1,775.83 req/s`（+49.7%），P99 `170ms` → `46ms`（-72.9%），错误率 `0.06%` → `0.00%`）
 
 ### I-13：场馆发现、详情与可约规则快照零缓存，查询冗余与日期缺粗粒度前置拦截
 - 待解决后填入。

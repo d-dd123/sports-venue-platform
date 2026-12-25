@@ -15,6 +15,7 @@ import com.sportsvenue.user.account.exception.PasswordUnchangedException;
 import com.sportsvenue.user.account.exception.PhoneAlreadyRegisteredException;
 import com.sportsvenue.user.account.mapper.UserAccountMapper;
 import com.sportsvenue.common.auth.context.AuthenticatedUser;
+import com.sportsvenue.user.security.authz.AuthorizationSnapshotCacheService;
 import com.sportsvenue.user.security.password.PasswordHasher;
 import com.sportsvenue.user.security.session.RefreshSessionService;
 import org.slf4j.Logger;
@@ -42,15 +43,18 @@ public class AccountService {
     private final UserAccountMapper userAccountMapper;
     private final PasswordHasher passwordHasher;
     private final RefreshSessionService refreshSessionService;
+    private final AuthorizationSnapshotCacheService authorizationSnapshotCacheService;
 
     public AccountService(
             UserAccountMapper userAccountMapper,
             PasswordHasher passwordHasher,
-            RefreshSessionService refreshSessionService
+            RefreshSessionService refreshSessionService,
+            AuthorizationSnapshotCacheService authorizationSnapshotCacheService
     ) {
         this.userAccountMapper = userAccountMapper;
         this.passwordHasher = passwordHasher;
         this.refreshSessionService = refreshSessionService;
+        this.authorizationSnapshotCacheService = authorizationSnapshotCacheService;
     }
 
     /**
@@ -153,7 +157,8 @@ public class AccountService {
             throw new AccountSessionStaleException();
         }
 
-        // CAS UPDATE 已自动提交，尽力清理当前设备 Redis 会话；所有设备的权威失效已由 token_version + 1 保证
+        // CAS UPDATE 已自动提交，立即失效共享授权缓存并尽力清理当前设备 Redis 会话
+        authorizationSnapshotCacheService.evictAfterCommit(currentUser.userId());
         revokeCurrentSessionBestEffort(currentUser.sessionId());
 
         account.setPhone(newPhone);
@@ -203,7 +208,8 @@ public class AccountService {
             throw new AccountSessionStaleException();
         }
 
-        // CAS UPDATE 已自动提交，尽力清理当前设备 Redis 会话；所有设备的权威失效已由 token_version + 1 保证
+        // CAS UPDATE 已自动提交，立即失效共享授权缓存并尽力清理当前设备 Redis 会话
+        authorizationSnapshotCacheService.evictAfterCommit(currentUser.userId());
         revokeCurrentSessionBestEffort(currentUser.sessionId());
     }
 
