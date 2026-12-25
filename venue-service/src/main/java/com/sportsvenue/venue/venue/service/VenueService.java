@@ -37,7 +37,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.DateTimeException;
 import java.time.ZoneId;
@@ -72,6 +74,7 @@ public class VenueService {
     private final VenueAuditService auditService;
     private final List<VenueSportTypeUsageChecker> sportTypeUsageCheckers;
     private final ApplicationEventPublisher eventPublisher;
+    private final TransactionTemplate transactionTemplate;
 
     public VenueService(
             VenueMapper venueMapper,
@@ -80,7 +83,8 @@ public class VenueService {
             UserMembershipClient userMembershipClient,
             VenueAuditService auditService,
             List<VenueSportTypeUsageChecker> sportTypeUsageCheckers,
-            ApplicationEventPublisher eventPublisher
+            ApplicationEventPublisher eventPublisher,
+            PlatformTransactionManager transactionManager
     ) {
         this.venueMapper = venueMapper;
         this.venueSportTypeMapper = venueSportTypeMapper;
@@ -89,42 +93,46 @@ public class VenueService {
         this.auditService = auditService;
         this.sportTypeUsageCheckers = sportTypeUsageCheckers;
         this.eventPublisher = eventPublisher;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /**
      * 商家新增场馆：要求 MERCHANT 角色且所属商家为 ACTIVE，初始为 PENDING + OFFLINE。
+     * 先在事务外完成远程商家成员解析与参数规范化，再开启短事务写入。
      */
-    @Transactional(rollbackFor = Exception.class)
     public VenueSummary createVenue(AuthenticatedUser currentUser, VenueUpsertRequest request) {
-        Long merchantId = resolveMerchantId(currentUser, true);
+        Long merchantId = resolveActiveMerchantId(currentUser);
         NormalizedVenueInput input = normalizeUpsertInput(request);
 
-        try {
-            VenueEntity entity = new VenueEntity();
-            entity.setMerchantId(merchantId);
-            entity.setVenueName(input.venueName());
-            entity.setDescription(input.description());
-            entity.setContactPhone(input.contactPhone());
-            entity.setProvince(input.province());
-            entity.setCity(input.city());
-            entity.setDistrict(input.district());
-            entity.setAddress(input.address());
-            entity.setZoneId(input.zoneId());
-            entity.setReviewStatus(VenueReviewStatus.PENDING);
-            entity.setVenueStatus(VenueStatus.OFFLINE);
-            entity.setVersion(0L);
+        return transactionTemplate.execute(status -> {
+            requireActiveMerchantStatus(merchantId);
+            try {
+                VenueEntity entity = new VenueEntity();
+                entity.setMerchantId(merchantId);
+                entity.setVenueName(input.venueName());
+                entity.setDescription(input.description());
+                entity.setContactPhone(input.contactPhone());
+                entity.setProvince(input.province());
+                entity.setCity(input.city());
+                entity.setDistrict(input.district());
+                entity.setAddress(input.address());
+                entity.setZoneId(input.zoneId());
+                entity.setReviewStatus(VenueReviewStatus.PENDING);
+                entity.setVenueStatus(VenueStatus.OFFLINE);
+                entity.setVersion(0L);
 
-            if (venueMapper.insert(entity) != 1) {
-                throw new VenueServiceUnavailableException("创建场馆失败");
+                if (venueMapper.insert(entity) != 1) {
+                    throw new VenueServiceUnavailableException("创建场馆失败");
+                }
+
+                insertSportTypes(entity.getVenueId(), input.sportTypes());
+                return loadRequiredVenueSummary(entity.getVenueId());
+            } catch (DataAccessException exception) {
+                log.error("新增场馆失败，merchantId={}，错误类型={}",
+                        merchantId, exception.getClass().getSimpleName());
+                throw new VenueServiceUnavailableException("场馆服务暂不可用");
             }
-
-            insertSportTypes(entity.getVenueId(), input.sportTypes());
-            return loadRequiredVenueSummary(entity.getVenueId());
-        } catch (DataAccessException exception) {
-            log.error("新增场馆失败，merchantId={}，错误类型={}",
-                    merchantId, exception.getClass().getSimpleName());
-            throw new VenueServiceUnavailableException("场馆服务暂不可用");
-        }
+        });
     }
 
     /**
@@ -152,130 +160,134 @@ public class VenueService {
      * - 重要信息（venueName、省市区地址、sportTypes 集合）变更：APPROVED/REJECTED 均重置为 PENDING，且保持原 venueStatus；
      * - 任何修改均不可解除 FORCED_OFFLINE。
      */
-    @Transactional(rollbackFor = Exception.class)
     public VenueSummary updateVenue(
             AuthenticatedUser currentUser,
             Long venueId,
             VenueUpsertRequest request
     ) {
-        Long merchantId = resolveMerchantId(currentUser, true);
+        Long merchantId = resolveActiveMerchantId(currentUser);
         NormalizedVenueInput input = normalizeUpsertInput(request);
 
-        try {
-            VenueEntity existing = loadOwnedVenue(venueId, merchantId);
-            List<String> existingSportTypes = loadSportTypes(venueId);
+        return transactionTemplate.execute(status -> {
+            requireActiveMerchantStatus(merchantId);
+            try {
+                VenueEntity existing = loadOwnedVenue(venueId, merchantId);
+                List<String> existingSportTypes = loadSportTypes(venueId);
 
-            boolean sportTypesChanged = !Set.copyOf(existingSportTypes).equals(Set.copyOf(input.sportTypes()));
-            if (sportTypesChanged) {
-                Set<String> targetSet = Set.copyOf(input.sportTypes());
-                Set<String> removed = new HashSet<>(existingSportTypes);
-                removed.removeAll(targetSet);
-                if (!removed.isEmpty()) {
-                    Set<String> usedRemoved = new HashSet<>();
-                    for (VenueSportTypeUsageChecker checker : sportTypeUsageCheckers) {
-                        usedRemoved.addAll(checker.findUsedSportTypes(venueId, removed));
-                    }
-                    if (!usedRemoved.isEmpty()) {
-                        List<String> orderedUsed = SportType.ORDERED_ALL.stream()
-                                .filter(usedRemoved::contains)
-                                .toList();
-                        throw new VenueStateConflictException(
-                                "以下运动类型仍被场地或价格规则引用，请先调整对应配置后再移除: " + String.join("、", orderedUsed)
-                        );
+                boolean sportTypesChanged = !Set.copyOf(existingSportTypes).equals(Set.copyOf(input.sportTypes()));
+                if (sportTypesChanged) {
+                    Set<String> targetSet = Set.copyOf(input.sportTypes());
+                    Set<String> removed = new HashSet<>(existingSportTypes);
+                    removed.removeAll(targetSet);
+                    if (!removed.isEmpty()) {
+                        Set<String> usedRemoved = new HashSet<>();
+                        for (VenueSportTypeUsageChecker checker : sportTypeUsageCheckers) {
+                            usedRemoved.addAll(checker.findUsedSportTypes(venueId, removed));
+                        }
+                        if (!usedRemoved.isEmpty()) {
+                            List<String> orderedUsed = SportType.ORDERED_ALL.stream()
+                                    .filter(usedRemoved::contains)
+                                    .toList();
+                            throw new VenueStateConflictException(
+                                    "以下运动类型仍被场地或价格规则引用，请先调整对应配置后再移除: " + String.join("、", orderedUsed)
+                            );
+                        }
                     }
                 }
-            }
-            boolean keyFieldChanged = isKeyFieldChanged(existing, input, sportTypesChanged);
+                boolean keyFieldChanged = isKeyFieldChanged(existing, input, sportTypesChanged);
 
-            String targetReviewStatus = existing.getReviewStatus();
-            if (VenueReviewStatus.REJECTED.equals(existing.getReviewStatus())
-                    || (VenueReviewStatus.APPROVED.equals(existing.getReviewStatus()) && keyFieldChanged)) {
-                targetReviewStatus = VenueReviewStatus.PENDING;
-            }
+                String targetReviewStatus = existing.getReviewStatus();
+                if (VenueReviewStatus.REJECTED.equals(existing.getReviewStatus())
+                        || (VenueReviewStatus.APPROVED.equals(existing.getReviewStatus()) && keyFieldChanged)) {
+                    targetReviewStatus = VenueReviewStatus.PENDING;
+                }
 
-            LambdaUpdateWrapper<VenueEntity> update = Wrappers.lambdaUpdate(VenueEntity.class)
-                    .eq(VenueEntity::getVenueId, venueId)
-                    .eq(VenueEntity::getVersion, existing.getVersion())
-                    .set(VenueEntity::getVenueName, input.venueName())
-                    .set(VenueEntity::getDescription, input.description())
-                    .set(VenueEntity::getContactPhone, input.contactPhone())
-                    .set(VenueEntity::getProvince, input.province())
-                    .set(VenueEntity::getCity, input.city())
-                    .set(VenueEntity::getDistrict, input.district())
-                    .set(VenueEntity::getAddress, input.address())
-                    .set(VenueEntity::getZoneId, input.zoneId())
-                    .set(VenueEntity::getReviewStatus, targetReviewStatus)
-                    .setSql("version = version + 1");
-            if (!VenueStatus.FORCED_OFFLINE.equals(existing.getVenueStatus())
-                    && VenueReviewStatus.PENDING.equals(targetReviewStatus)
-                    && !VenueReviewStatus.PENDING.equals(existing.getReviewStatus())) {
-                update.set(VenueEntity::getStatusReason, null);
-            }
+                LambdaUpdateWrapper<VenueEntity> update = Wrappers.lambdaUpdate(VenueEntity.class)
+                        .eq(VenueEntity::getVenueId, venueId)
+                        .eq(VenueEntity::getVersion, existing.getVersion())
+                        .set(VenueEntity::getVenueName, input.venueName())
+                        .set(VenueEntity::getDescription, input.description())
+                        .set(VenueEntity::getContactPhone, input.contactPhone())
+                        .set(VenueEntity::getProvince, input.province())
+                        .set(VenueEntity::getCity, input.city())
+                        .set(VenueEntity::getDistrict, input.district())
+                        .set(VenueEntity::getAddress, input.address())
+                        .set(VenueEntity::getZoneId, input.zoneId())
+                        .set(VenueEntity::getReviewStatus, targetReviewStatus)
+                        .setSql("version = version + 1");
+                if (!VenueStatus.FORCED_OFFLINE.equals(existing.getVenueStatus())
+                        && VenueReviewStatus.PENDING.equals(targetReviewStatus)
+                        && !VenueReviewStatus.PENDING.equals(existing.getReviewStatus())) {
+                    update.set(VenueEntity::getStatusReason, null);
+                }
 
-            if (venueMapper.update(null, update) != 1) {
-                throw new VenueStateConflictException("场馆信息已被其他操作修改，请刷新后重试");
-            }
+                if (venueMapper.update(null, update) != 1) {
+                    throw new VenueStateConflictException("场馆信息已被其他操作修改，请刷新后重试");
+                }
 
-            if (sportTypesChanged) {
-                venueSportTypeMapper.delete(
-                        Wrappers.lambdaQuery(VenueSportTypeEntity.class)
-                                .eq(VenueSportTypeEntity::getVenueId, venueId)
-                );
-                insertSportTypes(venueId, input.sportTypes());
-            }
+                if (sportTypesChanged) {
+                    venueSportTypeMapper.delete(
+                            Wrappers.lambdaQuery(VenueSportTypeEntity.class)
+                                    .eq(VenueSportTypeEntity::getVenueId, venueId)
+                    );
+                    insertSportTypes(venueId, input.sportTypes());
+                }
 
-            return loadRequiredVenueSummary(venueId);
-        } catch (DataAccessException exception) {
-            log.error("更新场馆信息失败，venueId={}，错误类型={}",
-                    venueId, exception.getClass().getSimpleName());
-            throw new VenueServiceUnavailableException("场馆服务暂不可用");
-        }
+                return loadRequiredVenueSummary(venueId);
+            } catch (DataAccessException exception) {
+                log.error("更新场馆信息失败，venueId={}，错误类型={}",
+                        venueId, exception.getClass().getSimpleName());
+                throw new VenueServiceUnavailableException("场馆服务暂不可用");
+            }
+        });
     }
 
     /**
      * 商家切换场馆运营状态（OFFLINE / OPEN / PAUSED）：
      * 仅当 review_status=APPROVED、所属商家 ACTIVE 且当前非 FORCED_OFFLINE 时允许切换。
      */
-    @Transactional(rollbackFor = Exception.class)
     public VenueSummary updateVenueStatus(
             AuthenticatedUser currentUser,
             Long venueId,
             VenueStatusUpdateRequest request
     ) {
-        Long merchantId = resolveMerchantId(currentUser, true);
         String targetStatus = request.venueStatus().trim();
         if (!VenueStatus.MERCHANT_ALLOWED.contains(targetStatus)) {
             throw new InvalidVenueRequestException("无效的场馆运营状态: " + targetStatus);
         }
+        Long merchantId = resolveActiveMerchantId(currentUser);
 
-        try {
-            VenueEntity existing = loadOwnedVenue(venueId, merchantId);
+        return transactionTemplate.execute(status -> {
+            requireActiveMerchantStatus(merchantId);
+            try {
+                VenueEntity existing = loadOwnedVenue(venueId, merchantId);
 
-            if (VenueStatus.FORCED_OFFLINE.equals(existing.getVenueStatus())) {
-                throw new VenueStateConflictException("场馆已被平台强制下架，需由平台管理员恢复后才可调整状态");
-            }
-            if (!VenueReviewStatus.APPROVED.equals(existing.getReviewStatus())) {
-                throw new VenueStateConflictException("场馆尚未通过平台审核，暂不允许切换营业状态");
-            }
-            if (Objects.equals(existing.getVenueStatus(), targetStatus)) {
-                return toSingleVenueSummary(existing);
-            }
+                if (VenueStatus.FORCED_OFFLINE.equals(existing.getVenueStatus())) {
+                    throw new VenueStateConflictException("场馆已被平台强制下架，需由平台管理员恢复后才可调整状态");
+                }
+                if (!VenueReviewStatus.APPROVED.equals(existing.getReviewStatus())) {
+                    throw new VenueStateConflictException("场馆尚未通过平台审核，暂不允许切换营业状态");
+                }
+                if (Objects.equals(existing.getVenueStatus(), targetStatus)) {
+                    return toSingleVenueSummary(existing);
+                }
 
-            LambdaUpdateWrapper<VenueEntity> update = Wrappers.lambdaUpdate(VenueEntity.class)
-                    .eq(VenueEntity::getVenueId, venueId)
-                    .eq(VenueEntity::getVersion, existing.getVersion())
-                    .set(VenueEntity::getVenueStatus, targetStatus)
-                    .setSql("version = version + 1");
-            if (venueMapper.update(null, update) != 1) {
-                throw new VenueStateConflictException("场馆状态已被其他操作修改，请刷新后重试");
-            }
+                LambdaUpdateWrapper<VenueEntity> update = Wrappers.lambdaUpdate(VenueEntity.class)
+                        .eq(VenueEntity::getVenueId, venueId)
+                        .eq(VenueEntity::getVersion, existing.getVersion())
+                        .set(VenueEntity::getVenueStatus, targetStatus)
+                        .setSql("version = version + 1");
+                if (venueMapper.update(null, update) != 1) {
+                    throw new VenueStateConflictException("场馆状态已被其他操作修改，请刷新后重试");
+                }
 
-            return loadRequiredVenueSummary(venueId);
-        } catch (DataAccessException exception) {
-            log.error("切换场馆运营状态失败，venueId={}，错误类型={}",
-                    venueId, exception.getClass().getSimpleName());
-            throw new VenueServiceUnavailableException("场馆服务暂不可用");
-        }
+                return loadRequiredVenueSummary(venueId);
+            } catch (DataAccessException exception) {
+                log.error("切换场馆运营状态失败，venueId={}，错误类型={}",
+                        venueId, exception.getClass().getSimpleName());
+                throw new VenueServiceUnavailableException("场馆服务暂不可用");
+            }
+        });
     }
 
     /**
@@ -486,10 +498,21 @@ public class VenueService {
     }
 
     /**
-     * 校验当前商家成员是否有权修改指定场馆下的子资源（要求商家为 ACTIVE 且场馆归属一致）。
+     * 在事务外校验商家角色并向 user-service 查询当前生效的商家主体 ID（不占用数据库连接）。
      */
-    public VenueEntity requireOwnedVenueForMerchantWrite(AuthenticatedUser currentUser, Long venueId) {
-        Long merchantId = resolveMerchantId(currentUser, true);
+    public Long resolveActiveMerchantId(AuthenticatedUser currentUser) {
+        if (!currentUser.hasAnyRole(ROLE_MERCHANT)) {
+            throw new VenueForbiddenException("仅认证商家可执行该操作");
+        }
+        return userMembershipClient.getActiveMerchantId(currentUser.userId())
+                .orElseThrow(() -> new VenueForbiddenException("当前账号未绑定有效商家主体"));
+    }
+
+    /**
+     * 校验当前商家成员是否有权修改指定场馆下的子资源（要求商家为 ACTIVE 且场馆归属一致；纯本地 DB 校验，零 HTTP）。
+     */
+    public VenueEntity requireOwnedVenueForMerchantWrite(Long merchantId, Long venueId) {
+        requireActiveMerchantStatus(merchantId);
         try {
             return loadOwnedVenue(venueId, merchantId);
         } catch (DataAccessException exception) {
@@ -500,16 +523,12 @@ public class VenueService {
     }
 
     /**
-     * 在当前事务内行级锁定场馆记录并校验所属商家写权限，用于场地自增编号等需要串行化的操作。
+     * 在当前事务内行级锁定场馆记录并校验所属商家写权限（纯本地 DB 校验，零 HTTP）。
      */
-    public VenueEntity lockOwnedVenueForMerchantWrite(AuthenticatedUser currentUser, Long venueId) {
-        Long merchantId = resolveMerchantId(currentUser, true);
+    public VenueEntity lockOwnedVenueForMerchantWrite(Long merchantId, Long venueId) {
+        requireActiveMerchantStatus(merchantId);
         try {
-            VenueEntity entity = venueMapper.selectOne(
-                    Wrappers.lambdaQuery(VenueEntity.class)
-                            .eq(VenueEntity::getVenueId, venueId)
-                            .last("FOR UPDATE")
-            );
+            VenueEntity entity = venueMapper.selectByIdForUpdate(venueId);
             if (entity == null) {
                 throw new VenueNotFoundException("场馆不存在");
             }
@@ -538,25 +557,24 @@ public class VenueService {
     }
 
     private Long resolveMerchantId(AuthenticatedUser currentUser, boolean requireActiveMerchant) {
-        if (!currentUser.hasAnyRole(ROLE_MERCHANT)) {
-            throw new VenueForbiddenException("仅认证商家可执行该操作");
-        }
-        Long merchantId = userMembershipClient.getActiveMerchantId(currentUser.userId())
-                .orElseThrow(() -> new VenueForbiddenException("当前账号未绑定有效商家主体"));
-
+        Long merchantId = resolveActiveMerchantId(currentUser);
         if (requireActiveMerchant) {
-            try {
-                MerchantEntity merchant = merchantMapper.selectById(merchantId);
-                if (merchant == null || !MerchantStatus.ACTIVE.equals(merchant.getMerchantStatus())) {
-                    throw new VenueForbiddenException("当前商家主体未处于正常营业状态，无法操作场馆");
-                }
-            } catch (DataAccessException exception) {
-                log.error("查询商家主体状态失败，merchantId={}，错误类型={}",
-                        merchantId, exception.getClass().getSimpleName());
-                throw new VenueServiceUnavailableException("场馆服务暂不可用");
-            }
+            requireActiveMerchantStatus(merchantId);
         }
         return merchantId;
+    }
+
+    private void requireActiveMerchantStatus(Long merchantId) {
+        try {
+            MerchantEntity merchant = merchantMapper.selectById(merchantId);
+            if (merchant == null || !MerchantStatus.ACTIVE.equals(merchant.getMerchantStatus())) {
+                throw new VenueForbiddenException("当前商家主体未处于正常营业状态，无法操作场馆");
+            }
+        } catch (DataAccessException exception) {
+            log.error("查询商家主体状态失败，merchantId={}，错误类型={}",
+                    merchantId, exception.getClass().getSimpleName());
+            throw new VenueServiceUnavailableException("场馆服务暂不可用");
+        }
     }
 
     private VenueEntity loadRequiredVenueEntity(Long venueId) {

@@ -23,7 +23,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Comparator;
 import java.util.List;
@@ -49,10 +50,16 @@ public class CourtService {
 
     private final CourtMapper courtMapper;
     private final VenueService venueService;
+    private final TransactionTemplate transactionTemplate;
 
-    public CourtService(CourtMapper courtMapper, VenueService venueService) {
+    public CourtService(
+            CourtMapper courtMapper,
+            VenueService venueService,
+            PlatformTransactionManager transactionManager
+    ) {
         this.courtMapper = courtMapper;
         this.venueService = venueService;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /**
@@ -99,138 +106,145 @@ public class CourtService {
 
     /**
      * 为场馆新增场地：服务端按 (venueId, sportType) 自动生成 01、02... 递增编号。
+     * 先在事务外向 user-service 解析商家归属，再开启短事务加行锁写入。
      */
-    @Transactional(rollbackFor = Exception.class)
     public CourtSummary createCourt(
             AuthenticatedUser currentUser,
             Long venueId,
             CourtCreateRequest request
     ) {
-        requireWritableVenue(currentUser, venueId, true);
-        String sportType = normalizeAndValidateSportType(venueId, request.sportType());
-
-        try {
-            String nextCourtCode = generateNextCourtCode(venueId, sportType);
-
-            CourtEntity entity = new CourtEntity();
-            entity.setVenueId(venueId);
-            entity.setCourtCode(nextCourtCode);
-            entity.setSportType(sportType);
-            entity.setCourtStatus(CourtStatus.ACTIVE);
-            entity.setVersion(0L);
+        Long merchantId = venueService.resolveActiveMerchantId(currentUser);
+        return transactionTemplate.execute(status -> {
+            requireWritableVenue(merchantId, venueId, true);
+            String sportType = normalizeAndValidateSportType(venueId, request.sportType());
 
             try {
-                if (courtMapper.insert(entity) != 1) {
-                    throw new CourtServiceUnavailableException("创建场地失败");
-                }
-            } catch (DuplicateKeyException duplicateKeyException) {
-                throw new CourtStateConflictException("该运动类型下已存在相同编号的场地");
-            }
+                String nextCourtCode = generateNextCourtCode(venueId, sportType);
 
-            return loadRequiredCourtSummary(venueId, entity.getCourtId());
-        } catch (DataAccessException exception) {
-            log.error("新增场地失败，venueId={}，错误类型={}",
-                    venueId, exception.getClass().getSimpleName());
-            throw new CourtServiceUnavailableException("场地服务暂不可用");
-        }
+                CourtEntity entity = new CourtEntity();
+                entity.setVenueId(venueId);
+                entity.setCourtCode(nextCourtCode);
+                entity.setSportType(sportType);
+                entity.setCourtStatus(CourtStatus.ACTIVE);
+                entity.setVersion(0L);
+
+                try {
+                    if (courtMapper.insert(entity) != 1) {
+                        throw new CourtServiceUnavailableException("创建场地失败");
+                    }
+                } catch (DuplicateKeyException duplicateKeyException) {
+                    throw new CourtStateConflictException("该运动类型下已存在相同编号的场地");
+                }
+
+                return loadRequiredCourtSummary(venueId, entity.getCourtId());
+            } catch (DataAccessException exception) {
+                log.error("新增场地失败，venueId={}，错误类型={}",
+                        venueId, exception.getClass().getSimpleName());
+                throw new CourtServiceUnavailableException("场地服务暂不可用");
+            }
+        });
     }
 
     /**
      * 修改场地运动类型与可选编号；切换运动类型且未显式传入编号时自动顺延生成新编号。
      */
-    @Transactional(rollbackFor = Exception.class)
     public CourtSummary updateCourt(
             AuthenticatedUser currentUser,
             Long venueId,
             Long courtId,
             CourtUpdateRequest request
     ) {
-        requireWritableVenue(currentUser, venueId, true);
-        String sportType = normalizeAndValidateSportType(venueId, request.sportType());
-
-        try {
-            CourtEntity existing = loadRequiredCourtEntity(venueId, courtId);
-            boolean sportTypeChanged = !Objects.equals(existing.getSportType(), sportType);
-
-            String rawCode = request.courtCode() == null ? "" : request.courtCode().trim();
-            String targetCode;
-            if (!rawCode.isEmpty()) {
-                targetCode = rawCode;
-            } else if (sportTypeChanged) {
-                targetCode = generateNextCourtCode(venueId, sportType);
-            } else {
-                targetCode = existing.getCourtCode();
-            }
-
-            LambdaUpdateWrapper<CourtEntity> update = Wrappers.lambdaUpdate(CourtEntity.class)
-                    .eq(CourtEntity::getCourtId, courtId)
-                    .eq(CourtEntity::getVenueId, venueId)
-                    .eq(CourtEntity::getVersion, existing.getVersion())
-                    .set(CourtEntity::getCourtCode, targetCode)
-                    .set(CourtEntity::getSportType, sportType)
-                    .setSql("version = version + 1");
+        Long merchantId = venueService.resolveActiveMerchantId(currentUser);
+        return transactionTemplate.execute(status -> {
+            requireWritableVenue(merchantId, venueId, true);
+            String sportType = normalizeAndValidateSportType(venueId, request.sportType());
 
             try {
-                if (courtMapper.update(null, update) != 1) {
-                    throw new CourtStateConflictException("场地信息已被其他操作修改，请刷新后重试");
-                }
-            } catch (DuplicateKeyException duplicateKeyException) {
-                throw new CourtStateConflictException("该运动类型下已存在相同编号的场地");
-            }
+                CourtEntity existing = loadRequiredCourtEntity(venueId, courtId);
+                boolean sportTypeChanged = !Objects.equals(existing.getSportType(), sportType);
 
-            return loadRequiredCourtSummary(venueId, courtId);
-        } catch (DataAccessException exception) {
-            log.error("更新场地信息失败，venueId={}，courtId={}，错误类型={}",
-                    venueId, courtId, exception.getClass().getSimpleName());
-            throw new CourtServiceUnavailableException("场地服务暂不可用");
-        }
+                String rawCode = request.courtCode() == null ? "" : request.courtCode().trim();
+                String targetCode;
+                if (!rawCode.isEmpty()) {
+                    targetCode = rawCode;
+                } else if (sportTypeChanged) {
+                    targetCode = generateNextCourtCode(venueId, sportType);
+                } else {
+                    targetCode = existing.getCourtCode();
+                }
+
+                LambdaUpdateWrapper<CourtEntity> update = Wrappers.lambdaUpdate(CourtEntity.class)
+                        .eq(CourtEntity::getCourtId, courtId)
+                        .eq(CourtEntity::getVenueId, venueId)
+                        .eq(CourtEntity::getVersion, existing.getVersion())
+                        .set(CourtEntity::getCourtCode, targetCode)
+                        .set(CourtEntity::getSportType, sportType)
+                        .setSql("version = version + 1");
+
+                try {
+                    if (courtMapper.update(null, update) != 1) {
+                        throw new CourtStateConflictException("场地信息已被其他操作修改，请刷新后重试");
+                    }
+                } catch (DuplicateKeyException duplicateKeyException) {
+                    throw new CourtStateConflictException("该运动类型下已存在相同编号的场地");
+                }
+
+                return loadRequiredCourtSummary(venueId, courtId);
+            } catch (DataAccessException exception) {
+                log.error("更新场地信息失败，venueId={}，courtId={}，错误类型={}",
+                        venueId, courtId, exception.getClass().getSimpleName());
+                throw new CourtServiceUnavailableException("场地服务暂不可用");
+            }
+        });
     }
 
     /**
      * 启用或停用场地（ACTIVE <-> DISABLED，同状态幂等）。
      */
-    @Transactional(rollbackFor = Exception.class)
     public CourtSummary updateCourtStatus(
             AuthenticatedUser currentUser,
             Long venueId,
             Long courtId,
             CourtStatusUpdateRequest request
     ) {
-        requireWritableVenue(currentUser, venueId, false);
         String targetStatus = request.courtStatus().trim();
         if (!CourtStatus.ALL.contains(targetStatus)) {
             throw new InvalidCourtRequestException("无效的场地状态: " + targetStatus);
         }
+        Long merchantId = venueService.resolveActiveMerchantId(currentUser);
 
-        try {
-            CourtEntity existing = loadRequiredCourtEntity(venueId, courtId);
-            if (Objects.equals(existing.getCourtStatus(), targetStatus)) {
-                return CourtSummary.from(existing);
+        return transactionTemplate.execute(status -> {
+            requireWritableVenue(merchantId, venueId, false);
+            try {
+                CourtEntity existing = loadRequiredCourtEntity(venueId, courtId);
+                if (Objects.equals(existing.getCourtStatus(), targetStatus)) {
+                    return CourtSummary.from(existing);
+                }
+
+                LambdaUpdateWrapper<CourtEntity> update = Wrappers.lambdaUpdate(CourtEntity.class)
+                        .eq(CourtEntity::getCourtId, courtId)
+                        .eq(CourtEntity::getVenueId, venueId)
+                        .eq(CourtEntity::getVersion, existing.getVersion())
+                        .set(CourtEntity::getCourtStatus, targetStatus)
+                        .setSql("version = version + 1");
+
+                if (courtMapper.update(null, update) != 1) {
+                    throw new CourtStateConflictException("场地状态已被其他操作修改，请刷新后重试");
+                }
+
+                return loadRequiredCourtSummary(venueId, courtId);
+            } catch (DataAccessException exception) {
+                log.error("切换场地状态失败，venueId={}，courtId={}，错误类型={}",
+                        venueId, courtId, exception.getClass().getSimpleName());
+                throw new CourtServiceUnavailableException("场地服务暂不可用");
             }
-
-            LambdaUpdateWrapper<CourtEntity> update = Wrappers.lambdaUpdate(CourtEntity.class)
-                    .eq(CourtEntity::getCourtId, courtId)
-                    .eq(CourtEntity::getVenueId, venueId)
-                    .eq(CourtEntity::getVersion, existing.getVersion())
-                    .set(CourtEntity::getCourtStatus, targetStatus)
-                    .setSql("version = version + 1");
-
-            if (courtMapper.update(null, update) != 1) {
-                throw new CourtStateConflictException("场地状态已被其他操作修改，请刷新后重试");
-            }
-
-            return loadRequiredCourtSummary(venueId, courtId);
-        } catch (DataAccessException exception) {
-            log.error("切换场地状态失败，venueId={}，courtId={}，错误类型={}",
-                    venueId, courtId, exception.getClass().getSimpleName());
-            throw new CourtServiceUnavailableException("场地服务暂不可用");
-        }
+        });
     }
 
-    private void requireWritableVenue(AuthenticatedUser currentUser, Long venueId, boolean lockVenueRow) {
+    private void requireWritableVenue(Long merchantId, Long venueId, boolean lockVenueRow) {
         VenueEntity venue = lockVenueRow
-                ? venueService.lockOwnedVenueForMerchantWrite(currentUser, venueId)
-                : venueService.requireOwnedVenueForMerchantWrite(currentUser, venueId);
+                ? venueService.lockOwnedVenueForMerchantWrite(merchantId, venueId)
+                : venueService.requireOwnedVenueForMerchantWrite(merchantId, venueId);
         if (VenueStatus.FORCED_OFFLINE.equals(venue.getVenueStatus())) {
             throw new CourtStateConflictException("场馆已被平台强制下架，暂不允许管理场地");
         }

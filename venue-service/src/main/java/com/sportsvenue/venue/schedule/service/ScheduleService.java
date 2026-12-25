@@ -23,7 +23,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -47,17 +48,20 @@ public class ScheduleService {
     private final SpecialDateRuleMapper specialDateRuleMapper;
     private final VenueService venueService;
     private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
 
     public ScheduleService(
             BusinessScheduleRuleMapper scheduleRuleMapper,
             SpecialDateRuleMapper specialDateRuleMapper,
             VenueService venueService,
-            Clock applicationClock
+            Clock applicationClock,
+            PlatformTransactionManager transactionManager
     ) {
         this.scheduleRuleMapper = scheduleRuleMapper;
         this.specialDateRuleMapper = specialDateRuleMapper;
         this.venueService = venueService;
         this.clock = applicationClock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /**
@@ -146,15 +150,13 @@ public class ScheduleService {
 
     /**
      * 整周覆盖保存场馆常规营业排期（必须一次提交完整周一至周日 7 天配置）。
+     * 先在事务外校验入参并解析商家归属，再开启短事务写入。
      */
-    @Transactional(rollbackFor = Exception.class)
     public List<ScheduleRuleItem> replaceVenueSchedules(
             AuthenticatedUser currentUser,
             Long venueId,
             WeeklySchedulePutRequest request
     ) {
-        requireWritableVenue(currentUser, venueId, true);
-
         Map<Integer, ValidatedScheduleDay> validatedDays = new HashMap<>(7);
         for (ScheduleItemInput item : request.items()) {
             int weekday = item.weekday();
@@ -169,52 +171,56 @@ public class ScheduleService {
                 throw new InvalidScheduleRequestException("缺少星期配置: " + weekday);
             }
         }
+        Long merchantId = venueService.resolveActiveMerchantId(currentUser);
 
-        try {
-            List<BusinessScheduleRuleEntity> existingList = scheduleRuleMapper.selectList(
-                    Wrappers.lambdaQuery(BusinessScheduleRuleEntity.class)
-                            .eq(BusinessScheduleRuleEntity::getVenueId, venueId)
-            );
-            Map<Integer, BusinessScheduleRuleEntity> existingByWeekday = new HashMap<>(existingList.size());
-            for (BusinessScheduleRuleEntity existing : existingList) {
-                existingByWeekday.put(existing.getWeekday(), existing);
-            }
+        return transactionTemplate.execute(status -> {
+            requireWritableVenue(merchantId, venueId, true);
+            try {
+                List<BusinessScheduleRuleEntity> existingList = scheduleRuleMapper.selectList(
+                        Wrappers.lambdaQuery(BusinessScheduleRuleEntity.class)
+                                .eq(BusinessScheduleRuleEntity::getVenueId, venueId)
+                );
+                Map<Integer, BusinessScheduleRuleEntity> existingByWeekday = new HashMap<>(existingList.size());
+                for (BusinessScheduleRuleEntity existing : existingList) {
+                    existingByWeekday.put(existing.getWeekday(), existing);
+                }
 
-            for (int weekday = 1; weekday <= 7; weekday++) {
-                ValidatedScheduleDay day = validatedDays.get(weekday);
-                BusinessScheduleRuleEntity existing = existingByWeekday.get(weekday);
-                if (existing == null) {
-                    BusinessScheduleRuleEntity entity = new BusinessScheduleRuleEntity();
-                    entity.setVenueId(venueId);
-                    entity.setWeekday(day.weekday());
-                    entity.setIsOpen(day.isOpen());
-                    entity.setOpenTime(day.openTime());
-                    entity.setCloseTime(day.closeTime());
-                    entity.setVersion(0L);
-                    if (scheduleRuleMapper.insert(entity) != 1) {
-                        throw new ScheduleServiceUnavailableException("保存常规营业排期失败");
-                    }
-                } else {
-                    LambdaUpdateWrapper<BusinessScheduleRuleEntity> update = Wrappers
-                            .lambdaUpdate(BusinessScheduleRuleEntity.class)
-                            .eq(BusinessScheduleRuleEntity::getScheduleId, existing.getScheduleId())
-                            .eq(BusinessScheduleRuleEntity::getVersion, existing.getVersion())
-                            .set(BusinessScheduleRuleEntity::getIsOpen, day.isOpen())
-                            .set(BusinessScheduleRuleEntity::getOpenTime, day.openTime())
-                            .set(BusinessScheduleRuleEntity::getCloseTime, day.closeTime())
-                            .setSql("version = version + 1");
-                    if (scheduleRuleMapper.update(null, update) != 1) {
-                        throw new ScheduleStateConflictException("营业排期已被其他操作修改，请刷新后重试");
+                for (int weekday = 1; weekday <= 7; weekday++) {
+                    ValidatedScheduleDay day = validatedDays.get(weekday);
+                    BusinessScheduleRuleEntity existing = existingByWeekday.get(weekday);
+                    if (existing == null) {
+                        BusinessScheduleRuleEntity entity = new BusinessScheduleRuleEntity();
+                        entity.setVenueId(venueId);
+                        entity.setWeekday(day.weekday());
+                        entity.setIsOpen(day.isOpen());
+                        entity.setOpenTime(day.openTime());
+                        entity.setCloseTime(day.closeTime());
+                        entity.setVersion(0L);
+                        if (scheduleRuleMapper.insert(entity) != 1) {
+                            throw new ScheduleServiceUnavailableException("保存常规营业排期失败");
+                        }
+                    } else {
+                        LambdaUpdateWrapper<BusinessScheduleRuleEntity> update = Wrappers
+                                .lambdaUpdate(BusinessScheduleRuleEntity.class)
+                                .eq(BusinessScheduleRuleEntity::getScheduleId, existing.getScheduleId())
+                                .eq(BusinessScheduleRuleEntity::getVersion, existing.getVersion())
+                                .set(BusinessScheduleRuleEntity::getIsOpen, day.isOpen())
+                                .set(BusinessScheduleRuleEntity::getOpenTime, day.openTime())
+                                .set(BusinessScheduleRuleEntity::getCloseTime, day.closeTime())
+                                .setSql("version = version + 1");
+                        if (scheduleRuleMapper.update(null, update) != 1) {
+                            throw new ScheduleStateConflictException("营业排期已被其他操作修改，请刷新后重试");
+                        }
                     }
                 }
-            }
 
-            return loadOrderedSchedules(venueId);
-        } catch (DataAccessException exception) {
-            log.error("保存常规营业排期失败，venueId={}，错误类型={}",
-                    venueId, exception.getClass().getSimpleName());
-            throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
-        }
+                return loadOrderedSchedules(venueId);
+            } catch (DataAccessException exception) {
+                log.error("保存常规营业排期失败，venueId={}，错误类型={}",
+                        venueId, exception.getClass().getSimpleName());
+                throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
+            }
+        });
     }
 
     /**
@@ -251,102 +257,106 @@ public class ScheduleService {
     /**
      * 新增或覆盖指定日期的特殊营业/闭馆规则（禁止设置早于场馆当地今日的历史日期）。
      */
-    @Transactional(rollbackFor = Exception.class)
     public SpecialDateRuleItem upsertSpecialDateRule(
             AuthenticatedUser currentUser,
             Long venueId,
             LocalDate businessDate,
             SpecialDateUpsertRequest request
     ) {
-        VenueEntity venue = requireWritableVenue(currentUser, venueId, true);
-        LocalDate venueToday = LocalDate.now(clock.withZone(ZoneId.of(venue.getZoneId())));
-        if (businessDate.isBefore(venueToday)) {
-            throw new InvalidScheduleRequestException("不能设置早于场馆当地今日（" + venueToday + "）的历史日期规则");
-        }
-
         ValidatedTimeRange times = validateTimeRange(request.isOpen(), request.openTime(), request.closeTime());
         String remark = request.remark() == null ? "" : request.remark().trim();
+        Long merchantId = venueService.resolveActiveMerchantId(currentUser);
 
-        try {
-            SpecialDateRuleEntity existing = specialDateRuleMapper.selectOne(
-                    Wrappers.lambdaQuery(SpecialDateRuleEntity.class)
-                            .eq(SpecialDateRuleEntity::getVenueId, venueId)
-                            .eq(SpecialDateRuleEntity::getBusinessDate, businessDate)
-            );
-
-            if (existing == null) {
-                SpecialDateRuleEntity entity = new SpecialDateRuleEntity();
-                entity.setVenueId(venueId);
-                entity.setBusinessDate(businessDate);
-                entity.setIsOpen(times.isOpen());
-                entity.setOpenTime(times.openTime());
-                entity.setCloseTime(times.closeTime());
-                entity.setRemark(remark);
-                entity.setVersion(0L);
-                if (specialDateRuleMapper.insert(entity) != 1) {
-                    throw new ScheduleServiceUnavailableException("保存特殊日期规则失败");
-                }
-            } else {
-                LambdaUpdateWrapper<SpecialDateRuleEntity> update = Wrappers
-                        .lambdaUpdate(SpecialDateRuleEntity.class)
-                        .eq(SpecialDateRuleEntity::getSpecialRuleId, existing.getSpecialRuleId())
-                        .eq(SpecialDateRuleEntity::getVersion, existing.getVersion())
-                        .set(SpecialDateRuleEntity::getIsOpen, times.isOpen())
-                        .set(SpecialDateRuleEntity::getOpenTime, times.openTime())
-                        .set(SpecialDateRuleEntity::getCloseTime, times.closeTime())
-                        .set(SpecialDateRuleEntity::getRemark, remark)
-                        .setSql("version = version + 1");
-                if (specialDateRuleMapper.update(null, update) != 1) {
-                    throw new ScheduleStateConflictException("特殊日期规则已被其他操作修改，请刷新后重试");
-                }
+        return transactionTemplate.execute(status -> {
+            VenueEntity venue = requireWritableVenue(merchantId, venueId, true);
+            LocalDate venueToday = LocalDate.now(clock.withZone(ZoneId.of(venue.getZoneId())));
+            if (businessDate.isBefore(venueToday)) {
+                throw new InvalidScheduleRequestException("不能设置早于场馆当地今日（" + venueToday + "）的历史日期规则");
             }
 
-            SpecialDateRuleEntity saved = specialDateRuleMapper.selectOne(
-                    Wrappers.lambdaQuery(SpecialDateRuleEntity.class)
-                            .eq(SpecialDateRuleEntity::getVenueId, venueId)
-                            .eq(SpecialDateRuleEntity::getBusinessDate, businessDate)
-            );
-            if (saved == null) {
-                throw new ScheduleServiceUnavailableException("读取特殊日期规则失败");
+            try {
+                SpecialDateRuleEntity existing = specialDateRuleMapper.selectOne(
+                        Wrappers.lambdaQuery(SpecialDateRuleEntity.class)
+                                .eq(SpecialDateRuleEntity::getVenueId, venueId)
+                                .eq(SpecialDateRuleEntity::getBusinessDate, businessDate)
+                );
+
+                if (existing == null) {
+                    SpecialDateRuleEntity entity = new SpecialDateRuleEntity();
+                    entity.setVenueId(venueId);
+                    entity.setBusinessDate(businessDate);
+                    entity.setIsOpen(times.isOpen());
+                    entity.setOpenTime(times.openTime());
+                    entity.setCloseTime(times.closeTime());
+                    entity.setRemark(remark);
+                    entity.setVersion(0L);
+                    if (specialDateRuleMapper.insert(entity) != 1) {
+                        throw new ScheduleServiceUnavailableException("保存特殊日期规则失败");
+                    }
+                } else {
+                    LambdaUpdateWrapper<SpecialDateRuleEntity> update = Wrappers
+                            .lambdaUpdate(SpecialDateRuleEntity.class)
+                            .eq(SpecialDateRuleEntity::getSpecialRuleId, existing.getSpecialRuleId())
+                            .eq(SpecialDateRuleEntity::getVersion, existing.getVersion())
+                            .set(SpecialDateRuleEntity::getIsOpen, times.isOpen())
+                            .set(SpecialDateRuleEntity::getOpenTime, times.openTime())
+                            .set(SpecialDateRuleEntity::getCloseTime, times.closeTime())
+                            .set(SpecialDateRuleEntity::getRemark, remark)
+                            .setSql("version = version + 1");
+                    if (specialDateRuleMapper.update(null, update) != 1) {
+                        throw new ScheduleStateConflictException("特殊日期规则已被其他操作修改，请刷新后重试");
+                    }
+                }
+
+                SpecialDateRuleEntity saved = specialDateRuleMapper.selectOne(
+                        Wrappers.lambdaQuery(SpecialDateRuleEntity.class)
+                                .eq(SpecialDateRuleEntity::getVenueId, venueId)
+                                .eq(SpecialDateRuleEntity::getBusinessDate, businessDate)
+                );
+                if (saved == null) {
+                    throw new ScheduleServiceUnavailableException("读取特殊日期规则失败");
+                }
+                return SpecialDateRuleItem.from(saved);
+            } catch (DataAccessException exception) {
+                log.error("保存特殊日期规则失败，venueId={}，businessDate={}，错误类型={}",
+                        venueId, businessDate, exception.getClass().getSimpleName());
+                throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
             }
-            return SpecialDateRuleItem.from(saved);
-        } catch (DataAccessException exception) {
-            log.error("保存特殊日期规则失败，venueId={}，businessDate={}，错误类型={}",
-                    venueId, businessDate, exception.getClass().getSimpleName());
-            throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
-        }
+        });
     }
 
     /**
      * 删除指定特殊日期规则，恢复按常规星期排期生效。
      */
-    @Transactional(rollbackFor = Exception.class)
     public void deleteSpecialDateRule(
             AuthenticatedUser currentUser,
             Long venueId,
             LocalDate businessDate
     ) {
-        requireWritableVenue(currentUser, venueId, false);
-        try {
-            int deleted = specialDateRuleMapper.delete(
-                    Wrappers.lambdaQuery(SpecialDateRuleEntity.class)
-                            .eq(SpecialDateRuleEntity::getVenueId, venueId)
-                            .eq(SpecialDateRuleEntity::getBusinessDate, businessDate)
-            );
-            if (deleted == 0) {
-                throw new SpecialDateNotFoundException("该日期未配置特殊营业规则");
+        Long merchantId = venueService.resolveActiveMerchantId(currentUser);
+        transactionTemplate.executeWithoutResult(status -> {
+            requireWritableVenue(merchantId, venueId, false);
+            try {
+                int deleted = specialDateRuleMapper.delete(
+                        Wrappers.lambdaQuery(SpecialDateRuleEntity.class)
+                                .eq(SpecialDateRuleEntity::getVenueId, venueId)
+                                .eq(SpecialDateRuleEntity::getBusinessDate, businessDate)
+                );
+                if (deleted == 0) {
+                    throw new SpecialDateNotFoundException("该日期未配置特殊营业规则");
+                }
+            } catch (DataAccessException exception) {
+                log.error("删除特殊日期规则失败，venueId={}，businessDate={}，错误类型={}",
+                        venueId, businessDate, exception.getClass().getSimpleName());
+                throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
             }
-        } catch (DataAccessException exception) {
-            log.error("删除特殊日期规则失败，venueId={}，businessDate={}，错误类型={}",
-                    venueId, businessDate, exception.getClass().getSimpleName());
-            throw new ScheduleServiceUnavailableException("营业排期服务暂不可用");
-        }
+        });
     }
 
-    private VenueEntity requireWritableVenue(AuthenticatedUser currentUser, Long venueId, boolean lockVenueRow) {
+    private VenueEntity requireWritableVenue(Long merchantId, Long venueId, boolean lockVenueRow) {
         VenueEntity venue = lockVenueRow
-                ? venueService.lockOwnedVenueForMerchantWrite(currentUser, venueId)
-                : venueService.requireOwnedVenueForMerchantWrite(currentUser, venueId);
+                ? venueService.lockOwnedVenueForMerchantWrite(merchantId, venueId)
+                : venueService.requireOwnedVenueForMerchantWrite(merchantId, venueId);
         if (VenueStatus.FORCED_OFFLINE.equals(venue.getVenueStatus())) {
             throw new ScheduleStateConflictException("场馆已被平台强制下架，暂不允许修改营业排期");
         }

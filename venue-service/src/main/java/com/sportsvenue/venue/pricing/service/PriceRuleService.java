@@ -25,7 +25,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -67,17 +68,20 @@ public class PriceRuleService {
     private final VenueService venueService;
     private final CourtService courtService;
     private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
 
     public PriceRuleService(
             PriceRuleMapper priceRuleMapper,
             VenueService venueService,
             CourtService courtService,
-            Clock applicationClock
+            Clock applicationClock,
+            PlatformTransactionManager transactionManager
     ) {
         this.priceRuleMapper = priceRuleMapper;
         this.venueService = venueService;
         this.courtService = courtService;
         this.clock = applicationClock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /**
@@ -204,79 +208,86 @@ public class PriceRuleService {
 
     /**
      * 新增价格规则：同维度下存在重叠时段时自动拆分覆盖旧区间并合并相邻同价区间。
+     * 先在事务外向 user-service 解析商家归属，再开启短事务写入。
      */
-    @Transactional(rollbackFor = Exception.class)
     public PriceRuleItem createPriceRule(
             AuthenticatedUser currentUser,
             Long venueId,
             PriceRuleUpsertRequest request
     ) {
-        VenueEntity venue = requireWritableVenue(currentUser, venueId, true);
-        ValidatedRuleInput input = validateAndNormalizeInput(venue, request);
+        Long merchantId = venueService.resolveActiveMerchantId(currentUser);
+        return transactionTemplate.execute(status -> {
+            VenueEntity venue = requireWritableVenue(merchantId, venueId, true);
+            ValidatedRuleInput input = validateAndNormalizeInput(venue, request);
 
-        try {
-            return applyDimensionMergeAndSave(venueId, input);
-        } catch (DataAccessException exception) {
-            log.error("新增价格规则失败，venueId={}，错误类型={}",
-                    venueId, exception.getClass().getSimpleName());
-            throw new PriceRuleServiceUnavailableException("价格规则服务暂不可用");
-        }
+            try {
+                return applyDimensionMergeAndSave(venueId, input);
+            } catch (DataAccessException exception) {
+                log.error("新增价格规则失败，venueId={}，错误类型={}",
+                        venueId, exception.getClass().getSimpleName());
+                throw new PriceRuleServiceUnavailableException("价格规则服务暂不可用");
+            }
+        });
     }
 
     /**
      * 修改价格规则：支持修改适用范围、日期维度、时段或单价，自动处理目标维度区间拆分合并。
      */
-    @Transactional(rollbackFor = Exception.class)
     public PriceRuleItem updatePriceRule(
             AuthenticatedUser currentUser,
             Long venueId,
             Long priceRuleId,
             PriceRuleUpsertRequest request
     ) {
-        VenueEntity venue = requireWritableVenue(currentUser, venueId, true);
-        ValidatedRuleInput input = validateAndNormalizeInput(venue, request);
+        Long merchantId = venueService.resolveActiveMerchantId(currentUser);
+        return transactionTemplate.execute(status -> {
+            VenueEntity venue = requireWritableVenue(merchantId, venueId, true);
+            ValidatedRuleInput input = validateAndNormalizeInput(venue, request);
 
-        try {
-            PriceRuleEntity existing = loadRequiredRuleInVenue(venueId, priceRuleId);
-            if (priceRuleMapper.delete(
-                    Wrappers.lambdaQuery(PriceRuleEntity.class)
-                            .eq(PriceRuleEntity::getPriceRuleId, existing.getPriceRuleId())
-                            .eq(PriceRuleEntity::getVenueId, venueId)
-            ) != 1) {
-                throw new PriceRuleStateConflictException("价格规则已被其他操作修改，请刷新后重试");
+            try {
+                PriceRuleEntity existing = loadRequiredRuleInVenue(venueId, priceRuleId);
+                if (priceRuleMapper.delete(
+                        Wrappers.lambdaQuery(PriceRuleEntity.class)
+                                .eq(PriceRuleEntity::getPriceRuleId, existing.getPriceRuleId())
+                                .eq(PriceRuleEntity::getVenueId, venueId)
+                ) != 1) {
+                    throw new PriceRuleStateConflictException("价格规则已被其他操作修改，请刷新后重试");
+                }
+                return applyDimensionMergeAndSave(venueId, input);
+            } catch (DataAccessException exception) {
+                log.error("更新价格规则失败，venueId={}，priceRuleId={}，错误类型={}",
+                        venueId, priceRuleId, exception.getClass().getSimpleName());
+                throw new PriceRuleServiceUnavailableException("价格规则服务暂不可用");
             }
-            return applyDimensionMergeAndSave(venueId, input);
-        } catch (DataAccessException exception) {
-            log.error("更新价格规则失败，venueId={}，priceRuleId={}，错误类型={}",
-                    venueId, priceRuleId, exception.getClass().getSimpleName());
-            throw new PriceRuleServiceUnavailableException("价格规则服务暂不可用");
-        }
+        });
     }
 
     /**
      * 删除指定价格规则（物理删除，不影响历史订单价格快照）。
      */
-    @Transactional(rollbackFor = Exception.class)
     public void deletePriceRule(
             AuthenticatedUser currentUser,
             Long venueId,
             Long priceRuleId
     ) {
-        requireWritableVenue(currentUser, venueId, false);
-        try {
-            int deleted = priceRuleMapper.delete(
-                    Wrappers.lambdaQuery(PriceRuleEntity.class)
-                            .eq(PriceRuleEntity::getVenueId, venueId)
-                            .eq(PriceRuleEntity::getPriceRuleId, priceRuleId)
-            );
-            if (deleted == 0) {
-                throw new PriceRuleNotFoundException("价格规则不存在");
+        Long merchantId = venueService.resolveActiveMerchantId(currentUser);
+        transactionTemplate.executeWithoutResult(status -> {
+            requireWritableVenue(merchantId, venueId, false);
+            try {
+                int deleted = priceRuleMapper.delete(
+                        Wrappers.lambdaQuery(PriceRuleEntity.class)
+                                .eq(PriceRuleEntity::getVenueId, venueId)
+                                .eq(PriceRuleEntity::getPriceRuleId, priceRuleId)
+                );
+                if (deleted == 0) {
+                    throw new PriceRuleNotFoundException("价格规则不存在");
+                }
+            } catch (DataAccessException exception) {
+                log.error("删除价格规则失败，venueId={}，priceRuleId={}，错误类型={}",
+                        venueId, priceRuleId, exception.getClass().getSimpleName());
+                throw new PriceRuleServiceUnavailableException("价格规则服务暂不可用");
             }
-        } catch (DataAccessException exception) {
-            log.error("删除价格规则失败，venueId={}，priceRuleId={}，错误类型={}",
-                    venueId, priceRuleId, exception.getClass().getSimpleName());
-            throw new PriceRuleServiceUnavailableException("价格规则服务暂不可用");
-        }
+        });
     }
 
     private PriceRuleItem applyDimensionMergeAndSave(Long venueId, ValidatedRuleInput input) {
@@ -348,10 +359,10 @@ public class PriceRuleService {
         return query;
     }
 
-    private VenueEntity requireWritableVenue(AuthenticatedUser currentUser, Long venueId, boolean lockVenueRow) {
+    private VenueEntity requireWritableVenue(Long merchantId, Long venueId, boolean lockVenueRow) {
         VenueEntity venue = lockVenueRow
-                ? venueService.lockOwnedVenueForMerchantWrite(currentUser, venueId)
-                : venueService.requireOwnedVenueForMerchantWrite(currentUser, venueId);
+                ? venueService.lockOwnedVenueForMerchantWrite(merchantId, venueId)
+                : venueService.requireOwnedVenueForMerchantWrite(merchantId, venueId);
         if (VenueStatus.FORCED_OFFLINE.equals(venue.getVenueStatus())) {
             throw new PriceRuleStateConflictException("场馆已被平台强制下架，暂不允许修改价格规则");
         }

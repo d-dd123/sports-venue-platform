@@ -159,7 +159,19 @@
 - **效果记录**：[i-10-scheduling-and-dead-starvation.md](records/i-10-scheduling-and-dead-starvation.md)
 
 ### I-11：长事务内执行同步远程 HTTP 与耗时 BCrypt 计算
-- 待解决后填入。
+- **状态**：已解决（零表结构变更）
+- **1. 解耦商家审批事务与跨服务激活，消除状态分裂**：
+  - `MerchantService.reviewApplication` 移除方法级 `@Transactional`，改用 `TransactionTemplate`：`APPROVE` 先在短事务内 `selectByIdForUpdate` 提交 `ACTIVE` 与审计并释放行锁，再在事务外幂等调用 `user-service` 激活成员与 `MERCHANT` 角色；遇确定性 404/409 按 `afterVersion` CAS 回退回 `PENDING`，遇超时/5xx 保留 `ACTIVE` 并支持管理员幂等重试收敛。
+  - **涉及文件**：[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L198-L355)
+- **2. 移出 `user-service` 事务内 BCrypt 与 Redis 操作**：
+  - `AccountService.changeCurrentPhone` 与 `changeCurrentPassword` 移除 `@Transactional`（单条 CAS `UPDATE` 天然原子），直接尽力清理当前会话；
+  - `RegistrationService.register` 改为事务外查询 `USER` 角色、计算 BCrypt 哈希、通过 `IdWorker.getId()` 预生成雪花 ID 并创建 Redis 会话，仅用极短 `TransactionTemplate` 原子插入 `user_account` + `user_role`，异常回滚时在事务外补偿删除 Redis 会话。
+  - **涉及文件**：[AccountService.java](../../user-service/src/main/java/com/sportsvenue/user/account/service/AccountService.java#L110-L208)、[RegistrationService.java](../../user-service/src/main/java/com/sportsvenue/user/auth/service/RegistrationService.java#L65-L143)
+- **3. 移出 `venue-service` 13 个商家写接口与 `booking-service` 2 处幂等回放的事务内只读 HTTP**：
+  - `VenueService` 新增无事务 `resolveActiveMerchantId`，`VenueService`、`CourtService`、`ScheduleService`、`PriceRuleService`、`GovernanceAppealService` 全部 13 个商家写接口改为事务外解析 `merchantId` 与入参校验、短事务内纯本地 DB 读写；
+  - `BookingService` 建单与取消的 `HoldStepResult` / `CancelEnterStepResult` 改为携带 `existingIdempotency`，退出 DB 事务与 Redis 锁后再调 `order-service` 执行幂等回放。
+  - **涉及文件**：[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L96-L290)、[CourtService.java](../../venue-service/src/main/java/com/sportsvenue/venue/court/service/CourtService.java#L104-L248)、[ScheduleService.java](../../venue-service/src/main/java/com/sportsvenue/venue/schedule/service/ScheduleService.java#L152-L360)、[PriceRuleService.java](../../venue-service/src/main/java/com/sportsvenue/venue/pricing/service/PriceRuleService.java#L210-L295)、[GovernanceAppealService.java](../../venue-service/src/main/java/com/sportsvenue/venue/appeal/service/GovernanceAppealService.java#L105-L216)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L204-L211)、[L314-L335](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L314-L335)、[L793-L804](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L793-L804)
+- **效果记录**：[i-11-transaction-boundaries.md](records/i-11-transaction-boundaries.md)
 
 ### I-12：网关鉴权零缓存，全量请求穿透 `user-service` 与 MySQL
 - 待解决后填入。

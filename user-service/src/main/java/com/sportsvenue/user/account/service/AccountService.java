@@ -22,9 +22,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.HashMap;
 import java.util.List;
@@ -108,9 +105,9 @@ public class AccountService {
     /**
      * 验证当前密码后更换当前用户登录手机号：
      * 先校验当前密码，再比对手机号；提交当前手机号按成功空操作处理；
-     * 实际更换成功后递增 token_version 使该用户所有设备令牌失效，并在事务提交后清理当前设备 Redis 会话。
+     * 单条 CAS UPDATE 天然原子，不包裹事务以免 BCrypt 占用数据库连接；
+     * 实际更换成功后递增 token_version 使该用户所有设备令牌失效，并尽力清理当前设备 Redis 会话。
      */
-    @Transactional(rollbackFor = Exception.class)
     public UserProfile changeCurrentPhone(
             AuthenticatedUser currentUser,
             PhoneChangeRequest request
@@ -156,8 +153,8 @@ public class AccountService {
             throw new AccountSessionStaleException();
         }
 
-        // 事务提交后尽力清理当前设备 Redis 会话；所有设备的权威失效已由 token_version + 1 保证
-        scheduleCurrentSessionCleanupAfterCommit(currentUser.sessionId());
+        // CAS UPDATE 已自动提交，尽力清理当前设备 Redis 会话；所有设备的权威失效已由 token_version + 1 保证
+        revokeCurrentSessionBestEffort(currentUser.sessionId());
 
         account.setPhone(newPhone);
         return UserProfile.from(account, currentUser.roles());
@@ -166,9 +163,9 @@ public class AccountService {
     /**
      * 验证当前密码后修改当前用户登录密码：
      * 先校验当前密码，再校验新密码与当前密码不同；
-     * 修改成功后递增 token_version 使该用户所有设备令牌失效，并在事务提交后清理当前设备 Redis 会话。
+     * 单条 CAS UPDATE 天然原子，不包裹事务以免两次 BCrypt 占用数据库连接；
+     * 修改成功后递增 token_version 使该用户所有设备令牌失效，并尽力清理当前设备 Redis 会话。
      */
-    @Transactional(rollbackFor = Exception.class)
     public void changeCurrentPassword(
             AuthenticatedUser currentUser,
             PasswordChangeRequest request
@@ -206,8 +203,8 @@ public class AccountService {
             throw new AccountSessionStaleException();
         }
 
-        // 事务提交后尽力清理当前设备 Redis 会话；所有设备的权威失效已由 token_version + 1 保证
-        scheduleCurrentSessionCleanupAfterCommit(currentUser.sessionId());
+        // CAS UPDATE 已自动提交，尽力清理当前设备 Redis 会话；所有设备的权威失效已由 token_version + 1 保证
+        revokeCurrentSessionBestEffort(currentUser.sessionId());
     }
 
     /**
@@ -263,21 +260,6 @@ public class AccountService {
                     userId, exception.getClass().getSimpleName());
             throw new AccountStateUnavailableException();
         }
-    }
-
-    private void scheduleCurrentSessionCleanupAfterCommit(String sessionId) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            revokeCurrentSessionBestEffort(sessionId);
-                        }
-                    }
-            );
-            return;
-        }
-        revokeCurrentSessionBestEffort(sessionId);
     }
 
     private void revokeCurrentSessionBestEffort(String sessionId) {

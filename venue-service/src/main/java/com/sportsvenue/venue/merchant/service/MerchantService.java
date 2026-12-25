@@ -28,7 +28,9 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Objects;
@@ -45,6 +47,7 @@ public class MerchantService {
 
     private static final String TARGET_TYPE_MERCHANT = "MERCHANT";
     private static final String ACTION_REVIEW_APPROVE = "MERCHANT_REVIEW_APPROVE";
+    private static final String ACTION_REVIEW_APPROVE_ROLLBACK = "MERCHANT_REVIEW_APPROVE_ROLLBACK";
     private static final String ACTION_REVIEW_REJECT = "MERCHANT_REVIEW_REJECT";
     private static final String ACTION_STATUS_UPDATE = "MERCHANT_STATUS_UPDATE";
 
@@ -52,17 +55,20 @@ public class MerchantService {
     private final UserMembershipClient userMembershipClient;
     private final VenueAuditService auditService;
     private final ApplicationEventPublisher eventPublisher;
+    private final TransactionTemplate transactionTemplate;
 
     public MerchantService(
             MerchantMapper merchantMapper,
             UserMembershipClient userMembershipClient,
             VenueAuditService auditService,
-            ApplicationEventPublisher eventPublisher
+            ApplicationEventPublisher eventPublisher,
+            PlatformTransactionManager transactionManager
     ) {
         this.merchantMapper = merchantMapper;
         this.userMembershipClient = userMembershipClient;
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /**
@@ -188,12 +194,12 @@ public class MerchantService {
 
     /**
      * 平台管理员审核商家入驻申请：
-     * - APPROVE：置为 ACTIVE、记录审计并同步调用 user-service 激活成员关系 + 授予 MERCHANT + 递增 token_version；
-     *   若 user-service 调用失败，事务自动回滚，确保两边状态一致。
-     * - REJECT：置为 REJECTED 并记录审核原因，允许申请人修改重提。
+     * - APPROVE：先通过本地短事务置为 ACTIVE 并记录审计（释放行锁与连接），再在事务外幂等调用 user-service 激活成员与 MERCHANT 角色；
+     *   若 user-service 明确 404/409 拒绝（远端未提交），按 afterVersion CAS 回退回 PENDING；
+     *   若 user-service 超时/5xx（远端结果未知），保留本地 ACTIVE 防误驳回分裂，支持管理员再次点击通过幂等收敛。
+     * - REJECT：短事务置为 REJECTED 并记录审核原因，允许申请人修改重提。
      * 重试相同审核结果按幂等返回；相反结果或非法前置状态返回 409。
      */
-    @Transactional(rollbackFor = Exception.class)
     public MerchantApplication reviewApplication(
             AuthenticatedUser admin,
             Long merchantId,
@@ -202,20 +208,48 @@ public class MerchantService {
         String decision = request.decision().trim();
         String reason = request.reason().trim();
 
-        try {
-            MerchantEntity entity = merchantMapper.selectById(merchantId);
-            if (entity == null) {
-                throw new MerchantNotFoundException("商家入驻申请不存在");
-            }
-
-            if (MerchantReviewDecision.APPROVE.equals(decision)) {
-                if (MerchantStatus.ACTIVE.equals(entity.getMerchantStatus())) {
-                    userMembershipClient.activateMerchantMembership(
-                            entity.getApplicantUserId(),
-                            entity.getMerchantId(),
-                            admin.userId()
+        if (MerchantReviewDecision.APPROVE.equals(decision)) {
+            ApproveCommitOutcome commitOutcome = commitMerchantApprovalInTx(admin, merchantId, reason);
+            try {
+                userMembershipClient.activateMerchantMembership(
+                        commitOutcome.applicantUserId(),
+                        merchantId,
+                        admin.userId()
+                );
+            } catch (MerchantStateConflictException | MerchantNotFoundException deterministicRejection) {
+                if (!commitOutcome.alreadyActive()) {
+                    compensateRevertApprovedToPending(
+                            admin.userId(),
+                            merchantId,
+                            commitOutcome.afterVersion(),
+                            deterministicRejection.getMessage()
                     );
-                    return MerchantApplication.from(entity);
+                }
+                throw deterministicRejection;
+            } catch (MerchantServiceUnavailableException unavailable) {
+                log.error("商家已提交 ACTIVE 但同步激活 user-service 成员暂未确认（保留 ACTIVE，可重复点击通过幂等收敛），merchantId={}，applicantUserId={}",
+                        merchantId, commitOutcome.applicantUserId());
+                throw new MerchantServiceUnavailableException("商家审核已生效，但用户商家权限同步暂未确认，请稍后再次点击通过完成同步");
+            }
+            return loadRequiredApplicationSafely(merchantId);
+        }
+
+        return commitMerchantRejectionInTx(admin, merchantId, reason);
+    }
+
+    private ApproveCommitOutcome commitMerchantApprovalInTx(
+            AuthenticatedUser admin,
+            Long merchantId,
+            String reason
+    ) {
+        try {
+            ApproveCommitOutcome outcome = transactionTemplate.execute(status -> {
+                MerchantEntity entity = merchantMapper.selectByIdForUpdate(merchantId);
+                if (entity == null) {
+                    throw new MerchantNotFoundException("商家入驻申请不存在");
+                }
+                if (MerchantStatus.ACTIVE.equals(entity.getMerchantStatus())) {
+                    return new ApproveCommitOutcome(entity.getApplicantUserId(), entity.getVersion(), true);
                 }
                 if (!MerchantStatus.PENDING.equals(entity.getMerchantStatus())) {
                     throw new MerchantStateConflictException("当前商家状态不允许审核通过");
@@ -239,43 +273,103 @@ public class MerchantService {
                         afterVersion,
                         reason
                 );
-                // 在事务内同步调用 user-service；失败则回滚上述状态与审计变更
-                userMembershipClient.activateMerchantMembership(
-                        entity.getApplicantUserId(),
+                return new ApproveCommitOutcome(entity.getApplicantUserId(), afterVersion, false);
+            });
+            if (outcome == null) {
+                throw new MerchantServiceUnavailableException("商家审核处理异常");
+            }
+            return outcome;
+        } catch (DataAccessException exception) {
+            log.error("提交商家审核通过失败，merchantId={}，错误类型={}",
+                    merchantId, exception.getClass().getSimpleName());
+            throw new MerchantServiceUnavailableException("商家服务暂不可用");
+        }
+    }
+
+    private void compensateRevertApprovedToPending(
+            Long adminUserId,
+            Long merchantId,
+            long expectedVersion,
+            String rejectionReason
+    ) {
+        try {
+            transactionTemplate.executeWithoutResult(status -> {
+                LambdaUpdateWrapper<MerchantEntity> revert = Wrappers.lambdaUpdate(MerchantEntity.class)
+                        .eq(MerchantEntity::getMerchantId, merchantId)
+                        .eq(MerchantEntity::getMerchantStatus, MerchantStatus.ACTIVE)
+                        .eq(MerchantEntity::getVersion, expectedVersion)
+                        .set(MerchantEntity::getMerchantStatus, MerchantStatus.PENDING)
+                        .set(MerchantEntity::getReviewedByUserId, null)
+                        .set(MerchantEntity::getReviewReason, null)
+                        .setSql("version = version + 1");
+                if (merchantMapper.update(null, revert) == 1) {
+                    auditService.recordSuccess(
+                            adminUserId,
+                            ACTION_REVIEW_APPROVE_ROLLBACK,
+                            TARGET_TYPE_MERCHANT,
+                            merchantId.toString(),
+                            expectedVersion,
+                            expectedVersion + 1,
+                            rejectionReason == null ? "USER_MEMBERSHIP_REJECTED" : rejectionReason
+                    );
+                }
+            });
+        } catch (Exception ex) {
+            log.error("回退未完成成员激活的商家状态失败，merchantId={}，expectedVersion={}",
+                    merchantId, expectedVersion, ex);
+        }
+    }
+
+    private MerchantApplication commitMerchantRejectionInTx(
+            AuthenticatedUser admin,
+            Long merchantId,
+            String reason
+    ) {
+        try {
+            return transactionTemplate.execute(status -> {
+                MerchantEntity entity = merchantMapper.selectByIdForUpdate(merchantId);
+                if (entity == null) {
+                    throw new MerchantNotFoundException("商家入驻申请不存在");
+                }
+                if (MerchantStatus.REJECTED.equals(entity.getMerchantStatus())) {
+                    return MerchantApplication.from(entity);
+                }
+                if (!MerchantStatus.PENDING.equals(entity.getMerchantStatus())) {
+                    throw new MerchantStateConflictException("当前商家状态不允许驳回");
+                }
+
+                long beforeVersion = entity.getVersion();
+                long afterVersion = beforeVersion + 1;
+                updateMerchantReviewState(
                         entity.getMerchantId(),
-                        admin.userId()
+                        beforeVersion,
+                        MerchantStatus.REJECTED,
+                        admin.userId(),
+                        reason
+                );
+                auditService.recordSuccess(
+                        admin.userId(),
+                        ACTION_REVIEW_REJECT,
+                        TARGET_TYPE_MERCHANT,
+                        merchantId.toString(),
+                        beforeVersion,
+                        afterVersion,
+                        reason
                 );
                 return loadRequiredApplication(merchantId);
-            }
+            });
+        } catch (DataAccessException exception) {
+            log.error("驳回商家入驻申请失败，merchantId={}，错误类型={}",
+                    merchantId, exception.getClass().getSimpleName());
+            throw new MerchantServiceUnavailableException("商家服务暂不可用");
+        }
+    }
 
-            if (MerchantStatus.REJECTED.equals(entity.getMerchantStatus())) {
-                return MerchantApplication.from(entity);
-            }
-            if (!MerchantStatus.PENDING.equals(entity.getMerchantStatus())) {
-                throw new MerchantStateConflictException("当前商家状态不允许驳回");
-            }
-
-            long beforeVersion = entity.getVersion();
-            long afterVersion = beforeVersion + 1;
-            updateMerchantReviewState(
-                    entity.getMerchantId(),
-                    beforeVersion,
-                    MerchantStatus.REJECTED,
-                    admin.userId(),
-                    reason
-            );
-            auditService.recordSuccess(
-                    admin.userId(),
-                    ACTION_REVIEW_REJECT,
-                    TARGET_TYPE_MERCHANT,
-                    merchantId.toString(),
-                    beforeVersion,
-                    afterVersion,
-                    reason
-            );
+    private MerchantApplication loadRequiredApplicationSafely(Long merchantId) {
+        try {
             return loadRequiredApplication(merchantId);
         } catch (DataAccessException exception) {
-            log.error("审核商家入驻申请失败，merchantId={}，错误类型={}",
+            log.error("读取已审核商家记录失败，merchantId={}，错误类型={}",
                     merchantId, exception.getClass().getSimpleName());
             throw new MerchantServiceUnavailableException("商家服务暂不可用");
         }
@@ -383,6 +477,13 @@ public class MerchantService {
             case MerchantStatus.DISABLED -> "关联商家主体已被停用，请联系平台管理员处理";
             default -> "当前商家状态不允许重复申请";
         };
+    }
+
+    private record ApproveCommitOutcome(
+            Long applicantUserId,
+            long afterVersion,
+            boolean alreadyActive
+    ) {
     }
 
     private static final class InvalidMerchantQueryException extends BusinessException {

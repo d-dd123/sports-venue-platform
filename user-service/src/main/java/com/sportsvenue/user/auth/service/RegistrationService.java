@@ -1,6 +1,7 @@
 package com.sportsvenue.user.auth.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.sportsvenue.user.account.constant.AccountStatus;
 import com.sportsvenue.user.account.dto.UserProfile;
@@ -22,14 +23,14 @@ import com.sportsvenue.user.security.session.CreatedRefreshSession;
 import com.sportsvenue.user.security.session.RefreshSessionService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 
 /**
  * 用户注册编排服务：创建账号、授予 USER 角色并签发首个登录会话。
+ * 将 BCrypt 哈希与 Redis 会话创建移出数据库事务，仅用极短事务原子写入 user_account 与 user_role。
  */
 @Service
 public class RegistrationService {
@@ -42,6 +43,7 @@ public class RegistrationService {
     private final PasswordHasher passwordHasher;
     private final DefaultNicknameGenerator nicknameGenerator;
     private final RefreshSessionService refreshSessionService;
+    private final TransactionTemplate transactionTemplate;
 
     public RegistrationService(
             RoleMapper roleMapper,
@@ -49,7 +51,8 @@ public class RegistrationService {
             UserRoleMapper userRoleMapper,
             PasswordHasher passwordHasher,
             DefaultNicknameGenerator nicknameGenerator,
-            RefreshSessionService refreshSessionService
+            RefreshSessionService refreshSessionService,
+            PlatformTransactionManager transactionManager
     ) {
         this.roleMapper = roleMapper;
         this.userAccountMapper = userAccountMapper;
@@ -57,9 +60,9 @@ public class RegistrationService {
         this.passwordHasher = passwordHasher;
         this.nicknameGenerator = nicknameGenerator;
         this.refreshSessionService = refreshSessionService;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public AuthResult register(RegisterRequest request) {
         LambdaQueryWrapper<RoleEntity> roleQuery =
                 Wrappers.lambdaQuery(RoleEntity.class)
@@ -74,10 +77,21 @@ public class RegistrationService {
         String nickname = request.getNickname() == null
                 ? nicknameGenerator.generate()
                 : request.getNickname();
+        String passwordHash = passwordHasher.hash(request.getPassword());
+        long userId = IdWorker.getId();
+        List<String> roles = List.of(RoleCode.USER);
+
+        // 先在 DB 事务外创建 Redis 会话：若 Redis 不可用则直接失败，既不占 DB 连接也不残留孤立账号
+        CreatedRefreshSession createdSession = refreshSessionService.create(
+                userId,
+                0L,
+                roles
+        );
 
         UserAccountEntity account = new UserAccountEntity();
+        account.setUserId(userId);
         account.setPhone(request.getPhone());
-        account.setPasswordHash(passwordHasher.hash(request.getPassword()));
+        account.setPasswordHash(passwordHash);
         account.setNickname(nickname);
         account.setAccountStatus(AccountStatus.ACTIVE);
         account.setTokenVersion(0L);
@@ -86,48 +100,35 @@ public class RegistrationService {
         account.setVersion(0L);
 
         try {
-            int inserted = userAccountMapper.insert(account);
-            if (inserted != 1) {
-                throw new IllegalStateException("用户账号未能创建");
-            }
-        } catch (DuplicateKeyException exception) {
-            if (isPhoneUniqueConflict(exception)) {
-                throw new PhoneAlreadyRegisteredException();
-            }
-            throw exception;
-        }
-
-        UserRoleEntity assignment = new UserRoleEntity();
-        assignment.setUserId(account.getUserId());
-        assignment.setRoleId(userRole.getRoleId());
-        assignment.setGrantedByUserId(null);
-        assignment.setRevokedAt(null);
-        assignment.setAssignmentStatus(RoleStatus.ASSIGNMENT_ACTIVE);
-
-        int assigned = userRoleMapper.insert(assignment);
-        if (assigned != 1) {
-            throw new IllegalStateException("用户角色分配未能创建");
-        }
-
-        List<String> roles = List.of(RoleCode.USER);
-
-        CreatedRefreshSession createdSession = refreshSessionService.create(
-                account.getUserId(),
-                account.getTokenVersion(),
-                roles
-        );
-
-        // 数据库事务未提交时，补偿删除已写入 Redis 的刷新会话
-        TransactionSynchronizationManager.registerSynchronization(
-                new TransactionSynchronization() {
-                    @Override
-                    public void afterCompletion(int status) {
-                        if (status != STATUS_COMMITTED) {
-                            refreshSessionService.removeCreatedSession(createdSession);
-                        }
+            transactionTemplate.executeWithoutResult(status -> {
+                try {
+                    int inserted = userAccountMapper.insert(account);
+                    if (inserted != 1) {
+                        throw new IllegalStateException("用户账号未能创建");
                     }
+                } catch (DuplicateKeyException exception) {
+                    if (isPhoneUniqueConflict(exception)) {
+                        throw new PhoneAlreadyRegisteredException();
+                    }
+                    throw exception;
                 }
-        );
+
+                UserRoleEntity assignment = new UserRoleEntity();
+                assignment.setUserId(userId);
+                assignment.setRoleId(userRole.getRoleId());
+                assignment.setGrantedByUserId(null);
+                assignment.setRevokedAt(null);
+                assignment.setAssignmentStatus(RoleStatus.ASSIGNMENT_ACTIVE);
+
+                int assigned = userRoleMapper.insert(assignment);
+                if (assigned != 1) {
+                    throw new IllegalStateException("用户角色分配未能创建");
+                }
+            });
+        } catch (Throwable ex) {
+            refreshSessionService.removeCreatedSession(createdSession);
+            throw ex;
+        }
 
         return new AuthResult(
                 UserProfile.from(account, roles),

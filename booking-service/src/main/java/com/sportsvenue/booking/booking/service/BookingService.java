@@ -204,8 +204,8 @@ public class BookingService {
         if (holdStep == null) {
             throw new BookingServiceUnavailableException("预约处理异常，请稍后重试");
         }
-        if (holdStep.replayOutcome() != null) {
-            return holdStep.replayOutcome();
+        if (holdStep.existingIdempotency() != null) {
+            return handleExistingIdempotency(holdStep.existingIdempotency(), requestHash);
         }
 
         return createOrderAndFinalize(idempotencyKey, holdStep.booking(), holdStep.slots());
@@ -314,8 +314,8 @@ public class BookingService {
         if (enterStep == null) {
             throw new BookingServiceUnavailableException("取消预约处理异常，请稍后重试");
         }
-        if (enterStep.replayOutcome() != null) {
-            return enterStep.replayOutcome();
+        if (enterStep.existingIdempotency() != null) {
+            return handleExistingCancelIdempotency(enterStep.existingIdempotency(), bookingId, requestHash);
         }
 
         return requestOrderRefundAndTrack(idempotencyKey, enterStep.booking(), enterStep.cancelDeadlineUtc());
@@ -329,11 +329,7 @@ public class BookingService {
     ) {
         BookingIdempotencyEntity existingIdem = bookingIdempotencyMapper.findByKey(userId, idempotencyKey);
         if (existingIdem != null) {
-            return new CancelEnterStepResult(
-                    handleExistingCancelIdempotency(existingIdem, bookingId, requestHash),
-                    null,
-                    null
-            );
+            return new CancelEnterStepResult(existingIdem, null, null);
         }
 
         BookingEntity booking = bookingMapper.findByIdForUpdate(bookingId);
@@ -800,7 +796,7 @@ public class BookingService {
     ) {
         BookingIdempotencyEntity existingIdem = bookingIdempotencyMapper.findByKey(userId, idempotencyKey);
         if (existingIdem != null) {
-            return new HoldStepResult(handleExistingIdempotency(existingIdem, requestHash), null, null);
+            return new HoldStepResult(existingIdem, null, null);
         }
 
         int activeUnpaidCount = bookingMapper.countActiveUnpaidByUserId(userId);
@@ -1304,14 +1300,14 @@ public class BookingService {
     }
 
     private record HoldStepResult(
-            BookingCreationOutcome replayOutcome,
+            BookingIdempotencyEntity existingIdempotency,
             BookingEntity booking,
             List<BookingSlotEntity> slots
     ) {
     }
 
     private record CancelEnterStepResult(
-            BookingCancelOutcome replayOutcome,
+            BookingIdempotencyEntity existingIdempotency,
             BookingEntity booking,
             Instant cancelDeadlineUtc
     ) {

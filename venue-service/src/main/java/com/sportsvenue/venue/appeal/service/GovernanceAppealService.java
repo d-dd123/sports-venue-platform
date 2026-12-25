@@ -39,7 +39,9 @@ import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -74,6 +76,7 @@ public class GovernanceAppealService {
     private final VenueService venueService;
     private final VenueAuditService auditService;
     private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
 
     public GovernanceAppealService(
             GovernanceAppealMapper appealMapper,
@@ -83,7 +86,8 @@ public class GovernanceAppealService {
             MerchantService merchantService,
             VenueService venueService,
             VenueAuditService auditService,
-            Clock applicationClock
+            Clock applicationClock,
+            PlatformTransactionManager transactionManager
     ) {
         this.appealMapper = appealMapper;
         this.merchantMapper = merchantMapper;
@@ -93,116 +97,123 @@ public class GovernanceAppealService {
         this.venueService = venueService;
         this.auditService = auditService;
         this.clock = applicationClock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /**
      * 商家提交治理申诉：
      * - MERCHANT 申诉：仅允许 DISABLED 商家提交；
      * - VENUE 申诉：所属商家必须处于 ACTIVE，且目标场馆处于 FORCED_OFFLINE；
-     * - 数据库唯一约束保证同一目标同时最多存在一条 PENDING 申诉。
+     * - 数据库唯一约束保证同一目标同时最多存在一条 PENDING 申诉；
+     * - 先在事务外调用 user-service 解析商家归属，再开启短事务落库。
      */
-    @Transactional(rollbackFor = Exception.class)
     public GovernanceAppealSummary submitAppeal(
             AuthenticatedUser currentUser,
             GovernanceAppealCreateRequest request
     ) {
-        MerchantEntity merchant = resolveCurrentMerchant(currentUser);
+        if (!currentUser.hasAnyRole(ROLE_MERCHANT)) {
+            throw new AppealForbiddenException("仅认证商家账号可访问申诉功能");
+        }
         String targetType = request.targetType().trim();
         String appealContent = request.appealContent().trim();
         String contactName = trimToNull(request.contactName());
         String contactPhone = trimToNull(request.contactPhone());
+        Optional<Long> activeMerchantId = userMembershipClient.getActiveMerchantId(currentUser.userId());
 
-        try {
-            Long targetId;
-            Long venueId = null;
-            String reasonSnapshot;
-            VenueEntity venue = null;
-
-            if (AppealTargetType.MERCHANT.equals(targetType)) {
-                if (request.venueId() != null) {
-                    throw new InvalidAppealRequestException("商家停用申诉无需指定场馆 ID");
-                }
-                if (!MerchantStatus.DISABLED.equals(merchant.getMerchantStatus())) {
-                    throw new AppealStateConflictException("当前商家主体未处于停用状态，无需提交停用申诉");
-                }
-                targetId = merchant.getMerchantId();
-                reasonSnapshot = trimToNull(merchant.getReviewReason());
-            } else {
-                if (request.venueId() == null) {
-                    throw new InvalidAppealRequestException("场馆强下架申诉必须指定场馆 ID");
-                }
-                if (MerchantStatus.DISABLED.equals(merchant.getMerchantStatus())) {
-                    throw new AppealStateConflictException(
-                            "当前商家主体已被停用，请先提交并完成商家恢复申诉，再处理旗下场馆"
-                    );
-                }
-                venue = venueMapper.selectById(request.venueId());
-                if (venue == null) {
-                    throw new AppealNotFoundException("场馆不存在");
-                }
-                if (!Objects.equals(venue.getMerchantId(), merchant.getMerchantId())) {
-                    throw new AppealForbiddenException("无权对该场馆提交申诉");
-                }
-                if (!VenueStatus.FORCED_OFFLINE.equals(venue.getVenueStatus())) {
-                    throw new AppealStateConflictException("仅处于平台强制下架状态的场馆可提交整改申诉");
-                }
-                targetId = venue.getVenueId();
-                venueId = venue.getVenueId();
-                reasonSnapshot = trimToNull(venue.getStatusReason());
-            }
-
-            boolean pendingExists = appealMapper.selectCount(
-                    Wrappers.lambdaQuery(GovernanceAppealEntity.class)
-                            .eq(GovernanceAppealEntity::getTargetType, targetType)
-                            .eq(GovernanceAppealEntity::getTargetId, targetId)
-                            .eq(GovernanceAppealEntity::getAppealStatus, AppealStatus.PENDING)
-            ) > 0;
-            if (pendingExists) {
-                throw new AppealStateConflictException("当前目标已有待审核申诉，请等待平台处理结果后再操作");
-            }
-
-            GovernanceAppealEntity entity = new GovernanceAppealEntity();
-            entity.setTargetType(targetType);
-            entity.setTargetId(targetId);
-            entity.setMerchantId(merchant.getMerchantId());
-            entity.setVenueId(venueId);
-            entity.setSubmittedByUserId(currentUser.userId());
-            entity.setAppealStatus(AppealStatus.PENDING);
-            entity.setReasonSnapshot(reasonSnapshot);
-            entity.setAppealContent(appealContent);
-            entity.setContactName(contactName);
-            entity.setContactPhone(contactPhone);
-            entity.setVersion(0L);
-
+        return transactionTemplate.execute(status -> {
+            MerchantEntity merchant = resolveCurrentMerchantInDb(currentUser.userId(), activeMerchantId);
             try {
-                appealMapper.insert(entity);
-            } catch (DuplicateKeyException duplicateKeyException) {
-                throw new AppealStateConflictException("当前目标已有待审核申诉，请勿重复提交");
-            }
+                Long targetId;
+                Long venueId = null;
+                String reasonSnapshot;
+                VenueEntity venue = null;
 
-            auditService.recordSuccess(
-                    currentUser.userId(),
-                    ACTION_SUBMIT,
-                    TARGET_TYPE_APPEAL,
-                    entity.getAppealId().toString(),
-                    null,
-                    0L,
-                    targetType + ":" + targetId
-            );
-            GovernanceAppealEntity saved = appealMapper.selectById(entity.getAppealId());
-            if (saved == null) {
-                throw new AppealServiceUnavailableException("读取申诉记录失败");
+                if (AppealTargetType.MERCHANT.equals(targetType)) {
+                    if (request.venueId() != null) {
+                        throw new InvalidAppealRequestException("商家停用申诉无需指定场馆 ID");
+                    }
+                    if (!MerchantStatus.DISABLED.equals(merchant.getMerchantStatus())) {
+                        throw new AppealStateConflictException("当前商家主体未处于停用状态，无需提交停用申诉");
+                    }
+                    targetId = merchant.getMerchantId();
+                    reasonSnapshot = trimToNull(merchant.getReviewReason());
+                } else {
+                    if (request.venueId() == null) {
+                        throw new InvalidAppealRequestException("场馆强下架申诉必须指定场馆 ID");
+                    }
+                    if (MerchantStatus.DISABLED.equals(merchant.getMerchantStatus())) {
+                        throw new AppealStateConflictException(
+                                "当前商家主体已被停用，请先提交并完成商家恢复申诉，再处理旗下场馆"
+                        );
+                    }
+                    venue = venueMapper.selectById(request.venueId());
+                    if (venue == null) {
+                        throw new AppealNotFoundException("场馆不存在");
+                    }
+                    if (!Objects.equals(venue.getMerchantId(), merchant.getMerchantId())) {
+                        throw new AppealForbiddenException("无权对该场馆提交申诉");
+                    }
+                    if (!VenueStatus.FORCED_OFFLINE.equals(venue.getVenueStatus())) {
+                        throw new AppealStateConflictException("仅处于平台强制下架状态的场馆可提交整改申诉");
+                    }
+                    targetId = venue.getVenueId();
+                    venueId = venue.getVenueId();
+                    reasonSnapshot = trimToNull(venue.getStatusReason());
+                }
+
+                boolean pendingExists = appealMapper.selectCount(
+                        Wrappers.lambdaQuery(GovernanceAppealEntity.class)
+                                .eq(GovernanceAppealEntity::getTargetType, targetType)
+                                .eq(GovernanceAppealEntity::getTargetId, targetId)
+                                .eq(GovernanceAppealEntity::getAppealStatus, AppealStatus.PENDING)
+                ) > 0;
+                if (pendingExists) {
+                    throw new AppealStateConflictException("当前目标已有待审核申诉，请等待平台处理结果后再操作");
+                }
+
+                GovernanceAppealEntity entity = new GovernanceAppealEntity();
+                entity.setTargetType(targetType);
+                entity.setTargetId(targetId);
+                entity.setMerchantId(merchant.getMerchantId());
+                entity.setVenueId(venueId);
+                entity.setSubmittedByUserId(currentUser.userId());
+                entity.setAppealStatus(AppealStatus.PENDING);
+                entity.setReasonSnapshot(reasonSnapshot);
+                entity.setAppealContent(appealContent);
+                entity.setContactName(contactName);
+                entity.setContactPhone(contactPhone);
+                entity.setVersion(0L);
+
+                try {
+                    appealMapper.insert(entity);
+                } catch (DuplicateKeyException duplicateKeyException) {
+                    throw new AppealStateConflictException("当前目标已有待审核申诉，请勿重复提交");
+                }
+
+                auditService.recordSuccess(
+                        currentUser.userId(),
+                        ACTION_SUBMIT,
+                        TARGET_TYPE_APPEAL,
+                        entity.getAppealId().toString(),
+                        null,
+                        0L,
+                        targetType + ":" + targetId
+                );
+                GovernanceAppealEntity saved = appealMapper.selectById(entity.getAppealId());
+                if (saved == null) {
+                    throw new AppealServiceUnavailableException("读取申诉记录失败");
+                }
+                return GovernanceAppealSummary.from(
+                        saved,
+                        merchant.getBusinessName(),
+                        venue == null ? null : venue.getVenueName()
+                );
+            } catch (DataAccessException exception) {
+                log.error("提交治理申诉失败，userId={}，targetType={}，错误类型={}",
+                        currentUser.userId(), targetType, exception.getClass().getSimpleName());
+                throw new AppealServiceUnavailableException("申诉服务暂不可用");
             }
-            return GovernanceAppealSummary.from(
-                    saved,
-                    merchant.getBusinessName(),
-                    venue == null ? null : venue.getVenueName()
-            );
-        } catch (DataAccessException exception) {
-            log.error("提交治理申诉失败，userId={}，targetType={}，错误类型={}",
-                    currentUser.userId(), targetType, exception.getClass().getSimpleName());
-            throw new AppealServiceUnavailableException("申诉服务暂不可用");
-        }
+        });
     }
 
     /**
@@ -477,17 +488,21 @@ public class GovernanceAppealService {
         if (!currentUser.hasAnyRole(ROLE_MERCHANT)) {
             throw new AppealForbiddenException("仅认证商家账号可访问申诉功能");
         }
+        Optional<Long> merchantId = userMembershipClient.getActiveMerchantId(currentUser.userId());
+        return resolveCurrentMerchantInDb(currentUser.userId(), merchantId);
+    }
+
+    private MerchantEntity resolveCurrentMerchantInDb(Long userId, Optional<Long> activeMerchantId) {
         try {
-            Optional<Long> merchantId = userMembershipClient.getActiveMerchantId(currentUser.userId());
-            if (merchantId.isPresent()) {
-                MerchantEntity entity = merchantMapper.selectById(merchantId.get());
+            if (activeMerchantId.isPresent()) {
+                MerchantEntity entity = merchantMapper.selectById(activeMerchantId.get());
                 if (entity != null) {
                     return entity;
                 }
             }
             MerchantEntity fallback = merchantMapper.selectOne(
                     Wrappers.lambdaQuery(MerchantEntity.class)
-                            .eq(MerchantEntity::getApplicantUserId, currentUser.userId())
+                            .eq(MerchantEntity::getApplicantUserId, userId)
             );
             if (fallback == null) {
                 throw new AppealForbiddenException("当前账号未关联商家主体");
@@ -495,7 +510,7 @@ public class GovernanceAppealService {
             return fallback;
         } catch (DataAccessException exception) {
             log.error("解析当前商家主体失败，userId={}，错误类型={}",
-                    currentUser.userId(), exception.getClass().getSimpleName());
+                    userId, exception.getClass().getSimpleName());
             throw new AppealServiceUnavailableException("申诉服务暂不可用");
         }
     }
