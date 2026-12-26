@@ -6,6 +6,9 @@ spring:
     name: gateway-service
   profiles:
     active: local
+  data:
+    redis:
+      timeout: 2s
   cloud:
     gateway:
       server:

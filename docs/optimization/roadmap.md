@@ -226,7 +226,18 @@
 - **效果记录**：[i-15-resilience-and-rate-limit.md](records/i-15-resilience-and-rate-limit.md)
 
 ### I-16：基础配置缺默认 Redis 超时 & 多 Key Lua 不兼容 Redis Cluster
-- 待解决后填入。
+- **状态**：已解决（零表结构变更，已完成单 Key 刷新/退出与多片 Hash Tag 预约全链路实测）
+- **1. 补齐默认 `spring.data.redis.timeout: 2s`**：
+  - 在 `gateway-service`、`user-service`、`booking-service` 的基础 `application.yaml` 统一配置 `spring.data.redis.timeout: 2s`（全平台 4 个 Redis 服务齐平）。
+  - **涉及文件**：[gateway/application.yaml](../../gateway-service/src/main/resources/application.yaml#L8-L10)、[user/application.yaml](../../user-service/src/main/resources/application.yaml#L14-L16)、[booking/application.yaml](../../booking-service/src/main/resources/application.yaml#L14-L16)
+- **2. `booking-service` 多时间片 Key 增加 `{courtId}` Hash Tag**：
+  - `SlotRedisLockSupport`（`booking:slot:lock:{courtId}:{slotEpochSec}`）与 `OccupiedSlotCacheSupport`（`booking:slot:occupied:{courtId}:{slotEpochSec}`）补齐 `{courtId}` Hash Tag，保证同场地连续 1~4 片的 Lua、`MGET`、批量 `DEL` 在 Redis Cluster 下同槽零 `CROSSSLOT`。
+  - **涉及文件**：[SlotRedisLockSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/support/SlotRedisLockSupport.java#L112-L117)、[OccupiedSlotCacheSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/support/OccupiedSlotCacheSupport.java#L233-L236)
+- **3. `user-service` 刷新轮换与退出登录收敛为单 Key 原子 CAS Lua**：
+  - `revoke_current_session.lua` 改为单 Key（`auth:session:{sid}`）原子读旧 Hash 并删会话，Java 随后尽力清理 `auth:refresh:{hash}`；
+  - `rotate_refresh_session.lua` 改为单 Key（`auth:session:{sid}`）原子 CAS 切换 `refreshTokenHash`；`RefreshSessionService.rotate` 先预写新索引 `auth:refresh:{newHash}` 再执行单 Key CAS，成功删旧索引、失败回滚删新索引，完全兼容 Redis Cluster 且不改会话键名。
+  - **涉及文件**：[revoke_current_session.lua](../../user-service/src/main/resources/redis/revoke_current_session.lua)、[rotate_refresh_session.lua](../../user-service/src/main/resources/redis/rotate_refresh_session.lua)、[RefreshSessionService.java](../../user-service/src/main/java/com/sportsvenue/user/security/session/RefreshSessionService.java#L163-L300)
+- **效果记录**：[i-16-redis-timeout-and-cluster.md](records/i-16-redis-timeout-and-cluster.md)
 
 ### I-17：历史表无过期清理 & 缺少 `X-Request-Id`/MDC 追踪与运行指标
 - 待解决后填入。

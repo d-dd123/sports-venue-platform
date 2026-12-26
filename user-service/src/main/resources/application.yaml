@@ -11,6 +11,9 @@ spring:
   sql:
     init:
       mode: never
+  data:
+    redis:
+      timeout: 2s
 
 management:
   endpoints:

@@ -110,8 +110,9 @@ public class SlotRedisLockSupport {
     }
 
     private List<String> buildLockKeys(Long courtId, List<Instant> sortedSlotStarts) {
+        // 使用 {courtId} Hash Tag 确保同场地 1~4 个连续时间片在 Redis Cluster 下落在同一槽位，避免 CROSSSLOT
         return sortedSlotStarts.stream()
-                .map(slotStart -> LOCK_KEY_PREFIX + courtId + ":" + slotStart.getEpochSecond())
+                .map(slotStart -> LOCK_KEY_PREFIX + "{" + courtId + "}:" + slotStart.getEpochSecond())
                 .toList();
     }
 

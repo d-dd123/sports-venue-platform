@@ -231,7 +231,8 @@ public class OccupiedSlotCacheSupport {
     }
 
     private String buildKey(Long courtId, Instant slotStart) {
-        return OCCUPIED_KEY_PREFIX + courtId + ":" + slotStart.getEpochSecond();
+        // 使用 {courtId} Hash Tag 确保同场地连续时间片的 MGET / DEL 在 Redis Cluster 下落在同一槽位
+        return OCCUPIED_KEY_PREFIX + "{" + courtId + "}:" + slotStart.getEpochSecond();
     }
 
     public sealed interface OccupiedLookup

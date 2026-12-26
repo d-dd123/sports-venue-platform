@@ -45,11 +45,11 @@ public class RefreshSessionService {
     private static final TypeReference<Map<String, String>> SESSION_MAP_TYPE =
             new TypeReference<>() {};
 
-    /** 原子删除当前会话及对应 refresh 映射的 Lua 脚本。 */
-    private static final DefaultRedisScript<Long> REVOKE_CURRENT_SESSION_SCRIPT =
-            loadLongScript("redis/revoke_current_session.lua");
+    /** 单 Key 原子删除当前会话并返回旧 refreshHash 的 Lua 脚本（兼容 Redis Cluster）。 */
+    private static final DefaultRedisScript<String> REVOKE_CURRENT_SESSION_SCRIPT =
+            loadStringScript("redis/revoke_current_session.lua");
 
-    /** 原子轮换 Refresh Token 并更新会话快照的 Lua 脚本。 */
+    /** 单 Key 原子 CAS 轮换会话 refreshTokenHash 的 Lua 脚本（兼容 Redis Cluster）。 */
     private static final DefaultRedisScript<Long> ROTATE_REFRESH_SESSION_SCRIPT =
             loadLongScript("redis/rotate_refresh_session.lua");
 
@@ -159,17 +159,17 @@ public class RefreshSessionService {
     }
 
     /**
-     * 通过 Redis Lua 脚本原子删除当前登录会话及其对应的 refresh 映射；
+     * 通过单 Key Redis Lua 脚本原子删除当前登录会话，再尽力清理对应的 refresh 反查索引（兼容 Redis Cluster）；
      * 若会话已不存在则幂等返回成功。Redis 不可用时按 fail-closed 抛出 503。
      */
     public void revokeCurrentSession(String sessionId) {
+        final String revokedRefreshHash;
         try {
-            Long executed = redis.execute(
+            revokedRefreshHash = redis.execute(
                     REVOKE_CURRENT_SESSION_SCRIPT,
-                    List.of(sessionKey(sessionId)),
-                    REFRESH_KEY_PREFIX
+                    List.of(sessionKey(sessionId))
             );
-            if (executed == null) {
+            if (revokedRefreshHash == null) {
                 throw new IllegalStateException("撤销会话 Lua 脚本未返回结果");
             }
         } catch (RuntimeException exception) {
@@ -180,6 +180,9 @@ public class RefreshSessionService {
                     exception.getClass().getSimpleName()
             );
             throw new RefreshSessionUnavailableException();
+        }
+        if (!revokedRefreshHash.isBlank()) {
+            deleteRefreshKeyBestEffort(sessionId, revokedRefreshHash);
         }
     }
 
@@ -222,15 +225,23 @@ public class RefreshSessionService {
     }
 
     /**
-     * 在同一 sid 维度执行 Redis Lua 原子轮换：
-     * 删除旧 refresh 映射、写入新 refresh 映射并更新 Session 中的新 Hash，保持 sid 与原绝对截止时间不变。
-     * 若并发操作（如已退出或已被其他请求轮换）导致条件不满足，返回空。
+     * 在同一 sid 维度执行单 Key Redis Lua 原子 CAS 轮换（完全兼容 Redis Cluster）：
+     * 1) 先用剩余有效期预写新 refresh 反查索引（此时新令牌未下发且权威会话仍指向旧 Hash，不影响并发安全）；
+     * 2) 执行单 Key Lua CAS 原子校验并切换 {@code auth:session:{sid}} 中的 refreshTokenHash；
+     * 3) CAS 成功则清理旧 refresh 反查索引，失败（并发退出或重复消费）则回滚清理预写的新索引并返回空。
      */
     public Optional<TokenPair> rotate(
             RefreshSessionSnapshot snapshot,
             Long currentTokenVersion,
             List<String> currentRoles
     ) {
+        long nowEpochMs = clock.instant().toEpochMilli();
+        long preRemainingTtlMs = snapshot.expiresAtEpochMs() - nowEpochMs;
+        if (preRemainingTtlMs <= 0L) {
+            cleanupBestEffort(snapshot.sessionId(), snapshot.refreshTokenHash());
+            return Optional.empty();
+        }
+
         String newRefreshToken = newRefreshToken();
         String newRefreshHash = sha256Base64Url(newRefreshToken);
         IssuedAccessToken accessToken = jwtTokenService.issue(
@@ -240,6 +251,7 @@ public class RefreshSessionService {
                 snapshot.sessionId()
         );
 
+        boolean newIndexWritten = false;
         try {
             String newSessionJson = serializeSession(
                     snapshot.sessionId(),
@@ -248,15 +260,17 @@ public class RefreshSessionService {
                     newRefreshHash,
                     snapshot.expiresAtEpochMs()
             );
-            long nowEpochMs = clock.instant().toEpochMilli();
+
+            redis.opsForValue().set(
+                    refreshKey(newRefreshHash),
+                    snapshot.sessionId(),
+                    Duration.ofMillis(preRemainingTtlMs)
+            );
+            newIndexWritten = true;
 
             Long remainingTtlMs = redis.execute(
                     ROTATE_REFRESH_SESSION_SCRIPT,
-                    List.of(
-                            sessionKey(snapshot.sessionId()),
-                            refreshKey(snapshot.refreshTokenHash()),
-                            refreshKey(newRefreshHash)
-                    ),
+                    List.of(sessionKey(snapshot.sessionId())),
                     snapshot.sessionId(),
                     snapshot.refreshTokenHash(),
                     newSessionJson,
@@ -266,9 +280,11 @@ public class RefreshSessionService {
                 throw new IllegalStateException("轮换会话 Lua 脚本未返回结果");
             }
             if (remainingTtlMs <= 0L) {
+                deleteRefreshKeyBestEffort(snapshot.sessionId(), newRefreshHash);
                 return Optional.empty();
             }
 
+            deleteRefreshKeyBestEffort(snapshot.sessionId(), snapshot.refreshTokenHash());
             long remainingSeconds = Math.max(1L, remainingTtlMs / 1000L);
             return Optional.of(new TokenPair(
                     "Bearer",
@@ -278,6 +294,9 @@ public class RefreshSessionService {
                     remainingSeconds
             ));
         } catch (RuntimeException | JsonProcessingException exception) {
+            if (newIndexWritten) {
+                deleteRefreshKeyBestEffort(snapshot.sessionId(), newRefreshHash);
+            }
             log.error(
                     "轮换刷新会话失败，sessionId={}，错误类型={}",
                     snapshot.sessionId(),
@@ -367,6 +386,18 @@ public class RefreshSessionService {
         }
     }
 
+    private void deleteRefreshKeyBestEffort(String sessionId, String refreshHash) {
+        try {
+            redis.delete(refreshKey(refreshHash));
+        } catch (RuntimeException exception) {
+            log.warn(
+                    "清理刷新令牌索引键失败（将依赖剩余 TTL 自动过期），sessionId={}，错误类型={}",
+                    sessionId,
+                    exception.getClass().getSimpleName()
+            );
+        }
+    }
+
     private String sessionKey(String sessionId) {
         return SESSION_KEY_PREFIX + sessionId;
     }
@@ -379,6 +410,13 @@ public class RefreshSessionService {
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
         script.setLocation(new ClassPathResource(location));
         script.setResultType(Long.class);
+        return script;
+    }
+
+    private static DefaultRedisScript<String> loadStringScript(String location) {
+        DefaultRedisScript<String> script = new DefaultRedisScript<>();
+        script.setLocation(new ClassPathResource(location));
+        script.setResultType(String.class);
         return script;
     }
 }

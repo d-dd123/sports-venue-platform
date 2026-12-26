@@ -24,7 +24,7 @@
 | **I-13** | `venue`、`booking-service` | 直接触发 | 已解决（见 [i-13](records/i-13-venue-availability-cache.md)） | 场馆发现、详情与可约规则快照零缓存（单次可约触发 8~9 次 SQL 且重复查 `merchant`），日期缺粗粒度前置拦截 |
 | **I-14** | `booking-service` | 直接触发 | 已解决（见 [i-14](records/i-14-booking-hotspot.md)） | 热点抢单进锁前穿透 `booking_idempotency` 与 `venue-service`，放锁后缺已占片前置过滤导致反复开写事务回滚 |
 | **I-15** | `gateway` + 3 个业务服务 | 直接触发 | 已解决（见 [i-15](records/i-15-resilience-and-rate-limit.md)） | 网关无限流、缺代理超时与 Netty 空闲驱逐；内部 `RestClient` 无可控连接池，非核心昵称查询缺超时/隔离 |
-| **I-16** | `gateway`、`user`、`booking-service` | 条件触发 | 待处理 | 基础 `application.yaml` 缺默认 Redis 超时；多 Key Lua 脚本不兼容 Redis Cluster |
+| **I-16** | `gateway`、`user`、`booking-service` | 条件触发 | 已解决（见 [i-16](records/i-16-redis-timeout-and-cluster.md)） | 基础 `application.yaml` 缺默认 Redis 超时；多 Key Lua 脚本不兼容 Redis Cluster |
 | **I-17** | 全模块 | 直接触发 | 待处理 | 幂等表与消息表无过期清理持续膨胀；缺少 `X-Request-Id`/MDC 追踪与基础运行/积压指标 |
 
 ---
@@ -128,10 +128,10 @@
   3. （已解决）网关原缺代理 `response-timeout` 及 Netty 空闲连接驱逐（`PrematureCloseException` 风险），且 `order-service` 非核心 `UserProfileClient` 与主交易共用客户端；现已补齐网关与 `userServiceWebClient` 的连接超时/响应超时/30s 空闲驱逐，并为 `UserProfileClient` 拆分独立短超时客户端（1s/1.5s）+ 16 并发信号量舱壁降级。
 
 ### I-16：基础配置缺默认 Redis 超时 & 多 Key Lua 不兼容 Redis Cluster
-- **位置**：[gateway/application.yaml](../../gateway-service/src/main/resources/application.yaml)、[user/application.yaml](../../user-service/src/main/resources/application.yaml)、[booking/application.yaml](../../booking-service/src/main/resources/application.yaml)、[SlotRedisLockSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/support/SlotRedisLockSupport.java#L112-L116)、[rotate_refresh_session.lua](../../user-service/src/main/resources/redis/rotate_refresh_session.lua#L10-L12)、[revoke_current_session.lua](../../user-service/src/main/resources/redis/revoke_current_session.lua#L18)
+- **位置**：[gateway/application.yaml](../../gateway-service/src/main/resources/application.yaml)、[user/application.yaml](../../user-service/src/main/resources/application.yaml)、[booking/application.yaml](../../booking-service/src/main/resources/application.yaml)、[SlotRedisLockSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/support/SlotRedisLockSupport.java#L112-L117)、[OccupiedSlotCacheSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/support/OccupiedSlotCacheSupport.java#L233-L236)、[rotate_refresh_session.lua](../../user-service/src/main/resources/redis/rotate_refresh_session.lua)、[revoke_current_session.lua](../../user-service/src/main/resources/redis/revoke_current_session.lua)、[RefreshSessionService.java](../../user-service/src/main/java/com/sportsvenue/user/security/session/RefreshSessionService.java#L163-L300)
 - **现象**：
-  1. （非 `local` 环境触发）入库的基础 `application.yaml` 均未配置 `spring.data.redis.timeout`（本机未提交的 `application-local.yaml` 已配 `2s`，但外部环境未覆写时会退回 Lettuce 默认 60s）。
-  2. （迁移 Redis Cluster 时触发）多片锁 Key 缺 `{courtId}` Hash Tag（Cluster 下多片锁静默降级失效），刷新/退出 Lua 脚本跨槽及脚本内动态拼 Key（Cluster 下刷新与退出 100% 报 503）。
+  1. （已解决）入库的基础 `application.yaml` 原未配置 `spring.data.redis.timeout`，现已在 `gateway`/`user`/`booking-service` 统一补齐默认 `2s`（与 `venue-service` 齐平）。
+  2. （已解决）`booking-service` 多片锁与已占缓存已引入 `{courtId}` Hash Tag 确保同槽；`user-service` 刷新轮换与退出登录 Lua 脚本已重构为仅操作 `auth:session:{sid}` 的单 Key 原子 CAS，配合应用侧反查索引清理，彻底兼容 Redis Cluster。
 
 ### I-17：历史表无过期清理 & 缺少 `X-Request-Id`/MDC 追踪与运行指标
 - **位置**：[booking-service.sql](../../database/booking-service.sql#L66-L129)、[order-service.sql](../../database/order-service.sql#L106-L150)、[AdminAuditService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminAuditService.java#L40)、[VenueAuditService.java](../../venue-service/src/main/java/com/sportsvenue/venue/audit/service/VenueAuditService.java#L44)
