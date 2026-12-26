@@ -5,6 +5,7 @@ import com.sportsvenue.common.auth.verifier.ServiceKeyVerifier;
 import com.sportsvenue.order.order.exception.OrderServiceUnavailableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -26,7 +27,7 @@ public class UserMembershipClient {
     private final InternalServiceProperties internalServiceProperties;
 
     public UserMembershipClient(
-            RestClient userServiceRestClient,
+            @Qualifier("userServiceRestClient") RestClient userServiceRestClient,
             InternalServiceProperties internalServiceProperties
     ) {
         this.userServiceRestClient = userServiceRestClient;

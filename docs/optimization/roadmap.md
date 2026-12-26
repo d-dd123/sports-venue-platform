@@ -212,7 +212,18 @@
 - **效果记录**：[i-14-booking-hotspot.md](records/i-14-booking-hotspot.md)（50 线程 15s 实测：总 TPS `696.79` → `1,399.26 req/s`（+100.8%，2.01×），Avg `69.85ms` → `34.80ms`（-50.2%），P99 `302ms` → `107ms`（-64.6%），Max `3,697ms` → `1,190ms`，严格 1 笔 `200` 零超卖，0% 错误）
 
 ### I-15：缺少限流、可控连接池、网关超时与非核心调用隔离
-- 待解决后填入。
+- **状态**：已解决（零表结构变更、零新增外部依赖，已完成限流与跨服务链路实测）
+- **1. 网关分级 Redis 令牌桶限流（兼容 Redis 3.0~7.x 与 Cluster）**：
+  - 新增单 Key Lua 令牌桶脚本 `token_bucket_rate_limit.lua`（应用侧传入 `nowMs`）、`GatewayRateLimitProperties` 与 `GatewayRateLimitFilter`（`Order = -90`）：公开认证高开销写接口按 IP 限流（默认 `20 req/s`、突发 `40`），受保护交易写接口按可信 `X-User-Id` 限流（默认 `15 req/s`、突发 `30`），超限返回统一 `429 RATE_LIMITED` `ApiResult` JSON 与 `Retry-After` 头，Redis 故障按 Fail-Open 放行。
+  - **涉及文件**：[token_bucket_rate_limit.lua](../../gateway-service/src/main/resources/redis/token_bucket_rate_limit.lua)、[GatewayRateLimitProperties.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/config/GatewayRateLimitProperties.java)、[GatewayRateLimitFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayRateLimitFilter.java)、[gateway-service/application.yaml](../../gateway-service/src/main/resources/application.yaml)
+- **2. 网关代理超时与 Netty 连接池空闲驱逐**：
+  - 为 `gateway-service` 代理 `httpclient` 配置 `connect-timeout: 2000`、`response-timeout: 10s`、`pool.max-connections: 256`、`max-idle-time: 30s`、`eviction-interval: 15s`；为 `userServiceWebClient` 配置独立 `ConnectionProvider`（`maxConnections=64`、`maxIdleTime=30s`、`evictInBackground=15s`）与 `CONNECT_TIMEOUT_MILLIS=2000`，早于 Tomcat 默认 60s 主动回收空闲连接避免 `PrematureCloseException`。
+  - **涉及文件**：[gateway-service/application.yaml](../../gateway-service/src/main/resources/application.yaml#L12-L21)、[GatewaySecurityConfiguration.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/config/GatewaySecurityConfiguration.java#L41-L65)
+- **3. 4 处内部 `RestClient` 升级连接池与 `UserProfileClient` 独立短超时/并发舱壁隔离**：
+  - `booking-service`、`venue-service`、`order-service` 共 4 处 `RestClient` 由 `SimpleClientHttpRequestFactory` 升级为 JDK 21 原生 `JdkClientHttpRequestFactory`（`HTTP/1.1`、突破 5 连接上限、连接超时收敛为 `<= 2s`）；
+  - `order-service` 为 `UserProfileClient` 拆分独立 `@Qualifier("userProfileRestClient")`（`1s` 连接 / `1.5s` 读超时）并接入 `Semaphore(16)` 快速失败舱壁降级（超限直接返回空映射，不占满订单主业务线程）。
+  - **涉及文件**：[VenueServiceClientConfiguration.java](../../booking-service/src/main/java/com/sportsvenue/booking/config/VenueServiceClientConfiguration.java)、[OrderServiceClientConfiguration.java](../../booking-service/src/main/java/com/sportsvenue/booking/config/OrderServiceClientConfiguration.java)、[venue UserServiceClientConfiguration.java](../../venue-service/src/main/java/com/sportsvenue/venue/config/UserServiceClientConfiguration.java)、[order UserServiceClientConfiguration.java](../../order-service/src/main/java/com/sportsvenue/order/config/UserServiceClientConfiguration.java)、[UserServiceClientProperties.java](../../order-service/src/main/java/com/sportsvenue/order/config/UserServiceClientProperties.java)、[UserMembershipClient.java](../../order-service/src/main/java/com/sportsvenue/order/order/support/UserMembershipClient.java)、[UserProfileClient.java](../../order-service/src/main/java/com/sportsvenue/order/order/support/UserProfileClient.java)、[order-service/application.yaml](../../order-service/src/main/resources/application.yaml#L39-L44)
+- **效果记录**：[i-15-resilience-and-rate-limit.md](records/i-15-resilience-and-rate-limit.md)
 
 ### I-16：基础配置缺默认 Redis 超时 & 多 Key Lua 不兼容 Redis Cluster
 - 待解决后填入。

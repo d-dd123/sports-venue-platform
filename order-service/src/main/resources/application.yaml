@@ -40,6 +40,9 @@ order:
   user-service:
     base-url: http://localhost:8081
     timeout: 5s
+    profile-connect-timeout: 1s
+    profile-read-timeout: 1500ms
+    profile-max-concurrent: 16
   timeout:
     enabled: true
     scan-interval-ms: 5000

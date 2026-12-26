@@ -10,6 +10,14 @@ spring:
     gateway:
       server:
         webflux:
+          httpclient:
+            connect-timeout: 2000
+            response-timeout: 10s
+            pool:
+              max-connections: 256
+              max-idle-time: 30s
+              max-life-time: 5m
+              eviction-interval: 15s
           globalcors:
             add-to-simple-url-handler-mapping: true
             cors-configurations:
@@ -63,3 +71,11 @@ gateway:
   auth:
     user-service-base-url: http://localhost:8081
     timeout: 3s
+  rate-limit:
+    enabled: true
+    auth:
+      replenish-rate: 20
+      burst-capacity: 40
+    trade:
+      replenish-rate: 15
+      burst-capacity: 30
