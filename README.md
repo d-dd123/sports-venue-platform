@@ -19,7 +19,7 @@
   <a href="#界面预览">界面预览</a> ·
   <a href="#核心能力">核心能力</a> ·
   <a href="#系统架构">系统架构</a> ·
-  <a href="#工程亮点与压测实证">工程亮点与压测实证</a> ·
+  <a href="#核心亮点">核心亮点</a> ·
   <a href="#技术栈">技术栈</a> ·
   <a href="#快速启动">快速启动</a> ·
   <a href="#文档与契约">文档与契约</a>
@@ -33,7 +33,7 @@
 
 **星动场（Sports Venue Platform）** 是一套围绕羽毛球、篮球、足球、网球、乒乓球、游泳、健身等运动场景构建的微服务场馆预约与运营管理系统（v1.0）。后端采用 **Database per Service** 原则拆分为统一网关、`user-service`、`venue-service`、`booking-service`、`order-service` 与共享基础模块 `common`（4 个独立 Schema 共 28 张表、66 个 OpenAPI 契约操作）；前端基于 **Vue 3 + TypeScript + Tailwind CSS v4** 构建消费端、商家工作台与平台管理台三端统一界面。
 
-项目核心聚焦**高并发交易一致性与后端性能演进**：不仅跑通了从场馆发现、连片锁场、幂等建单、15 分钟超时控制、开场前全额退款到 Outbox + RocketMQ 5.x + Inbox + 多状态补偿的分布式事务闭环，还完成了 **17 项有源码与 JMeter 压测数据留痕的深度优化**（详见 [`docs/optimization/`](docs/optimization/README.md)）。
+项目核心聚焦**高并发交易一致性与分布式工程实践**：完整落地了从场馆发现、连片锁场、幂等建单、15 分钟超时控制、开场前全额退款，到多级共享缓存、网关分级限流、Outbox + RocketMQ 5.x + Inbox + 多状态补偿对账的跨服务最终一致性闭环。
 
 ---
 
@@ -166,44 +166,32 @@ sequenceDiagram
 | [`booking-service`](booking-service) | `8083` | `sports_venue_booking_db` | 29 天可约计算、四层热点抢单防线、7 天预约建单与支付后取消退款、RocketMQ Inbox 消费、多状态补偿与历史表清理 |
 | [`order-service`](order-service) | `8084` | `sports_venue_order_db` | 内部幂等建单与逐片价格快照、模拟支付与超时惰性关单、全额退款、Outbox 租约投递与三端订单只读查询 |
 | [`frontend`](frontend) | `5173` | — | Vue 3 + TypeScript + Tailwind CSS v4 消费端、商家工作台与平台管理台前端工程 |
-| [`database`](database) / [`docs`](docs) / [`perf`](perf) | — | — | 4 套分库基准 DDL 与索引迁移脚本 / 需求、架构、HTML 交互流程图与 17 项优化记录 / JMeter 5.x 基准测试计划 |
+| [`database`](database) / [`docs`](docs) / [`perf`](perf) | — | — | 4 套分库基准 DDL 与索引迁移脚本 / 需求、架构、HTML 交互流程图与优化记录 / JMeter 5.x 基准测试计划 |
 
 ---
 
-## 工程亮点与压测实证
+## 核心亮点
 
-### 核心工程设计
-
-1. **双层网关鉴权、共享缓存与分级限流**（`I-05` / `I-12` / `I-15` / `I-16`）
+1. **双层网关鉴权、共享缓存与分级限流**
    - HS256 JWT（30 分钟）配合 7 天 Refresh Token，刷新与退出收敛为仅操作 `auth:session:{sid}` 的单 Key Lua CAS（天然兼容 Redis Cluster）；
-   - 网关通过 `Mono.zip` 单 RTT 并发读会话与共享授权快照 `auth:user:{userId}`，6 处权限/改密/停用变更点在事务 `afterCommit` 主动失效，Lua `putIfNewer` 防止旧版本快照回填覆盖；
+   - 网关通过 `Mono.zip` 单 RTT 并发读会话与共享授权快照 `auth:user:{userId}`，全量权限/改密/停用变更点在事务 `afterCommit` 主动失效，Lua `putIfNewer` 防止旧版本快照回填覆盖；
    - 网关内置单 Key Lua 令牌桶限流（认证高开销组按 IP `20/40`、交易写组按 `X-User-Id` `15/30`，超限返 `429 RATE_LIMITED` + `Retry-After`）。
 
-2. **热点预约四层递进防超卖与限单守卫**（`I-14` / `I-16`）
-   - **四层防线**：入口 0 I/O UTC±1 日期拦截 → Redis 已占短缓存（`booking:slot:occupied:{courtId}:{epoch}` 存 `ownerUserId`，非本人冲突 0 SQL 拒绝，全 8 处释放 `afterCommit` 主动失效）→ MySQL 聚簇主键只读快检按需回填 → `{courtId}` Hash Tag 多片锁 + 用户互斥锁 → 事务内优先插 `occupancy_slot(court_id, slot_start_at_utc)` 联合主键；
+2. **热点预约四层递进防超卖与限单守卫**
+   - **四层防线**：入口 0 I/O UTC±1 日期拦截 → Redis 已占短缓存（`booking:slot:occupied:{courtId}:{epoch}` 存 `ownerUserId`，非本人冲突 0 SQL 拒绝，全量释放点 `afterCommit` 主动失效）→ MySQL 聚簇主键只读快检按需回填 → `{courtId}` Hash Tag 多片锁 + 用户互斥锁 → 事务内优先插 `occupancy_slot(court_id, slot_start_at_utc)` 联合主键；
    - `booking` 表通过虚拟生成列 `active_unpaid_user_guard` 唯一索引兜底“单用户最多 1 笔活跃未支付预约”，杜绝并发击穿。
 
-3. **资金级幂等与 Outbox / Inbox 最终一致性闭环**（`I-02` / `I-06` / `I-09` / `I-10`）
+3. **资金级幂等与 Outbox / Inbox 最终一致性闭环**
    - 支付与关单在 `orders` 行锁内裁决，超时触发惰性关单并记录 `LATE` 支付尝试，禁止迟到支付重新激活已关闭订单；`payment_record` / `refund_record` 均以 `successful_order_guard` 唯一索引 + 请求体 SHA-256 摘要防重扣/重退；
    - `message_outbox` 采用 `afterCommit` 异步即时投递 + MySQL 8 `SKIP LOCKED` 租约抢占与 Fencing；`message_inbox` 改用 Insert-First 消除 InnoDB 间隙锁死锁；RocketMQ Consumer 采用 `SmartLifecycle` + 10s 自动重连，同步超时返回 `202 Accepted` 由多状态补偿任务收敛。
 
-4. **版本号共享缓存、连接池治理与舱壁隔离**（`I-11` / `I-13` / `I-15`）
+4. **版本号共享缓存、连接池治理与舱壁隔离**
    - 场馆发现、详情与预约规则快照通过 `venue:ver:{venueId}` / `venue:list:ver` 实现 O(1) 逻辑失效与 30s 负缓存，`booking-service` 直接共享读取规则快照（命中时 0 HTTP、0 `venue_db` SQL）；
-   - 全面剥离数据库长事务内的远程 HTTP 与 BCrypt 计算；4 处内部 `RestClient` 升级 JDK 21 `JdkClientHttpRequestFactory` 连接池，非核心用户昵称补全拆分 `1s/1.5s` 短超时 + 16 并发信号量舱壁降级。
+   - 全面剥离数据库长事务内的远程 HTTP 与 BCrypt 计算；内部 `RestClient` 统一升级 JDK 21 `JdkClientHttpRequestFactory` 连接池，非核心用户昵称补全拆分 `1s/1.5s` 短超时 + 16 并发信号量舱壁降级。
 
-5. **全链路追踪、指标暴露与运维自洁**（`I-01` / `I-07` / `I-17`）
+5. **全链路追踪、指标暴露与运维自洁**
    - 网关与 `common` 自动装配 `X-Request-Id` / MDC 全链路日志追踪并填充审计表 `trace_id`（`ApiResult` 保持不含 `traceId`）；
-   - 5 个服务统一开放 `/actuator/metrics`，新增补偿/发件箱/收件箱积压 Gauge 与限流/清理 Counter；4 张历史幂等与消息表每小时按 `500 × 20` 有界分批清理（严格保留进行中与 `DEAD` 记录）。
-
-### JMeter 50 线程基准实测对比（改造前 vs 改造后）
-
-| 优化编号 | 压测场景（JMeter 50 线程 Keep-Alive） | 吞吐量（TPS） | 延迟变化（P99） | 正确性与错误率 | 详细报告 |
-| :---: | --- | :---: | :---: | :---: | :---: |
-| **I-12** | 网关鉴权缓存（`GET /api/users/me`，20s） | `1,186.6` → **`1,775.8 req/s`**（`+49.7%`） | `170 ms` → **`46 ms`**（`-72.9%`） | 错误率 `0.06%` → **`0.00%`**，改密即时失效 | [查看记录](docs/optimization/records/i-12-gateway-auth-cache.md) |
-| **I-13** | 读热点版本缓存（50% 可约 + 25% 详情 + 25% 列表，20s） | `628.9` → **`1,389.9 req/s`**（`+121.0%`） | 可约 `134 ms` → **`61 ms`**（`-54.5%`） | 全程 **`0.00%`** 错误，命中零跨服务 HTTP | [查看记录](docs/optimization/records/i-13-venue-availability-cache.md) |
-| **I-14** | 热点同片抢单防超卖（同场地同时间片争抢，15s） | `696.8` → **`1,399.3 req/s`**（`+100.8%`） | `302 ms` → **`107 ms`**（`-64.6%`） | 严格 **`200=1`** 零超卖、`409=20,487`、**`0.00%`** 错误 | [查看记录](docs/optimization/records/i-14-booking-hotspot.md) |
-
-> 完整 17 项源码级问题排查、锁/索引/事务边界与防死锁改造记录见 [**后端问题追踪与优化总览（I-01 ～ I-17）**](docs/optimization/README.md)。
+   - 5 个服务统一开放 `/actuator/metrics`，新增补偿/发件箱/收件箱积压 Gauge 与限流/清理 Counter；历史幂等与消息表每小时按 `500 × 20` 有界分批清理（严格保留进行中与 `DEAD` 记录）。
 
 ---
 
@@ -364,6 +352,6 @@ npm run dev
   - 离线交互式 HTML 流程图：[核心预约与订单全链路](docs/design/diagrams/booking-order-lifecycle-flow.html) 与 [认证流程目录（注册/登录/鉴权/刷新/退出）](docs/design/diagrams/)
 - **OpenAPI 3.1 接口契约（可直接导入 Apifox / Swagger，共 66 个操作）**：
   - [user-service（16）](user-service/src/main/resources/static/openapi/user-service-v1.yaml) · [venue-service（34）](venue-service/src/main/resources/static/openapi/venue-service-v1.yaml) · [booking-service（5）](booking-service/src/main/resources/static/openapi/booking-service-v1.yaml) · [order-service（11）](order-service/src/main/resources/static/openapi/order-service-v1.yaml)
-- **优化留痕与压测基准**：
-  - [后端 17 项问题台账与改造记录（I-01 ～ I-17）](docs/optimization/README.md) · [已知问题明细](docs/optimization/known-issues.md) · [JMeter 压测脚本说明（`perf/jmx/`）](perf/README.md)
+- **优化记录与压测参考**：
+  - [后端优化总览](docs/optimization/README.md) · [已知问题明细](docs/optimization/known-issues.md) · [JMeter 基准测试计划（`perf/jmx/`）](perf/README.md)
 - **验证说明**：后端通过 `mvn clean verify` 全模块构建校验，前端通过 `npm run type-check && npm run build` 校验，核心并发与读热点场景通过 `perf/jmx/` 3 份 JMeter 基准测试验证（当前仓库暂未内置自动化单元测试文件）。
