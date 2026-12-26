@@ -18,6 +18,7 @@ import com.sportsvenue.booking.booking.support.OrderServiceClient.OrderStatusPay
 import com.sportsvenue.booking.config.BookingRocketMqProperties;
 import com.sportsvenue.booking.inbox.service.MessageInboxService;
 import com.sportsvenue.booking.occupancy.mapper.OccupancySlotMapper;
+import com.sportsvenue.booking.occupancy.support.OccupiedSlotCacheSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -31,6 +32,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -76,6 +78,7 @@ public class BookingOrderEventService {
     private final MessageInboxService messageInboxService;
     private final BookingMapper bookingMapper;
     private final OccupancySlotMapper occupancySlotMapper;
+    private final OccupiedSlotCacheSupport occupiedSlotCacheSupport;
     private final BookingIdempotencyMapper bookingIdempotencyMapper;
     private final BookingCompensationTaskMapper compensationTaskMapper;
     private final OrderServiceClient orderServiceClient;
@@ -88,6 +91,7 @@ public class BookingOrderEventService {
             MessageInboxService messageInboxService,
             BookingMapper bookingMapper,
             OccupancySlotMapper occupancySlotMapper,
+            OccupiedSlotCacheSupport occupiedSlotCacheSupport,
             BookingIdempotencyMapper bookingIdempotencyMapper,
             BookingCompensationTaskMapper compensationTaskMapper,
             OrderServiceClient orderServiceClient,
@@ -99,6 +103,7 @@ public class BookingOrderEventService {
         this.messageInboxService = messageInboxService;
         this.bookingMapper = bookingMapper;
         this.occupancySlotMapper = occupancySlotMapper;
+        this.occupiedSlotCacheSupport = occupiedSlotCacheSupport;
         this.bookingIdempotencyMapper = bookingIdempotencyMapper;
         this.compensationTaskMapper = compensationTaskMapper;
         this.orderServiceClient = orderServiceClient;
@@ -251,7 +256,7 @@ public class BookingOrderEventService {
             LocalDateTime nowUtc
     ) {
         if (CLOSED_BOOKING_STATUSES.contains(booking.getBookingStatus())) {
-            occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
+            releaseHeldSlotsAndEvictCache(booking);
             bookingIdempotencyMapper.updateCompensatingByBookingId(
                     booking.getBookingId(),
                     BookingIdempotencyStatus.SUCCEEDED,
@@ -286,7 +291,7 @@ public class BookingOrderEventService {
             return EventOutcome.retry("CONCURRENT_STATE_CHANGED");
         }
 
-        occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
+        releaseHeldSlotsAndEvictCache(booking);
         bookingIdempotencyMapper.updateCompensatingByBookingId(
                 booking.getBookingId(),
                 BookingIdempotencyStatus.SUCCEEDED,
@@ -307,7 +312,7 @@ public class BookingOrderEventService {
             LocalDateTime nowUtc
     ) {
         if (BookingStatus.CANCELLED.equals(booking.getBookingStatus())) {
-            occupancySlotMapper.deleteAllByBookingIdAfterRefund(booking.getBookingId());
+            releaseRefundedSlotsAndEvictCache(booking);
             bookingIdempotencyMapper.updateCompensatingByBookingId(
                     booking.getBookingId(),
                     BookingIdempotencyStatus.SUCCEEDED,
@@ -336,7 +341,7 @@ public class BookingOrderEventService {
             return EventOutcome.retry("CONCURRENT_STATE_CHANGED");
         }
 
-        occupancySlotMapper.deleteAllByBookingIdAfterRefund(booking.getBookingId());
+        releaseRefundedSlotsAndEvictCache(booking);
         bookingIdempotencyMapper.updateCompensatingByBookingId(
                 booking.getBookingId(),
                 BookingIdempotencyStatus.SUCCEEDED,
@@ -347,6 +352,18 @@ public class BookingOrderEventService {
         log.info("消费 ORDER_REFUNDED 成功并释放全部时间片：eventId={}，bookingId={}，orderId={}",
                 event.eventId(), booking.getBookingId(), event.orderId());
         return EventOutcome.DONE;
+    }
+
+    private void releaseHeldSlotsAndEvictCache(BookingEntity booking) {
+        List<LocalDateTime> releasedSlots = occupancySlotMapper.findSlotStartsByBookingId(booking.getBookingId());
+        occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
+        occupiedSlotCacheSupport.evictAfterCommit(booking.getCourtId(), releasedSlots);
+    }
+
+    private void releaseRefundedSlotsAndEvictCache(BookingEntity booking) {
+        List<LocalDateTime> releasedSlots = occupancySlotMapper.findSlotStartsByBookingId(booking.getBookingId());
+        occupancySlotMapper.deleteAllByBookingIdAfterRefund(booking.getBookingId());
+        occupiedSlotCacheSupport.evictAfterCommit(booking.getCourtId(), releasedSlots);
     }
 
     /**

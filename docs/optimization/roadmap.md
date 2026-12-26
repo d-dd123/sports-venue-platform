@@ -199,7 +199,17 @@
 - **效果记录**：[i-13-venue-availability-cache.md](records/i-13-venue-availability-cache.md)（50 线程 20s 实测：总 TPS `628.89` → `1,389.92 req/s`（+121.0%，2.21×），总 Avg `73.76ms` → `33.35ms`（-54.8%），可约时间片 P99 `134ms` → `61ms`（-54.5%），全程 0 错误）
 
 ### I-14：热点抢单锁前穿透 `venue-service`/DB，放锁后缺已占片前置过滤
-- 待解决后填入。
+- **状态**：已解决（零表结构变更，含 JMeter 改前/改后热点抢单实测对比与零超卖/幂等/即时释放验证）
+- **1. 新增 Redis 已占片短缓存（`booking:slot:occupied:{courtId}:{slotEpochSec}`）与主键只读快检**：
+  - `OccupancySlotMapper` 新增聚簇主键只读联查 `findOccupiedSlotOwners` 与释放前点查 `findSlotStartsByBookingId`；
+  - 新增 `OccupiedSlotCacheSupport`：Value 存占座人 `ownerUserId`，单次 `MGET` 区分非本人已占（0 SQL 直接返回 `409`）与本人已占（放行核查幂等表防误杀重试）；`markOccupiedAfterCommit` 在占片事务提交后、放锁前零空窗写入，`HELD` TTL 取 `min(30s, 距 hold_expires_at 剩余秒数)`、`CONFIRMED` 固定 `30s`；第 2 层 MySQL 主键快检命中后按需回填 `30s` 短缓存；Redis 异常静默降级 MySQL；
+  - `BookingService`（1 处）、`BookingCompensationService`（3 处）与 `BookingOrderEventService`（4 处）全部 8 处占片释放路径统一接入 `afterCommit` 主动删除，取消或超时释放后毫秒级恢复可约。
+  - **涉及文件**：[OccupiedSlotOwnerRow.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/dto/OccupiedSlotOwnerRow.java)、[OccupiedSlotCacheSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/support/OccupiedSlotCacheSupport.java)、[OccupancySlotMapper.java](../../booking-service/src/main/java/com/sportsvenue/booking/occupancy/mapper/OccupancySlotMapper.java#L100-L129)、[BookingCompensationService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingCompensationService.java)、[BookingOrderEventService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingOrderEventService.java)
+- **2. 重构 `BookingService.createBooking` 四层抢单防线与事务内写入顺序**：
+  - 将粗粒度 UTC±1 日期边界校验提至入口最外层（0 I/O）；随后依次执行第 1 层 Redis 已占快检、第 2 层 MySQL 主键只读快检、第 3 层 `tryLockUser`/`tryLock`（前置于 `findIdempotencySafely` 与 `validateVenueAndQuote` 之前，挡住开抢第 0ms 首波并发与冷缓存击穿，幂等与冲突回放均移至放锁后执行）；
+  - 第 4 层 `executeHoldInTransaction` 移除重复幂等查表，校验未支付上限后优先插入 `occupancy_slot` 主键（无物理外键），成功后再插入 `booking_idempotency`、`booking`、`booking_slot`。
+  - **涉及文件**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L152-L258)、[L850-L954](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L850-L954)
+- **效果记录**：[i-14-booking-hotspot.md](records/i-14-booking-hotspot.md)（50 线程 15s 实测：总 TPS `696.79` → `1,399.26 req/s`（+100.8%，2.01×），Avg `69.85ms` → `34.80ms`（-50.2%），P99 `302ms` → `107ms`（-64.6%），Max `3,697ms` → `1,190ms`，严格 1 笔 `200` 零超卖，0% 错误）
 
 ### I-15：缺少限流、可控连接池、网关超时与非核心调用隔离
 - 待解决后填入。

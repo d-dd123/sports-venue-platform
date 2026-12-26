@@ -34,8 +34,11 @@ import com.sportsvenue.booking.booking.support.OrderServiceClient.OrderStatusPay
 import com.sportsvenue.booking.booking.support.OrderServiceClient.RefundOrderCommand;
 import com.sportsvenue.booking.booking.support.OrderServiceClient.RefundOrderOutcome;
 import com.sportsvenue.booking.occupancy.constant.OccupancyStatus;
+import com.sportsvenue.booking.occupancy.dto.OccupiedSlotOwnerRow;
 import com.sportsvenue.booking.occupancy.entity.OccupancySlotEntity;
 import com.sportsvenue.booking.occupancy.mapper.OccupancySlotMapper;
+import com.sportsvenue.booking.occupancy.support.OccupiedSlotCacheSupport;
+import com.sportsvenue.booking.occupancy.support.OccupiedSlotCacheSupport.OccupiedLookup;
 import com.sportsvenue.booking.occupancy.support.SlotRedisLockSupport;
 import com.sportsvenue.booking.shared.exception.BookingServiceUnavailableException;
 import com.sportsvenue.booking.shared.support.VenueRulesClient;
@@ -112,6 +115,7 @@ public class BookingService {
     private final VenueRulesClient venueRulesClient;
     private final VenueSlotPricingSupport slotPricingSupport;
     private final SlotRedisLockSupport slotRedisLockSupport;
+    private final OccupiedSlotCacheSupport occupiedSlotCacheSupport;
     private final OrderServiceClient orderServiceClient;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
@@ -125,6 +129,7 @@ public class BookingService {
             VenueRulesClient venueRulesClient,
             VenueSlotPricingSupport slotPricingSupport,
             SlotRedisLockSupport slotRedisLockSupport,
+            OccupiedSlotCacheSupport occupiedSlotCacheSupport,
             OrderServiceClient orderServiceClient,
             PlatformTransactionManager transactionManager,
             Clock applicationClock
@@ -137,6 +142,7 @@ public class BookingService {
         this.venueRulesClient = venueRulesClient;
         this.slotPricingSupport = slotPricingSupport;
         this.slotRedisLockSupport = slotRedisLockSupport;
+        this.occupiedSlotCacheSupport = occupiedSlotCacheSupport;
         this.orderServiceClient = orderServiceClient;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.clock = applicationClock;
@@ -152,6 +158,9 @@ public class BookingService {
     ) {
         String idempotencyKey = normalizeIdempotencyKey(rawIdempotencyKey);
         ValidatedBookingInput input = validateCreateRequest(request);
+        // 入口 0 I/O 粗粒度日期拦截，越界日期不触发任何 DB / Redis / 下游调用
+        validateCoarseBusinessDate(request.businessDate());
+
         Long userId = currentUser.userId();
         byte[] requestHash = BookingRequestHashSupport.hashCreateBookingRequest(
                 userId,
@@ -162,13 +171,42 @@ public class BookingService {
                 input.sortedSlotStarts()
         );
 
-        BookingIdempotencyEntity preExisting = findIdempotencySafely(userId, idempotencyKey);
-        if (preExisting != null) {
-            return handleExistingIdempotency(preExisting, requestHash);
+        // 第 1 层防线：Redis 已占片只读快检（单次 MGET，非本人占用直接 0 SQL 返回 409）
+        OccupiedLookup redisOccupied = occupiedSlotCacheSupport.lookupOccupied(
+                input.courtId(),
+                input.sortedSlotStarts(),
+                userId
+        );
+        if (redisOccupied instanceof OccupiedLookup.OccupiedByOther) {
+            throw new BookingConflictException("SLOT_ALREADY_OCCUPIED", "所选时间片已被他人抢占，请重新选择");
+        }
+        if (redisOccupied instanceof OccupiedLookup.OccupiedBySelf) {
+            BookingIdempotencyEntity selfExisting = findIdempotencySafely(userId, idempotencyKey);
+            if (selfExisting != null) {
+                return handleExistingIdempotency(selfExisting, requestHash);
+            }
+            throw new BookingConflictException("SLOT_ALREADY_OCCUPIED", "所选时间片已被他人抢占，请重新选择");
         }
 
-        QuotedBookingPlan quotedPlan = validateVenueAndQuote(input, request.businessDate());
+        // 第 2 层防线：MySQL occupancy_slot 聚簇主键只读快检（命中则按需回填 30s 短缓存，0 写事务 / 0 回滚）
+        List<LocalDateTime> slotStartsUtc = input.sortedSlotStarts().stream()
+                .map(instant -> LocalDateTime.ofInstant(instant, ZoneOffset.UTC))
+                .toList();
+        List<OccupiedSlotOwnerRow> dbOccupied = findOccupiedSlotOwnersSafely(input.courtId(), slotStartsUtc);
+        if (!dbOccupied.isEmpty()) {
+            occupiedSlotCacheSupport.backfillOccupied(dbOccupied);
+            boolean allOwnedByCurrentUser = dbOccupied.stream()
+                    .allMatch(row -> userId.equals(row.ownerUserId()));
+            if (allOwnedByCurrentUser) {
+                BookingIdempotencyEntity selfExisting = findIdempotencySafely(userId, idempotencyKey);
+                if (selfExisting != null) {
+                    return handleExistingIdempotency(selfExisting, requestHash);
+                }
+            }
+            throw new BookingConflictException("SLOT_ALREADY_OCCUPIED", "所选时间片已被他人抢占，请重新选择");
+        }
 
+        // 第 3 层防线：先抢 Redis 互斥锁，拦截开抢第 0ms 瞬时并发（避免全量请求锁前穿透幂等表与规则报价）
         String lockToken = UUID.randomUUID().toString();
         if (!slotRedisLockSupport.tryLockUser(userId, lockToken)) {
             throw new BookingConflictException(
@@ -177,22 +215,29 @@ public class BookingService {
             );
         }
 
-        HoldStepResult holdStep;
+        BookingIdempotencyEntity matchedIdempotency = null;
+        HoldStepResult holdStep = null;
+        DuplicateKeyException holdDuplicateConflict = null;
         try {
             if (!slotRedisLockSupport.tryLock(input.courtId(), input.sortedSlotStarts(), lockToken)) {
                 throw new BookingConflictException("SLOT_ALREADY_OCCUPIED", "所选时间片已被他人抢占，请重新选择");
             }
             try {
-                try {
-                    holdStep = transactionTemplate.execute(status ->
-                            executeHoldInTransaction(userId, idempotencyKey, requestHash, input, request.businessDate(), quotedPlan)
-                    );
-                } catch (DuplicateKeyException ex) {
-                    return resolveHoldDuplicateConflict(userId, idempotencyKey, requestHash, ex);
-                } catch (DataAccessException ex) {
-                    log.error("预约锁占本地事务失败，userId={}，venueId={}，courtId={}",
-                            userId, input.venueId(), input.courtId(), ex);
-                    throw new BookingServiceUnavailableException("预约服务暂不可用，请稍后重试");
+                // 仅锁胜出者查 1 次幂等与规则报价；若命中历史已取消/失败旧键则放锁后在锁外回放
+                matchedIdempotency = findIdempotencySafely(userId, idempotencyKey);
+                if (matchedIdempotency == null) {
+                    QuotedBookingPlan quotedPlan = validateVenueAndQuote(input, request.businessDate());
+                    try {
+                        holdStep = transactionTemplate.execute(status ->
+                                executeHoldInTransaction(userId, idempotencyKey, requestHash, input, request.businessDate(), quotedPlan)
+                        );
+                    } catch (DuplicateKeyException ex) {
+                        holdDuplicateConflict = ex;
+                    } catch (DataAccessException ex) {
+                        log.error("预约锁占本地事务失败，userId={}，venueId={}，courtId={}",
+                                userId, input.venueId(), input.courtId(), ex);
+                        throw new BookingServiceUnavailableException("预约服务暂不可用，请稍后重试");
+                    }
                 }
             } finally {
                 slotRedisLockSupport.unlock(input.courtId(), input.sortedSlotStarts(), lockToken);
@@ -201,6 +246,12 @@ public class BookingService {
             slotRedisLockSupport.unlockUser(userId, lockToken);
         }
 
+        if (matchedIdempotency != null) {
+            return handleExistingIdempotency(matchedIdempotency, requestHash);
+        }
+        if (holdDuplicateConflict != null) {
+            return resolveHoldDuplicateConflict(userId, idempotencyKey, requestHash, holdDuplicateConflict);
+        }
         if (holdStep == null) {
             throw new BookingServiceUnavailableException("预约处理异常，请稍后重试");
         }
@@ -692,13 +743,26 @@ public class BookingService {
         );
     }
 
-    private QuotedBookingPlan validateVenueAndQuote(ValidatedBookingInput input, LocalDate businessDate) {
+    private void validateCoarseBusinessDate(LocalDate businessDate) {
         // 不依赖场馆时区的粗粒度日期前置拦截（UTC ±1 天覆盖全球所有 IANA 时区）
         LocalDate utcToday = LocalDate.now(clock.withZone(ZoneOffset.UTC));
         if (businessDate.isBefore(utcToday.minusDays(1))
                 || businessDate.isAfter(utcToday.plusDays(MAX_ADVANCE_DAYS + 1))) {
             throw new InvalidBookingRequestException("预约日期超出允许范围（仅支持预约未来一周内的时间片）");
         }
+    }
+
+    private List<OccupiedSlotOwnerRow> findOccupiedSlotOwnersSafely(Long courtId, List<LocalDateTime> slotStartsUtc) {
+        try {
+            return occupancySlotMapper.findOccupiedSlotOwners(courtId, slotStartsUtc);
+        } catch (DataAccessException ex) {
+            log.error("主键快检已占时间片失败，courtId={}", courtId, ex);
+            throw new BookingServiceUnavailableException("预约服务暂不可用，请稍后重试");
+        }
+    }
+
+    private QuotedBookingPlan validateVenueAndQuote(ValidatedBookingInput input, LocalDate businessDate) {
+        validateCoarseBusinessDate(businessDate);
 
         VenueBookingRulesPayload rules = venueRulesClient.getVenueBookingRules(input.venueId(), businessDate);
 
@@ -801,11 +865,6 @@ public class BookingService {
             LocalDate businessDate,
             QuotedBookingPlan quotedPlan
     ) {
-        BookingIdempotencyEntity existingIdem = bookingIdempotencyMapper.findByKey(userId, idempotencyKey);
-        if (existingIdem != null) {
-            return new HoldStepResult(existingIdem, null, null);
-        }
-
         int activeUnpaidCount = bookingMapper.countActiveUnpaidByUserId(userId);
         if (activeUnpaidCount >= MAX_ACTIVE_UNPAID_BOOKINGS) {
             throw new BookingConflictException(
@@ -817,6 +876,22 @@ public class BookingService {
         LocalDateTime nowUtc = currentUtcMillis();
         LocalDateTime holdExpiresAtUtc = nowUtc.plusMinutes(HOLD_WINDOW_MINUTES);
         long bookingId = IdWorker.getId();
+
+        // 第 4 层防线：优先插入 occupancy_slot 主键（无物理外键），即使 Redis 降级并发冲突也零浪费其余三表写入
+        for (PricedSlot pricedSlot : quotedPlan.pricedSlots()) {
+            LocalDateTime slotStartUtc = LocalDateTime.ofInstant(pricedSlot.slotStartAtUtc(), ZoneOffset.UTC);
+            OccupancySlotEntity occupancy = new OccupancySlotEntity();
+            occupancy.setCourtId(input.courtId());
+            occupancy.setSlotStartAtUtc(slotStartUtc);
+            occupancy.setBusinessDate(businessDate);
+            occupancy.setBookingId(bookingId);
+            occupancy.setOccupancyStatus(OccupancyStatus.HELD);
+            occupancy.setHoldExpiresAt(holdExpiresAtUtc);
+            occupancy.setCreatedAt(nowUtc);
+            occupancy.setUpdatedAt(nowUtc);
+            occupancy.setVersion(0L);
+            occupancySlotMapper.insert(occupancy);
+        }
 
         BookingIdempotencyEntity idempotency = new BookingIdempotencyEntity();
         idempotency.setUserId(userId);
@@ -856,7 +931,6 @@ public class BookingService {
         List<BookingSlotEntity> slotEntities = new ArrayList<>(quotedPlan.pricedSlots().size());
         for (PricedSlot pricedSlot : quotedPlan.pricedSlots()) {
             LocalDateTime slotStartUtc = LocalDateTime.ofInstant(pricedSlot.slotStartAtUtc(), ZoneOffset.UTC);
-
             BookingSlotEntity slotEntity = new BookingSlotEntity();
             slotEntity.setBookingSlotId(IdWorker.getId());
             slotEntity.setBookingId(bookingId);
@@ -866,20 +940,15 @@ public class BookingService {
             slotEntity.setCreatedAt(nowUtc);
             bookingSlotMapper.insert(slotEntity);
             slotEntities.add(slotEntity);
-
-            OccupancySlotEntity occupancy = new OccupancySlotEntity();
-            occupancy.setCourtId(input.courtId());
-            occupancy.setSlotStartAtUtc(slotStartUtc);
-            occupancy.setBusinessDate(businessDate);
-            occupancy.setBookingId(bookingId);
-            occupancy.setOccupancyStatus(OccupancyStatus.HELD);
-            occupancy.setHoldExpiresAt(holdExpiresAtUtc);
-            occupancy.setCreatedAt(nowUtc);
-            occupancy.setUpdatedAt(nowUtc);
-            occupancy.setVersion(0L);
-            occupancySlotMapper.insert(occupancy);
         }
 
+        // 事务提交后（Redis 多片锁释放前）写入已占短标记，放锁瞬间零空窗衔接
+        occupiedSlotCacheSupport.markOccupiedAfterCommit(
+                input.courtId(),
+                input.sortedSlotStarts(),
+                userId,
+                holdExpiresAtUtc.toInstant(ZoneOffset.UTC)
+        );
         return new HoldStepResult(null, booking, slotEntities);
     }
 
@@ -973,6 +1042,10 @@ public class BookingService {
                             return false;
                         }
                         occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
+                        occupiedSlotCacheSupport.evictAfterCommit(
+                                booking.getCourtId(),
+                                slots.stream().map(BookingSlotEntity::getSlotStartAtUtc).toList()
+                        );
                         bookingIdempotencyMapper.updateStatus(
                                 booking.getUserId(),
                                 idempotencyKey,

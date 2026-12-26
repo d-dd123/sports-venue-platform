@@ -16,6 +16,7 @@ import com.sportsvenue.booking.booking.support.OrderServiceClient.OrderStatusPay
 import com.sportsvenue.booking.config.BookingCompensationProperties;
 import com.sportsvenue.booking.config.OrderServiceClientProperties;
 import com.sportsvenue.booking.occupancy.mapper.OccupancySlotMapper;
+import com.sportsvenue.booking.occupancy.support.OccupiedSlotCacheSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -67,6 +68,7 @@ public class BookingCompensationService {
     private final BookingMapper bookingMapper;
     private final BookingIdempotencyMapper bookingIdempotencyMapper;
     private final OccupancySlotMapper occupancySlotMapper;
+    private final OccupiedSlotCacheSupport occupiedSlotCacheSupport;
     private final OrderServiceClient orderServiceClient;
     private final BookingCompensationProperties properties;
     private final OrderServiceClientProperties orderServiceClientProperties;
@@ -78,6 +80,7 @@ public class BookingCompensationService {
             BookingMapper bookingMapper,
             BookingIdempotencyMapper bookingIdempotencyMapper,
             OccupancySlotMapper occupancySlotMapper,
+            OccupiedSlotCacheSupport occupiedSlotCacheSupport,
             OrderServiceClient orderServiceClient,
             BookingCompensationProperties properties,
             OrderServiceClientProperties orderServiceClientProperties,
@@ -88,6 +91,7 @@ public class BookingCompensationService {
         this.bookingMapper = bookingMapper;
         this.bookingIdempotencyMapper = bookingIdempotencyMapper;
         this.occupancySlotMapper = occupancySlotMapper;
+        this.occupiedSlotCacheSupport = occupiedSlotCacheSupport;
         this.orderServiceClient = orderServiceClient;
         this.properties = properties;
         this.orderServiceClientProperties = orderServiceClientProperties;
@@ -395,7 +399,10 @@ public class BookingCompensationService {
                             status.setRollbackOnly();
                             return false;
                         }
+                        List<LocalDateTime> releasedSlots =
+                                occupancySlotMapper.findSlotStartsByBookingId(booking.getBookingId());
                         occupancySlotMapper.deleteAllByBookingIdAfterRefund(booking.getBookingId());
+                        occupiedSlotCacheSupport.evictAfterCommit(booking.getCourtId(), releasedSlots);
                         bookingIdempotencyMapper.updateCompensatingByBookingId(
                                 booking.getBookingId(),
                                 BookingIdempotencyStatus.SUCCEEDED,
@@ -678,7 +685,10 @@ public class BookingCompensationService {
                 status.setRollbackOnly();
                 return false;
             }
+            List<LocalDateTime> releasedSlots =
+                    occupancySlotMapper.findSlotStartsByBookingId(booking.getBookingId());
             occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
+            occupiedSlotCacheSupport.evictAfterCommit(booking.getCourtId(), releasedSlots);
             bookingIdempotencyMapper.updateCompensatingByBookingId(
                     booking.getBookingId(),
                     BookingIdempotencyStatus.SUCCEEDED,
@@ -736,7 +746,10 @@ public class BookingCompensationService {
                 status.setRollbackOnly();
                 return false;
             }
+            List<LocalDateTime> releasedSlots =
+                    occupancySlotMapper.findSlotStartsByBookingId(booking.getBookingId());
             occupancySlotMapper.deleteHeldOrReleasingByBookingId(booking.getBookingId());
+            occupiedSlotCacheSupport.evictAfterCommit(booking.getCourtId(), releasedSlots);
             bookingIdempotencyMapper.updateCompensatingByBookingId(
                     booking.getBookingId(),
                     BookingIdempotencyStatus.FAILED,

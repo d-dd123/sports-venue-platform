@@ -1,6 +1,7 @@
 package com.sportsvenue.booking.occupancy.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.sportsvenue.booking.occupancy.dto.OccupiedSlotOwnerRow;
 import com.sportsvenue.booking.occupancy.dto.OccupiedSlotRow;
 import com.sportsvenue.booking.occupancy.entity.OccupancySlotEntity;
 import org.apache.ibatis.annotations.Delete;
@@ -90,6 +91,36 @@ public interface OccupancySlotMapper extends BaseMapper<OccupancySlotEntity> {
             @Param("bookingId") Long bookingId,
             @Param("updatedAt") LocalDateTime updatedAt
     );
+
+    /**
+     * 主键点查目标场地的指定连续时间片是否已被占用，并联查 booking 获取占座用户，用于锁前快速过滤与短缓存回填。
+     */
+    @Select("""
+            <script>
+            SELECT o.court_id, o.slot_start_at_utc, b.user_id AS owner_user_id, o.occupancy_status, o.hold_expires_at
+            FROM occupancy_slot o
+            INNER JOIN booking b ON b.booking_id = o.booking_id
+            WHERE o.court_id = #{courtId}
+              AND o.slot_start_at_utc IN
+              <foreach collection="slotStarts" item="slotStart" open="(" separator="," close=")">
+                #{slotStart}
+              </foreach>
+            </script>
+            """)
+    List<OccupiedSlotOwnerRow> findOccupiedSlotOwners(
+            @Param("courtId") Long courtId,
+            @Param("slotStarts") List<LocalDateTime> slotStarts
+    );
+
+    /**
+     * 按预约 ID 查出当前占用的时间片起点列表（命中 idx_occupancy_booking_status），用于在删除占片后清理已占缓存。
+     */
+    @Select("""
+            SELECT slot_start_at_utc
+            FROM occupancy_slot
+            WHERE booking_id = #{bookingId}
+            """)
+    List<LocalDateTime> findSlotStartsByBookingId(@Param("bookingId") Long bookingId);
 
     /**
      * 统计该预约已确认的占片数量，用于校验全部时间片是否完整确认。
