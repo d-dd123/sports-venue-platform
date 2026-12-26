@@ -2,6 +2,7 @@ package com.sportsvenue.order.outbox.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.sportsvenue.order.outbox.entity.MessageOutboxEntity;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -109,4 +110,32 @@ public interface MessageOutboxMapper extends BaseMapper<MessageOutboxEntity> {
             @Param("lastError") String lastError,
             @Param("expectedLeaseUntilUtc") LocalDateTime expectedLeaseUntilUtc
     );
+
+    /**
+     * 分批清理已成功投递（SENT）且超过保留期的历史发件箱事件，严禁删除待投递或 DEAD 死信记录。
+     */
+    @Delete("""
+            DELETE FROM message_outbox
+            WHERE publish_status = 'SENT'
+              AND created_at < #{cutoffUtc}
+            LIMIT #{batchSize}
+            """)
+    int deleteSentBeforeBatch(
+            @Param("cutoffUtc") LocalDateTime cutoffUtc,
+            @Param("batchSize") int batchSize
+    );
+
+    /**
+     * 按状态统计未发送及死信发件箱数量（PENDING/SENDING/RETRY/DEAD），用于基础运行监控指标。
+     */
+    @Select("""
+            SELECT publish_status AS status, COUNT(*) AS count
+            FROM message_outbox
+            WHERE publish_status IN ('PENDING', 'SENDING', 'RETRY', 'DEAD')
+            GROUP BY publish_status
+            """)
+    List<OutboxStatusCount> countBacklogByStatus();
+
+    record OutboxStatusCount(String status, long count) {
+    }
 }

@@ -25,7 +25,7 @@
 | **I-14** | `booking-service` | 直接触发 | 已解决（见 [i-14](records/i-14-booking-hotspot.md)） | 热点抢单进锁前穿透 `booking_idempotency` 与 `venue-service`，放锁后缺已占片前置过滤导致反复开写事务回滚 |
 | **I-15** | `gateway` + 3 个业务服务 | 直接触发 | 已解决（见 [i-15](records/i-15-resilience-and-rate-limit.md)） | 网关无限流、缺代理超时与 Netty 空闲驱逐；内部 `RestClient` 无可控连接池，非核心昵称查询缺超时/隔离 |
 | **I-16** | `gateway`、`user`、`booking-service` | 条件触发 | 已解决（见 [i-16](records/i-16-redis-timeout-and-cluster.md)） | 基础 `application.yaml` 缺默认 Redis 超时；多 Key Lua 脚本不兼容 Redis Cluster |
-| **I-17** | 全模块 | 直接触发 | 待处理 | 幂等表与消息表无过期清理持续膨胀；缺少 `X-Request-Id`/MDC 追踪与基础运行/积压指标 |
+| **I-17** | 全模块 | 直接触发 | 已解决（见 [i-17](records/i-17-cleanup-tracing-and-metrics.md)） | 幂等表与消息表无过期清理持续膨胀；缺少 `X-Request-Id`/MDC 追踪与基础运行/积压指标 |
 
 ---
 
@@ -134,8 +134,8 @@
   2. （已解决）`booking-service` 多片锁与已占缓存已引入 `{courtId}` Hash Tag 确保同槽；`user-service` 刷新轮换与退出登录 Lua 脚本已重构为仅操作 `auth:session:{sid}` 的单 Key 原子 CAS，配合应用侧反查索引清理，彻底兼容 Redis Cluster。
 
 ### I-17：历史表无过期清理 & 缺少 `X-Request-Id`/MDC 追踪与运行指标
-- **位置**：[booking-service.sql](../../database/booking-service.sql#L66-L129)、[order-service.sql](../../database/order-service.sql#L106-L150)、[AdminAuditService.java](../../user-service/src/main/java/com/sportsvenue/user/admin/service/AdminAuditService.java#L40)、[VenueAuditService.java](../../venue-service/src/main/java/com/sportsvenue/venue/audit/service/VenueAuditService.java#L44)
+- **位置**：[RequestIdContext.java](../../common/src/main/java/com/sportsvenue/common/web/RequestIdContext.java)、[RequestIdServletFilter.java](../../common/src/main/java/com/sportsvenue/common/web/RequestIdServletFilter.java)、[RequestIdClientHttpRequestInterceptor.java](../../common/src/main/java/com/sportsvenue/common/web/RequestIdClientHttpRequestInterceptor.java)、[CommonWebAutoConfiguration.java](../../common/src/main/java/com/sportsvenue/common/web/CommonWebAutoConfiguration.java)、[GatewayRequestIdFilter.java](../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayRequestIdFilter.java)、[AdminAuditService.java](../../user-service/src/main/java/com/sportsvenue/user/audit/service/AdminAuditService.java#L41)、[VenueAuditService.java](../../venue-service/src/main/java/com/sportsvenue/venue/audit/service/VenueAuditService.java#L45)、[BookingHistoryCleanupService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingHistoryCleanupService.java)、[OrderHistoryCleanupService.java](../../order-service/src/main/java/com/sportsvenue/order/order/service/OrderHistoryCleanupService.java)、[BookingMetricsCollector.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/support/BookingMetricsCollector.java)、[OrderMetricsCollector.java](../../order-service/src/main/java/com/sportsvenue/order/outbox/support/OrderMetricsCollector.java)
 - **现象**：
-  1. `booking_idempotency`、`order_idempotency`（`expires_at` 仅写不读且无索引）、`message_outbox`、`message_inbox` 均无定期清理任务，长期运行持续膨胀。
-  2. 全服务缺少 `X-Request-Id` 与 MDC 日志透传，审计表已建 `trace_id` 字段当前全部硬编码 `null`（遵循规范，`ApiResult` 响应体不加 `traceId`）。
-  3. 5 个服务 Actuator 仅暴露 `health,info`，缺少基础 Prometheus/MQ 投递/补偿积压与接口延迟监控指标。
+  1. （已解决）`booking_idempotency`、`order_idempotency`、`message_outbox`、`message_inbox` 原无定期清理任务；现已接入按小时小批量（500 行 × 最多 20 批）有界清理服务，严格排除 `PROCESSING`/`COMPENSATING`/`RETRY`/`PENDING`/`SENDING`/`DEAD` 记录。
+  2. （已解决）全服务原缺 `X-Request-Id` 与 MDC 日志透传且审计表 `trace_id` 硬编码 `null`；现已由网关 + `common` 自动装配统一生成/清洗/透传并填充审计表 `trace_id`（`ApiResult` JSON 严格不加 `traceId`）。
+  3. （已解决）5 个服务原仅暴露 `health,info`；现已统一暴露 `health,info,metrics` 并新增补偿任务、发件箱、收件箱积压 Gauge、历史清理 Counter 与网关限流拒绝 Counter。

@@ -2,6 +2,7 @@ package com.sportsvenue.booking.inbox.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.sportsvenue.booking.inbox.entity.MessageInboxEntity;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -9,6 +10,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Mapper
 public interface MessageInboxMapper extends BaseMapper<MessageInboxEntity> {
@@ -105,4 +107,33 @@ public interface MessageInboxMapper extends BaseMapper<MessageInboxEntity> {
             @Param("receivedAt") LocalDateTime receivedAt,
             @Param("lastError") String lastError
     );
+
+    /**
+     * 分批清理已消费完成（DONE）且超过保留期的历史收件箱记录，严禁删除 PROCESSING 或 RETRY 记录。
+     */
+    @Delete("""
+            DELETE FROM message_inbox
+            WHERE process_status = 'DONE'
+              AND processed_at IS NOT NULL
+              AND processed_at < #{cutoffUtc}
+            LIMIT #{batchSize}
+            """)
+    int deleteDoneBeforeBatch(
+            @Param("cutoffUtc") LocalDateTime cutoffUtc,
+            @Param("batchSize") int batchSize
+    );
+
+    /**
+     * 按状态统计尚未消费完成（PROCESSING/RETRY）的收件箱积压数量。
+     */
+    @Select("""
+            SELECT process_status AS status, COUNT(*) AS count
+            FROM message_inbox
+            WHERE process_status IN ('PROCESSING', 'RETRY')
+            GROUP BY process_status
+            """)
+    List<InboxStatusCount> countBacklogByStatus();
+
+    record InboxStatusCount(String status, long count) {
+    }
 }

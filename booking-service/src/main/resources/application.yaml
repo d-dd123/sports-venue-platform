@@ -27,10 +27,14 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       show-details: never
+
+logging:
+  pattern:
+    level: "%5p [req=%X{requestId:-}]"
 
 mybatis-plus:
   configuration:
@@ -65,3 +69,10 @@ booking:
     consume-thread-min: 2
     consume-thread-max: 8
     reconnect-interval-ms: 10000
+  cleanup:
+    enabled: true
+    fixed-delay-ms: 3600000
+    initial-delay-ms: 60000
+    batch-size: 500
+    max-batches-per-run: 20
+    inbox-retention-days: 30

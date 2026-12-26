@@ -142,7 +142,9 @@ public class ServiceSecurityAutoConfiguration {
                     authorize.requestMatchers(
                             HttpMethod.GET,
                             "/actuator/health",
-                            "/actuator/info"
+                            "/actuator/info",
+                            "/actuator/metrics",
+                            "/actuator/metrics/**"
                     ).permitAll();
                     customizers.orderedStream().forEach(customizer -> customizer.customize(authorize));
                     authorize.requestMatchers("/api/admin/**").hasRole(ROLE_PLATFORM_ADMIN);

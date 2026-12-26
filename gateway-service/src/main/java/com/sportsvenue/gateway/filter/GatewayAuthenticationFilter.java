@@ -2,6 +2,7 @@ package com.sportsvenue.gateway.filter;
 
 import com.sportsvenue.common.auth.constant.GatewayAuthHeaders;
 import com.sportsvenue.common.auth.verifier.GatewayAuthProperties;
+import com.sportsvenue.common.web.RequestIdContext;
 import com.sportsvenue.gateway.security.authz.ReactiveAuthorizationCache;
 import com.sportsvenue.gateway.security.authz.UserAuthorizationClient;
 import com.sportsvenue.gateway.security.authz.UserAuthorizationSnapshot;
@@ -107,10 +108,11 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
             );
         }
 
-        return resolveAuthorization(parsed)
+        String requestId = request.getHeaders().getFirst(RequestIdContext.HEADER_NAME);
+        return resolveAuthorization(parsed, requestId)
                 .onErrorResume(exception -> {
-                    log.error("网关校验会话或权威授权状态失败，sessionId={}，错误类型={}",
-                            parsed.sessionId(), exception.getClass().getSimpleName());
+                    log.error("网关校验会话或权威授权状态失败，requestId={}，sessionId={}，错误类型={}",
+                            requestId, parsed.sessionId(), exception.getClass().getSimpleName());
                     return Mono.just(AuthCheckResult.unavailable());
                 })
                 .flatMap(result -> switch (result.status()) {
@@ -125,7 +127,7 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
                 });
     }
 
-    private Mono<AuthCheckResult> resolveAuthorization(ParsedAccessToken parsed) {
+    private Mono<AuthCheckResult> resolveAuthorization(ParsedAccessToken parsed, String requestId) {
         return Mono.zip(
                         sessionChecker.sessionExists(parsed.sessionId()),
                         authorizationCache.findCached(parsed.userId())
@@ -139,7 +141,7 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
                     if (cached.isPresent() && !isTokenNewerThanCached(parsed, cached.get())) {
                         return Mono.just(evaluateAuthorization(parsed, cached));
                     }
-                    return userAuthorizationClient.fetchAuthorization(parsed.userId())
+                    return userAuthorizationClient.fetchAuthorization(parsed.userId(), requestId)
                             .map(Optional::of)
                             .defaultIfEmpty(Optional.empty())
                             .map(optionalAuthz -> evaluateAuthorization(parsed, optionalAuthz));

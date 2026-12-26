@@ -2,6 +2,7 @@ package com.sportsvenue.booking.booking.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.sportsvenue.booking.booking.entity.BookingIdempotencyEntity;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -65,5 +66,19 @@ public interface BookingIdempotencyMapper extends BaseMapper<BookingIdempotencyE
             @Param("operationStatus") String operationStatus,
             @Param("resultCode") String resultCode,
             @Param("updatedAt") LocalDateTime updatedAt
+    );
+
+    /**
+     * 分批清理已过期的终态（SUCCEEDED/FAILED）预约幂等记录，严禁删除 PROCESSING 或 COMPENSATING 记录。
+     */
+    @Delete("""
+            DELETE FROM booking_idempotency
+            WHERE operation_status IN ('SUCCEEDED', 'FAILED')
+              AND expires_at < #{cutoffUtc}
+            LIMIT #{batchSize}
+            """)
+    int deleteExpiredTerminalBatch(
+            @Param("cutoffUtc") LocalDateTime cutoffUtc,
+            @Param("batchSize") int batchSize
     );
 }

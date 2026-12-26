@@ -1,5 +1,6 @@
 package com.sportsvenue.venue.audit.service;
 
+import com.sportsvenue.common.web.RequestIdContext;
 import com.sportsvenue.venue.audit.constant.AuditResult;
 import com.sportsvenue.venue.audit.entity.VenueAuditLogEntity;
 import com.sportsvenue.venue.audit.mapper.VenueAuditLogMapper;
@@ -41,7 +42,7 @@ public class VenueAuditService {
         logEntity.setResult(AuditResult.SUCCESS);
         logEntity.setReason(reason);
         logEntity.setOccurredAt(LocalDateTime.now(clock));
-        logEntity.setTraceId(null);
+        logEntity.setTraceId(RequestIdContext.currentRequestId());
 
         if (auditLogMapper.insert(logEntity) != 1) {
             throw new IllegalStateException("写入场馆审计记录失败");

@@ -24,10 +24,14 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       show-details: never
+
+logging:
+  pattern:
+    level: "%5p [req=%X{requestId:-}]"
 
 mybatis-plus:
   configuration:
@@ -58,3 +62,10 @@ order:
     max-batches-per-run: 20
     max-attempts: 10
     sending-timeout-seconds: 60
+  cleanup:
+    enabled: true
+    fixed-delay-ms: 3600000
+    initial-delay-ms: 60000
+    batch-size: 500
+    max-batches-per-run: 20
+    outbox-retention-days: 14

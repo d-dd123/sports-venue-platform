@@ -3,6 +3,7 @@ package com.sportsvenue.gateway.filter;
 import com.sportsvenue.common.auth.constant.GatewayAuthHeaders;
 import com.sportsvenue.gateway.config.GatewayRateLimitProperties;
 import com.sportsvenue.gateway.config.GatewayRateLimitProperties.BucketPolicy;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -53,17 +54,20 @@ public class GatewayRateLimitFilter implements GlobalFilter, Ordered {
     private final GatewayRateLimitProperties properties;
     private final GatewayErrorResponseWriter errorResponseWriter;
     private final Clock clock;
+    private final MeterRegistry meterRegistry;
 
     public GatewayRateLimitFilter(
             ReactiveStringRedisTemplate redis,
             GatewayRateLimitProperties properties,
             GatewayErrorResponseWriter errorResponseWriter,
-            Clock applicationClock
+            Clock applicationClock,
+            MeterRegistry meterRegistry
     ) {
         this.redis = redis;
         this.properties = properties;
         this.errorResponseWriter = errorResponseWriter;
         this.clock = applicationClock;
+        this.meterRegistry = meterRegistry;
     }
 
     @Override
@@ -109,6 +113,7 @@ public class GatewayRateLimitFilter implements GlobalFilter, Ordered {
                     if (decision.allowed()) {
                         return chain.filter(exchange);
                     }
+                    meterRegistry.counter("sportsvenue.gateway.rate_limit.rejected", "group", target.group()).increment();
                     long retryAfterSeconds = Math.max(1L, (decision.retryAfterMs() + 999L) / 1000L);
                     exchange.getResponse().getHeaders().set(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfterSeconds));
                     return errorResponseWriter.write(

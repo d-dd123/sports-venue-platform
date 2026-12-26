@@ -2,6 +2,7 @@ package com.sportsvenue.order.order.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.sportsvenue.order.order.entity.OrderIdempotencyEntity;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -43,5 +44,19 @@ public interface OrderIdempotencyMapper extends BaseMapper<OrderIdempotencyEntit
             @Param("operationStatus") String operationStatus,
             @Param("resultRefId") Long resultRefId,
             @Param("updatedAt") LocalDateTime updatedAt
+    );
+
+    /**
+     * 分批清理已过期的终态（SUCCEEDED/FAILED）订单幂等记录，严禁删除 PROCESSING 记录。
+     */
+    @Delete("""
+            DELETE FROM order_idempotency
+            WHERE operation_status IN ('SUCCEEDED', 'FAILED')
+              AND expires_at < #{cutoffUtc}
+            LIMIT #{batchSize}
+            """)
+    int deleteExpiredTerminalBatch(
+            @Param("cutoffUtc") LocalDateTime cutoffUtc,
+            @Param("batchSize") int batchSize
     );
 }

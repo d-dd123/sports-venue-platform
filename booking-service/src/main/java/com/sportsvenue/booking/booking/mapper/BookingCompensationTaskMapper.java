@@ -110,4 +110,18 @@ public interface BookingCompensationTaskMapper extends BaseMapper<BookingCompens
             @Param("updatedAt") LocalDateTime updatedAt,
             @Param("expectedLeaseUntilUtc") LocalDateTime expectedLeaseUntilUtc
     );
+
+    /**
+     * 按状态统计未终结及死信补偿任务数量（PENDING/RETRYING/DEAD），用于基础运行监控指标。
+     */
+    @Select("""
+            SELECT task_status AS status, COUNT(*) AS count
+            FROM booking_compensation_task
+            WHERE task_status IN ('PENDING', 'RETRYING', 'DEAD')
+            GROUP BY task_status
+            """)
+    List<TaskStatusCount> countBacklogByStatus();
+
+    record TaskStatusCount(String status, long count) {
+    }
 }

@@ -2,6 +2,7 @@ package com.sportsvenue.gateway.security.authz;
 
 import com.sportsvenue.common.auth.verifier.InternalServiceProperties;
 import com.sportsvenue.common.auth.verifier.ServiceKeyVerifier;
+import com.sportsvenue.common.web.RequestIdContext;
 import com.sportsvenue.gateway.config.GatewayAuthClientProperties;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -34,10 +35,15 @@ public class UserAuthorizationClient {
      * 拉取用户权威授权状态；仅当 user-service 返回业务 404（code=USER_NOT_FOUND）时发出 empty，
      * 非业务 404、空响应体 2xx 及其他 4xx/5xx/超时均向上抛出异常以触发 Fail-Closed 503。
      */
-    public Mono<UserAuthorizationSnapshot> fetchAuthorization(Long userId) {
+    public Mono<UserAuthorizationSnapshot> fetchAuthorization(Long userId, String requestId) {
         return userServiceWebClient.get()
                 .uri("/internal/users/{userId}/authorization", userId)
-                .header(ServiceKeyVerifier.HEADER_NAME, internalServiceProperties.getServiceKey())
+                .headers(headers -> {
+                    headers.set(ServiceKeyVerifier.HEADER_NAME, internalServiceProperties.getServiceKey());
+                    if (requestId != null && !requestId.isBlank()) {
+                        headers.set(RequestIdContext.HEADER_NAME, requestId);
+                    }
+                })
                 .exchangeToMono(response -> {
                     if (response.statusCode().value() == 404) {
                         return response.bodyToMono(AuthorizationApiResponse.class)

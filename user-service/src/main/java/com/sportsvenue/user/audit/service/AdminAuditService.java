@@ -1,5 +1,6 @@
 package com.sportsvenue.user.audit.service;
 
+import com.sportsvenue.common.web.RequestIdContext;
 import com.sportsvenue.user.audit.constant.AuditResult;
 import com.sportsvenue.user.audit.entity.AdminAuditLogEntity;
 import com.sportsvenue.user.audit.mapper.AdminAuditLogMapper;
@@ -37,7 +38,7 @@ public class AdminAuditService {
         logEntity.setResult(AuditResult.SUCCESS);
         logEntity.setReason(reason);
         logEntity.setOccurredAt(LocalDateTime.now(clock));
-        logEntity.setTraceId(null);
+        logEntity.setTraceId(RequestIdContext.currentRequestId());
 
         if (auditLogMapper.insert(logEntity) != 1) {
             throw new IllegalStateException("写入平台用户管理审计记录失败");

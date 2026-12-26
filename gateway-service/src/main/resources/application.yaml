@@ -60,10 +60,14 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       show-details: never
+
+logging:
+  pattern:
+    level: "%5p [req=%X{requestId:-}]"
 
 security:
   jwt:
