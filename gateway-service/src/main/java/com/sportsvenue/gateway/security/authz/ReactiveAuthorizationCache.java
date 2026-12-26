@@ -11,7 +11,7 @@ import reactor.core.publisher.Mono;
 import java.util.Optional;
 
 /**
- * 网关侧响应式用户授权快照缓存读取器（Key: {@code auth:authz:{userId}}）：
+ * 网关侧响应式用户授权快照缓存读取器（Key: {@code auth:user:{userId}}）：
  * - 缓存命中且 JSON 合法时返回快照，免去穿透 user-service 与 MySQL；
  * - 未命中或快照损坏时返回 {@link Optional#empty()} 由调用方回源 user-service；
  * - Redis 连接或超时异常按 Fail-Closed 向上传播触发 503。
@@ -20,7 +20,7 @@ import java.util.Optional;
 public class ReactiveAuthorizationCache {
 
     private static final Logger log = LoggerFactory.getLogger(ReactiveAuthorizationCache.class);
-    private static final String AUTHZ_KEY_PREFIX = "auth:authz:";
+    private static final String AUTHZ_KEY_PREFIX = "auth:user:";
 
     private final ReactiveStringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;

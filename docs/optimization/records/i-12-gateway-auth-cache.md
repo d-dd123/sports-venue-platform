@@ -20,7 +20,7 @@
 
 ### 2.1 `user-service`：共享 Redis 授权快照写入与 6 处变更点主动失效
 - 新增 [AuthorizationSnapshotCacheService.java](../../../user-service/src/main/java/com/sportsvenue/user/security/authz/AuthorizationSnapshotCacheService.java)：
-  - 共享 Key `auth:authz:{userId}`，Value 为与网关 `UserAuthorizationSnapshot` 对齐的轻量 JSON，TTL `300s ± 30s` 随机抖动防雪崩；
+  - 共享 Key `auth:user:{userId}`，Value 为与网关 `UserAuthorizationSnapshot` 对齐的轻量 JSON，TTL `300s ± 30s` 随机抖动防雪崩；
   - `putIfNewer` 通过单 Key Lua 脚本原子比较 `tokenVersion`，拒绝并发旧快照覆盖新版本（且单 Key 天然兼容 Redis Cluster）；
   - `evictAfterCommit` 在活跃事务内注册 `TransactionSynchronization.afterCommit()` 删除缓存，无事务时立即删除，失败仅记 `WARN` 不影响已提交事务。
 - 回填点：[InternalAuthorizationService.java](../../../user-service/src/main/java/com/sportsvenue/user/auth/service/InternalAuthorizationService.java) 查库返回前调用 `putIfNewer` 回填共享缓存。
@@ -33,7 +33,7 @@
   6. [PlatformAdminInitializer.java](../../../user-service/src/main/java/com/sportsvenue/user/config/PlatformAdminInitializer.java) `initializeIfAbsent`（启动升级管理员账号提交后失效）
 
 ### 2.2 `gateway-service`：响应式并发查缓存与版本防旧值穿透
-- 新增 [ReactiveAuthorizationCache.java](../../../gateway-service/src/main/java/com/sportsvenue/gateway/security/authz/ReactiveAuthorizationCache.java)：响应式读取 `auth:authz:{userId}`，未命中或 JSON 异常返回 `Optional.empty()` 触发回源；Redis 故障继续按 Fail-Closed 向上抛异常触发 503。
+- 新增 [ReactiveAuthorizationCache.java](../../../gateway-service/src/main/java/com/sportsvenue/gateway/security/authz/ReactiveAuthorizationCache.java)：响应式读取 `auth:user:{userId}`，未命中或 JSON 异常返回 `Optional.empty()` 触发回源；Redis 故障继续按 Fail-Closed 向上抛异常触发 503。
 - 修改 [GatewayAuthenticationFilter.java](../../../gateway-service/src/main/java/com/sportsvenue/gateway/filter/GatewayAuthenticationFilter.java)：
   - `resolveAuthorization` 通过 `Mono.zip(sessionChecker.sessionExists(...), authorizationCache.findCached(...))` 单 RTT 并发查 Redis（避免跨 Key `MGET` 未来在 Redis Cluster 下的 `CROSSSLOT` 风险）；
   - 缓存命中且 `parsed.tokenVersion() <= cached.tokenVersion()` 时直接评估放行或拦截（**0 次内部 HTTP、0 次 MySQL**）；
@@ -64,7 +64,7 @@
 
 - **离线全模块构建**：`mvn -o verify` 全部 7 个模块 `BUILD SUCCESS`。
 - **端到端主动失效实测**：
-  1. 同一测试账号双端登录取得 `tokenA` 与 `tokenB`，`tokenB` 调 `GET /api/users/me` 返回 `200 SUCCESS`（写入 `auth:authz:{userId}`）；
+  1. 同一测试账号双端登录取得 `tokenA` 与 `tokenB`，`tokenB` 调 `GET /api/users/me` 返回 `200 SUCCESS`（写入 `auth:user:{userId}`）；
   2. `tokenA` 调 `PATCH /api/users/me/password` 改密返回 `204`；
   3. 立即用 `tokenB` 调 `GET /api/users/me`，网关**即刻返回 `401 AUTH_SESSION_STALE`**（未被 5 分钟缓存放行）；
   4. 使用新密码重新登录取得 `tokenC` 调 `GET /api/users/me`，正常返回 `200 SUCCESS`。

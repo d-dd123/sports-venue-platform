@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 用户权威授权快照共享 Redis 缓存服务（Key: {@code auth:authz:{userId}}）：
+ * 用户权威授权快照共享 Redis 缓存服务（Key: {@code auth:user:{userId}}）：
  * 1) 供网关侧只读命中，避免全站受保护请求串行穿透 user-service 与 MySQL；
  * 2) 写入时通过单 Key Lua 原子校验 tokenVersion，拒绝并发旧快照覆盖新版本；
  * 3) 所有账号状态、角色与 token_version 变更点在事务提交后主动 DEL，确保停用/改密/撤权实时生效。
@@ -25,7 +25,7 @@ import java.util.concurrent.ThreadLocalRandom;
 public class AuthorizationSnapshotCacheService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthorizationSnapshotCacheService.class);
-    private static final String AUTHZ_KEY_PREFIX = "auth:authz:";
+    private static final String AUTHZ_KEY_PREFIX = "auth:user:";
     private static final long BASE_TTL_SECONDS = 300L;
     private static final long TTL_JITTER_SECONDS = 30L;
 
