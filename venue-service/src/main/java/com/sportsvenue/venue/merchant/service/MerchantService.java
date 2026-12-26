@@ -12,6 +12,7 @@ import com.sportsvenue.venue.merchant.dto.MerchantApplication;
 import com.sportsvenue.venue.merchant.dto.MerchantApplicationRequest;
 import com.sportsvenue.venue.merchant.dto.MerchantRestoredEvent;
 import com.sportsvenue.venue.merchant.dto.MerchantReviewRequest;
+import com.sportsvenue.venue.merchant.dto.MerchantStatusChangedEvent;
 import com.sportsvenue.venue.merchant.dto.MerchantStatusUpdateRequest;
 import com.sportsvenue.venue.merchant.entity.MerchantEntity;
 import com.sportsvenue.venue.merchant.exception.MerchantNotFoundException;
@@ -424,6 +425,7 @@ public class MerchantService {
             if (!MerchantStatus.ACTIVE.equals(currentStatus) && MerchantStatus.ACTIVE.equals(targetStatus)) {
                 eventPublisher.publishEvent(new MerchantRestoredEvent(merchantId, admin.userId(), reason));
             }
+            eventPublisher.publishEvent(new MerchantStatusChangedEvent(merchantId));
             return loadRequiredApplication(merchantId);
         } catch (DataAccessException exception) {
             log.error("变更商家主体状态失败，merchantId={}，错误类型={}",

@@ -70,6 +70,16 @@ public class AvailabilityService {
             LocalDate businessDate,
             String rawSportType
     ) {
+        // 不依赖场馆时区的粗粒度边界前置拦截（UTC ±1 天绝对覆盖全球所有 IANA 时区），
+        // 阻止明显越界日期穿透 venue-service 或灌入垃圾日期缓存。
+        LocalDate utcToday = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        if (businessDate.isBefore(utcToday.minusDays(1))
+                || businessDate.isAfter(utcToday.plusDays(MAX_ADVANCE_DAYS + 1))) {
+            throw new InvalidAvailabilityRequestException(
+                    "查询日期超出允许范围（仅支持查询未来 " + MAX_ADVANCE_DAYS + " 天内的可预约时间片）"
+            );
+        }
+
         VenueBookingRulesPayload rules = venueRulesClient.getVenueBookingRules(venueId, businessDate);
 
         ZoneId venueZone = slotPricingSupport.resolveZoneId(venueId, rules.zoneId());

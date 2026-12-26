@@ -3,6 +3,7 @@ package com.sportsvenue.booking.shared.support;
 import com.sportsvenue.booking.shared.exception.BookingServiceUnavailableException;
 import com.sportsvenue.booking.shared.exception.BookingValidationException;
 import com.sportsvenue.booking.shared.exception.VenueNotAvailableException;
+import com.sportsvenue.booking.shared.support.VenueRulesCacheSupport.RulesCacheLookup;
 import com.sportsvenue.common.auth.verifier.InternalServiceProperties;
 import com.sportsvenue.common.auth.verifier.ServiceKeyVerifier;
 import org.slf4j.Logger;
@@ -28,19 +29,31 @@ public class VenueRulesClient {
 
     private final RestClient venueServiceRestClient;
     private final InternalServiceProperties internalServiceProperties;
+    private final VenueRulesCacheSupport venueRulesCacheSupport;
 
     public VenueRulesClient(
             @Qualifier("venueServiceRestClient") RestClient venueServiceRestClient,
-            InternalServiceProperties internalServiceProperties
+            InternalServiceProperties internalServiceProperties,
+            VenueRulesCacheSupport venueRulesCacheSupport
     ) {
         this.venueServiceRestClient = venueServiceRestClient;
         this.internalServiceProperties = internalServiceProperties;
+        this.venueRulesCacheSupport = venueRulesCacheSupport;
     }
 
     /**
-     * 查询场馆指定营业日的有效预约规则快照。
+     * 查询场馆指定营业日的有效预约规则快照：
+     * 优先只读命中共享 Redis 快照（0 HTTP、0 venue_db SQL），未命中或 Redis 异常时回源 venue-service 并由源端回填缓存。
      */
     public VenueBookingRulesPayload getVenueBookingRules(Long venueId, LocalDate businessDate) {
+        RulesCacheLookup cached = venueRulesCacheSupport.getCachedRules(venueId, businessDate);
+        if (cached instanceof RulesCacheLookup.Hit hit) {
+            return hit.payload();
+        }
+        if (cached instanceof RulesCacheLookup.NotFound) {
+            throw new VenueNotAvailableException("场馆不存在或暂未上架");
+        }
+
         try {
             VenueRulesEnvelope envelope = venueServiceRestClient.get()
                     .uri("/internal/venues/{venueId}/booking-rules?businessDate={businessDate}",

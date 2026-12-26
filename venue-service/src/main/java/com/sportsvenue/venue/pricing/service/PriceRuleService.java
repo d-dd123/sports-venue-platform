@@ -17,6 +17,7 @@ import com.sportsvenue.venue.pricing.exception.PriceRuleStateConflictException;
 import com.sportsvenue.venue.pricing.mapper.PriceRuleMapper;
 import com.sportsvenue.venue.pricing.support.PriceIntervalMerger;
 import com.sportsvenue.venue.pricing.support.PriceIntervalMerger.TimePriceSegment;
+import com.sportsvenue.venue.shared.support.VenueCacheSupport;
 import com.sportsvenue.venue.venue.constant.SportType;
 import com.sportsvenue.venue.venue.constant.VenueStatus;
 import com.sportsvenue.venue.venue.entity.VenueEntity;
@@ -67,6 +68,7 @@ public class PriceRuleService {
     private final PriceRuleMapper priceRuleMapper;
     private final VenueService venueService;
     private final CourtService courtService;
+    private final VenueCacheSupport venueCacheSupport;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
 
@@ -74,12 +76,14 @@ public class PriceRuleService {
             PriceRuleMapper priceRuleMapper,
             VenueService venueService,
             CourtService courtService,
+            VenueCacheSupport venueCacheSupport,
             Clock applicationClock,
             PlatformTransactionManager transactionManager
     ) {
         this.priceRuleMapper = priceRuleMapper;
         this.venueService = venueService;
         this.courtService = courtService;
+        this.venueCacheSupport = venueCacheSupport;
         this.clock = applicationClock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -221,7 +225,9 @@ public class PriceRuleService {
             ValidatedRuleInput input = validateAndNormalizeInput(venue, request);
 
             try {
-                return applyDimensionMergeAndSave(venueId, input);
+                PriceRuleItem saved = applyDimensionMergeAndSave(venueId, input);
+                venueCacheSupport.evictVenueAfterCommit(venueId, false);
+                return saved;
             } catch (DataAccessException exception) {
                 log.error("新增价格规则失败，venueId={}，错误类型={}",
                         venueId, exception.getClass().getSimpleName());
@@ -253,7 +259,9 @@ public class PriceRuleService {
                 ) != 1) {
                     throw new PriceRuleStateConflictException("价格规则已被其他操作修改，请刷新后重试");
                 }
-                return applyDimensionMergeAndSave(venueId, input);
+                PriceRuleItem saved = applyDimensionMergeAndSave(venueId, input);
+                venueCacheSupport.evictVenueAfterCommit(venueId, false);
+                return saved;
             } catch (DataAccessException exception) {
                 log.error("更新价格规则失败，venueId={}，priceRuleId={}，错误类型={}",
                         venueId, priceRuleId, exception.getClass().getSimpleName());
@@ -282,6 +290,7 @@ public class PriceRuleService {
                 if (deleted == 0) {
                     throw new PriceRuleNotFoundException("价格规则不存在");
                 }
+                venueCacheSupport.evictVenueAfterCommit(venueId, false);
             } catch (DataAccessException exception) {
                 log.error("删除价格规则失败，venueId={}，priceRuleId={}，错误类型={}",
                         venueId, priceRuleId, exception.getClass().getSimpleName());

@@ -186,7 +186,17 @@
 - **效果记录**：[i-12-gateway-auth-cache.md](records/i-12-gateway-auth-cache.md)（50 线程 20s 实测：TPS `1,186.61` → `1,775.83 req/s`（+49.7%），P99 `170ms` → `46ms`（-72.9%），错误率 `0.06%` → `0.00%`）
 
 ### I-13：场馆发现、详情与可约规则快照零缓存，查询冗余与日期缺粗粒度前置拦截
-- 待解决后填入。
+- **状态**：已解决（零表结构变更，含 JMeter 改前/改后实测对比与负缓存/越界日期验证）
+- **1. 消除 `PublicVenueService` 重复查 `merchant` 与入口粗粒度日期前置拦截**：
+  - `PublicVenueService.requireVisibleVenue` 复用已查出的 `merchantName` 传入 `VenueService.toVenueSummary(entity, merchantName)`；`getVenueBookingRules` 改为直接查 `venueService.getOrderedVenueSportTypes`，彻底省去重复查 `merchant`；
+  - `AvailabilityService`（未来 29 天）与 `BookingService`（未来 6 天）在调用 `venueRulesClient` 前补齐不依赖时区的 `[utcToday - 1, utcToday + MAX_ADVANCE_DAYS + 1]` 粗粒度前置拦截，明显越界日期 O(1) 返回 400。
+  - **涉及文件**：[PublicVenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/discovery/service/PublicVenueService.java#L170-L275)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L555-L645)、[AvailabilityService.java](../../booking-service/src/main/java/com/sportsvenue/booking/availability/service/AvailabilityService.java#L68-L88)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L698-L710)
+- **2. 基于版本号 Key 的共享 Redis 缓存与 `venue-service` 全写点主动失效**：
+  - `venue-service` 引入 `spring-boot-starter-data-redis` 并新增 `VenueCacheSupport`，通过单场馆版本号 `venue:ver:{venueId}` 与列表版本号 `venue:list:ver` 实现 O(1) 逻辑失效（兼容 Redis Cluster，杜绝 `KEYS/SCAN`），缓存规则快照（`venue:rules:{id}:{ver}:{date}`）、详情（`venue:detail:{id}:{ver}`，均 300s±30s，404 负缓存 30s）与前 5 页列表（`venue:list:{listVer}:{sha256}`，60s±10s）；查库前取版本号回填，免疫旧值覆盖新版本；
+  - `VenueService`（6 处写点 + 监听 `MerchantStatusChangedEvent` 批量失效商家名下场馆）、`CourtService`（3 处）、`ScheduleService`（3 处）、`PriceRuleService`（3 处）全部接入 `afterCommit` 递增版本号；
+  - `booking-service` 新增 `VenueRulesCacheSupport` 并接入 `VenueRulesClient`，可约查询与下单报价优先只读命中共享 Redis 快照（0 HTTP、0 `venue_db` SQL），Redis 异常平滑降级直连 `venue-service`，`occupancy_slot` 始终实时查 MySQL。
+  - **涉及文件**：[venue-service/pom.xml](../../venue-service/pom.xml)、[venue-service/application.yaml](../../venue-service/src/main/resources/application.yaml)、[VenueCacheSupport.java](../../venue-service/src/main/java/com/sportsvenue/venue/shared/support/VenueCacheSupport.java)、[MerchantStatusChangedEvent.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/dto/MerchantStatusChangedEvent.java)、[MerchantService.java](../../venue-service/src/main/java/com/sportsvenue/venue/merchant/service/MerchantService.java#L418-L426)、[CourtService.java](../../venue-service/src/main/java/com/sportsvenue/venue/court/service/CourtService.java)、[ScheduleService.java](../../venue-service/src/main/java/com/sportsvenue/venue/schedule/service/ScheduleService.java)、[PriceRuleService.java](../../venue-service/src/main/java/com/sportsvenue/venue/pricing/service/PriceRuleService.java)、[VenueRulesCacheSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/shared/support/VenueRulesCacheSupport.java)、[VenueRulesClient.java](../../booking-service/src/main/java/com/sportsvenue/booking/shared/support/VenueRulesClient.java)
+- **效果记录**：[i-13-venue-availability-cache.md](records/i-13-venue-availability-cache.md)（50 线程 20s 实测：总 TPS `628.89` → `1,389.92 req/s`（+121.0%，2.21×），总 Avg `73.76ms` → `33.35ms`（-54.8%），可约时间片 P99 `134ms` → `61ms`（-54.5%），全程 0 错误）
 
 ### I-14：热点抢单锁前穿透 `venue-service`/DB，放锁后缺已占片前置过滤
 - 待解决后填入。

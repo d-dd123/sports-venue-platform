@@ -16,6 +16,7 @@ import com.sportsvenue.venue.schedule.exception.ScheduleStateConflictException;
 import com.sportsvenue.venue.schedule.exception.SpecialDateNotFoundException;
 import com.sportsvenue.venue.schedule.mapper.BusinessScheduleRuleMapper;
 import com.sportsvenue.venue.schedule.mapper.SpecialDateRuleMapper;
+import com.sportsvenue.venue.shared.support.VenueCacheSupport;
 import com.sportsvenue.venue.venue.constant.VenueStatus;
 import com.sportsvenue.venue.venue.entity.VenueEntity;
 import com.sportsvenue.venue.venue.service.VenueService;
@@ -47,6 +48,7 @@ public class ScheduleService {
     private final BusinessScheduleRuleMapper scheduleRuleMapper;
     private final SpecialDateRuleMapper specialDateRuleMapper;
     private final VenueService venueService;
+    private final VenueCacheSupport venueCacheSupport;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
 
@@ -54,12 +56,14 @@ public class ScheduleService {
             BusinessScheduleRuleMapper scheduleRuleMapper,
             SpecialDateRuleMapper specialDateRuleMapper,
             VenueService venueService,
+            VenueCacheSupport venueCacheSupport,
             Clock applicationClock,
             PlatformTransactionManager transactionManager
     ) {
         this.scheduleRuleMapper = scheduleRuleMapper;
         this.specialDateRuleMapper = specialDateRuleMapper;
         this.venueService = venueService;
+        this.venueCacheSupport = venueCacheSupport;
         this.clock = applicationClock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -214,6 +218,7 @@ public class ScheduleService {
                     }
                 }
 
+                venueCacheSupport.evictVenueAfterCommit(venueId, false);
                 return loadOrderedSchedules(venueId);
             } catch (DataAccessException exception) {
                 log.error("保存常规营业排期失败，venueId={}，错误类型={}",
@@ -316,6 +321,7 @@ public class ScheduleService {
                 if (saved == null) {
                     throw new ScheduleServiceUnavailableException("读取特殊日期规则失败");
                 }
+                venueCacheSupport.evictVenueAfterCommit(venueId, false);
                 return SpecialDateRuleItem.from(saved);
             } catch (DataAccessException exception) {
                 log.error("保存特殊日期规则失败，venueId={}，businessDate={}，错误类型={}",
@@ -345,6 +351,7 @@ public class ScheduleService {
                 if (deleted == 0) {
                     throw new SpecialDateNotFoundException("该日期未配置特殊营业规则");
                 }
+                venueCacheSupport.evictVenueAfterCommit(venueId, false);
             } catch (DataAccessException exception) {
                 log.error("删除特殊日期规则失败，venueId={}，businessDate={}，错误类型={}",
                         venueId, businessDate, exception.getClass().getSimpleName());

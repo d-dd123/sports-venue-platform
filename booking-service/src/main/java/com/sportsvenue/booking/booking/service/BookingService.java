@@ -693,6 +693,13 @@ public class BookingService {
     }
 
     private QuotedBookingPlan validateVenueAndQuote(ValidatedBookingInput input, LocalDate businessDate) {
+        // 不依赖场馆时区的粗粒度日期前置拦截（UTC ±1 天覆盖全球所有 IANA 时区）
+        LocalDate utcToday = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        if (businessDate.isBefore(utcToday.minusDays(1))
+                || businessDate.isAfter(utcToday.plusDays(MAX_ADVANCE_DAYS + 1))) {
+            throw new InvalidBookingRequestException("预约日期超出允许范围（仅支持预约未来一周内的时间片）");
+        }
+
         VenueBookingRulesPayload rules = venueRulesClient.getVenueBookingRules(input.venueId(), businessDate);
 
         if (VENUE_STATUS_PAUSED.equals(rules.venueStatus())) {

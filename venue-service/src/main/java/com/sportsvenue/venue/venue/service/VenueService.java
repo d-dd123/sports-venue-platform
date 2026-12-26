@@ -8,9 +8,11 @@ import com.sportsvenue.common.auth.context.AuthenticatedUser;
 import com.sportsvenue.common.response.PageResult;
 import com.sportsvenue.venue.audit.service.VenueAuditService;
 import com.sportsvenue.venue.merchant.constant.MerchantStatus;
+import com.sportsvenue.venue.merchant.dto.MerchantStatusChangedEvent;
 import com.sportsvenue.venue.merchant.entity.MerchantEntity;
 import com.sportsvenue.venue.merchant.mapper.MerchantMapper;
 import com.sportsvenue.venue.merchant.support.UserMembershipClient;
+import com.sportsvenue.venue.shared.support.VenueCacheSupport;
 import com.sportsvenue.venue.venue.constant.SportType;
 import com.sportsvenue.venue.venue.constant.VenueReviewDecision;
 import com.sportsvenue.venue.venue.constant.VenueReviewStatus;
@@ -35,6 +37,7 @@ import com.sportsvenue.venue.venue.support.VenueSportTypeUsageChecker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -74,6 +77,7 @@ public class VenueService {
     private final VenueAuditService auditService;
     private final List<VenueSportTypeUsageChecker> sportTypeUsageCheckers;
     private final ApplicationEventPublisher eventPublisher;
+    private final VenueCacheSupport venueCacheSupport;
     private final TransactionTemplate transactionTemplate;
 
     public VenueService(
@@ -84,6 +88,7 @@ public class VenueService {
             VenueAuditService auditService,
             List<VenueSportTypeUsageChecker> sportTypeUsageCheckers,
             ApplicationEventPublisher eventPublisher,
+            VenueCacheSupport venueCacheSupport,
             PlatformTransactionManager transactionManager
     ) {
         this.venueMapper = venueMapper;
@@ -93,6 +98,7 @@ public class VenueService {
         this.auditService = auditService;
         this.sportTypeUsageCheckers = sportTypeUsageCheckers;
         this.eventPublisher = eventPublisher;
+        this.venueCacheSupport = venueCacheSupport;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -126,6 +132,7 @@ public class VenueService {
                 }
 
                 insertSportTypes(entity.getVenueId(), input.sportTypes());
+                venueCacheSupport.evictVenueAfterCommit(entity.getVenueId(), true);
                 return loadRequiredVenueSummary(entity.getVenueId());
             } catch (DataAccessException exception) {
                 log.error("新增场馆失败，merchantId={}，错误类型={}",
@@ -233,6 +240,7 @@ public class VenueService {
                     insertSportTypes(venueId, input.sportTypes());
                 }
 
+                venueCacheSupport.evictVenueAfterCommit(venueId, true);
                 return loadRequiredVenueSummary(venueId);
             } catch (DataAccessException exception) {
                 log.error("更新场馆信息失败，venueId={}，错误类型={}",
@@ -281,6 +289,7 @@ public class VenueService {
                     throw new VenueStateConflictException("场馆状态已被其他操作修改，请刷新后重试");
                 }
 
+                venueCacheSupport.evictVenueAfterCommit(venueId, true);
                 return loadRequiredVenueSummary(venueId);
             } catch (DataAccessException exception) {
                 log.error("切换场馆运营状态失败，venueId={}，错误类型={}",
@@ -372,6 +381,7 @@ public class VenueService {
                     afterVersion,
                     reason
             );
+            venueCacheSupport.evictVenueAfterCommit(venueId, true);
             return loadRequiredVenueSummary(venueId);
         } catch (DataAccessException exception) {
             log.error("平台审核场馆失败，venueId={}，错误类型={}",
@@ -405,6 +415,7 @@ public class VenueService {
                     ACTION_FORCE_OFFLINE,
                     reason
             );
+            venueCacheSupport.evictVenueAfterCommit(venueId, true);
             return loadRequiredVenueSummary(venueId);
         } catch (DataAccessException exception) {
             log.error("平台强制下架场馆失败，venueId={}，错误类型={}",
@@ -442,6 +453,7 @@ public class VenueService {
                     reason
             );
             eventPublisher.publishEvent(new VenueRestoredEvent(venueId, admin.userId(), reason));
+            venueCacheSupport.evictVenueAfterCommit(venueId, true);
             return loadRequiredVenueSummary(venueId);
         } catch (DataAccessException exception) {
             log.error("平台恢复场馆失败，venueId={}，错误类型={}",
@@ -544,6 +556,25 @@ public class VenueService {
     }
 
     /**
+     * 监听商家主体停用/恢复事件，事务提交后批量失效该商家旗下全部场馆及公开列表缓存。
+     */
+    @EventListener
+    public void onMerchantStatusChanged(MerchantStatusChangedEvent event) {
+        if (event == null || event.merchantId() == null) {
+            return;
+        }
+        List<Long> venueIds = venueMapper.selectList(
+                        Wrappers.lambdaQuery(VenueEntity.class)
+                                .select(VenueEntity::getVenueId)
+                                .eq(VenueEntity::getMerchantId, event.merchantId())
+                )
+                .stream()
+                .map(VenueEntity::getVenueId)
+                .toList();
+        venueCacheSupport.evictVenuesAfterCommit(venueIds, true);
+    }
+
+    /**
      * 查询场馆已支持的运动类型编码集合。
      */
     public Set<String> getVenueSportTypes(Long venueId) {
@@ -551,6 +582,19 @@ public class VenueService {
             return Set.copyOf(loadSportTypes(venueId));
         } catch (DataAccessException exception) {
             log.error("查询场馆运动类型失败，venueId={}，错误类型={}",
+                    venueId, exception.getClass().getSimpleName());
+            throw new VenueServiceUnavailableException("场馆服务暂不可用");
+        }
+    }
+
+    /**
+     * 按标准顺序查询场馆已支持的运动类型列表（内部只读复用）。
+     */
+    public List<String> getOrderedVenueSportTypes(Long venueId) {
+        try {
+            return loadSportTypes(venueId);
+        } catch (DataAccessException exception) {
+            log.error("查询场馆有序运动类型失败，venueId={}，错误类型={}",
                     venueId, exception.getClass().getSimpleName());
             throw new VenueServiceUnavailableException("场馆服务暂不可用");
         }
@@ -598,6 +642,17 @@ public class VenueService {
      */
     public VenueSummary toVenueSummary(VenueEntity entity) {
         return toSingleVenueSummary(entity);
+    }
+
+    /**
+     * 复用已查出的商家名称构造场馆摘要，避免重复查询 merchant 表。
+     */
+    public VenueSummary toVenueSummary(VenueEntity entity, String merchantName) {
+        return VenueSummary.from(
+                entity,
+                merchantName == null ? "" : merchantName,
+                loadSportTypes(entity.getVenueId())
+        );
     }
 
     /**

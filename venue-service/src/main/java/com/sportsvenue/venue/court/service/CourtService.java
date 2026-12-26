@@ -14,6 +14,7 @@ import com.sportsvenue.venue.court.exception.CourtServiceUnavailableException;
 import com.sportsvenue.venue.court.exception.CourtStateConflictException;
 import com.sportsvenue.venue.court.exception.InvalidCourtRequestException;
 import com.sportsvenue.venue.court.mapper.CourtMapper;
+import com.sportsvenue.venue.shared.support.VenueCacheSupport;
 import com.sportsvenue.venue.venue.constant.SportType;
 import com.sportsvenue.venue.venue.constant.VenueStatus;
 import com.sportsvenue.venue.venue.entity.VenueEntity;
@@ -50,15 +51,18 @@ public class CourtService {
 
     private final CourtMapper courtMapper;
     private final VenueService venueService;
+    private final VenueCacheSupport venueCacheSupport;
     private final TransactionTemplate transactionTemplate;
 
     public CourtService(
             CourtMapper courtMapper,
             VenueService venueService,
+            VenueCacheSupport venueCacheSupport,
             PlatformTransactionManager transactionManager
     ) {
         this.courtMapper = courtMapper;
         this.venueService = venueService;
+        this.venueCacheSupport = venueCacheSupport;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -136,6 +140,7 @@ public class CourtService {
                     throw new CourtStateConflictException("该运动类型下已存在相同编号的场地");
                 }
 
+                venueCacheSupport.evictVenueAfterCommit(venueId, false);
                 return loadRequiredCourtSummary(venueId, entity.getCourtId());
             } catch (DataAccessException exception) {
                 log.error("新增场地失败，venueId={}，错误类型={}",
@@ -189,6 +194,7 @@ public class CourtService {
                     throw new CourtStateConflictException("该运动类型下已存在相同编号的场地");
                 }
 
+                venueCacheSupport.evictVenueAfterCommit(venueId, false);
                 return loadRequiredCourtSummary(venueId, courtId);
             } catch (DataAccessException exception) {
                 log.error("更新场地信息失败，venueId={}，courtId={}，错误类型={}",
@@ -232,6 +238,7 @@ public class CourtService {
                     throw new CourtStateConflictException("场地状态已被其他操作修改，请刷新后重试");
                 }
 
+                venueCacheSupport.evictVenueAfterCommit(venueId, false);
                 return loadRequiredCourtSummary(venueId, courtId);
             } catch (DataAccessException exception) {
                 log.error("切换场地状态失败，venueId={}，courtId={}，错误类型={}",

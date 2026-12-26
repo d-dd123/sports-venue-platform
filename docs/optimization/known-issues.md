@@ -21,7 +21,7 @@
 | **I-10** | `order`、`booking-service` | 直接触发 | 已解决（见 [i-10](records/i-10-scheduling-and-dead-starvation.md)） | 定时任务共用默认单线程池互饿；`reconcileStaleBookings` 存在 20 条 `DEAD` 队头阻塞；多实例缺防重 |
 | **I-11** | 4 个业务服务 | 直接触发 | 已解决（见 [i-11](records/i-11-transaction-boundaries.md)） | 商家审批事务内同步 HTTP 存在跨服务状态分裂；注册/改密/换手机号及 13 个商家写接口在事务内执行 BCrypt/HTTP/Redis |
 | **I-12** | `gateway`、`user-service` | 直接触发 | 已解决（见 [i-12](records/i-12-gateway-auth-cache.md)） | 网关鉴权零缓存，全量请求串行穿透 `user-service` 与 2 次 MySQL 查询 |
-| **I-13** | `venue`、`booking-service` | 直接触发 | 待处理 | 场馆发现、详情与可约规则快照零缓存（单次可约触发 8~9 次 SQL 且重复查 `merchant`），日期缺粗粒度前置拦截 |
+| **I-13** | `venue`、`booking-service` | 直接触发 | 已解决（见 [i-13](records/i-13-venue-availability-cache.md)） | 场馆发现、详情与可约规则快照零缓存（单次可约触发 8~9 次 SQL 且重复查 `merchant`），日期缺粗粒度前置拦截 |
 | **I-14** | `booking-service` | 直接触发 | 待处理 | 热点抢单进锁前穿透 `booking_idempotency` 与 `venue-service`，放锁后缺已占片前置过滤导致反复开写事务回滚 |
 | **I-15** | `gateway` + 3 个业务服务 | 直接触发 | 待处理 | 网关无限流、缺代理超时与 Netty 空闲驱逐；内部 `RestClient` 无可控连接池，非核心昵称查询缺超时/隔离 |
 | **I-16** | `gateway`、`user`、`booking-service` | 条件触发 | 待处理 | 基础 `application.yaml` 缺默认 Redis 超时；多 Key Lua 脚本不兼容 Redis Cluster |
@@ -111,10 +111,10 @@
 - **现象**：（已解决）除 5 个公开路由与 `OPTIONS` 外，全站几乎所有 API 请求原均串行执行 1 次 Redis 会话检查 + 1 次跨服务 HTTP 调 `user-service` + 2 次 `user_db` 查询，`user-service` 及其数据库成为全平台吞吐上限与单点依赖。现已引入共享 Redis 授权快照缓存（`auth:user:{userId}`）与 `user-service` 全部 6 处授权变更点 `afterCommit` 主动失效，兼顾高吞吐与停用/改密/撤权实时生效。
 
 ### I-13：场馆发现、详情与可约规则快照零缓存，查询冗余与日期缺粗粒度前置拦截
-- **位置**：[AvailabilityService.java](../../booking-service/src/main/java/com/sportsvenue/booking/availability/service/AvailabilityService.java#L68-L188)、[PublicVenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/discovery/service/PublicVenueService.java#L79-L186)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L598-L629)
+- **位置**：[VenueCacheSupport.java](../../venue-service/src/main/java/com/sportsvenue/venue/shared/support/VenueCacheSupport.java)、[PublicVenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/discovery/service/PublicVenueService.java#L83-L250)、[VenueService.java](../../venue-service/src/main/java/com/sportsvenue/venue/venue/service/VenueService.java#L540-L655)、[VenueRulesCacheSupport.java](../../booking-service/src/main/java/com/sportsvenue/booking/shared/support/VenueRulesCacheSupport.java)、[VenueRulesClient.java](../../booking-service/src/main/java/com/sportsvenue/booking/shared/support/VenueRulesClient.java#L41-L72)、[AvailabilityService.java](../../booking-service/src/main/java/com/sportsvenue/booking/availability/service/AvailabilityService.java#L68-L88)、[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L698-L710)
 - **现象**：
-  1. 场馆列表（4 次 SQL）、详情（8 次 SQL）与可约时间片规则快照均零缓存：单次可约查询触发 1 次同步 HTTP + **`venue_db` 7~8 次 SQL**（其中 `toVenueSummary` 重复查询了 `merchant` 表）+ `booking_db` 1 次 SQL。（规则快照与场馆详情适合缓存，`occupancy_slot` 保持实时查。）
-  2. （极端参数触发）日期校验在远程调用 `venue-service` 之后：虽精确区间 `[venueToday, venueToday + 29]` 依赖 `venue.zoneId`，但缺少不依赖时区的粗粒度边界前置拦截 `[utcToday - 1, utcToday + MAX_ADVANCE_DAYS + 1]`，明显越界日期会直接穿透到 `venue-service`。
+  1. （已解决）场馆列表（4 次 SQL）、详情（8 次 SQL）与可约时间片规则快照原均零缓存：单次可约查询触发 1 次同步 HTTP + `venue_db` 7~8 次 SQL（其中 `toVenueSummary` 重复查询了 `merchant` 表）+ `booking_db` 1 次 SQL。现已消除重复查 `merchant`，并引入基于版本号 Key（`venue:ver:{venueId}`、`venue:list:ver`）的共享 Redis 缓存与全写点 `afterCommit` 主动失效，`occupancy_slot` 仍保持实时查库。
+  2. （已解决）日期校验原在远程调用 `venue-service` 之后，缺少不依赖时区的粗粒度边界前置拦截 `[utcToday - 1, utcToday + MAX_ADVANCE_DAYS + 1]`，现已在 `AvailabilityService` 与 `BookingService` 入口补齐 O(1) 前置拦截。
 
 ### I-14：热点抢单锁前穿透 `venue-service`/DB，放锁后缺已占片前置过滤
 - **位置**：[BookingService.java](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L165-L202)、[L793-L881](../../booking-service/src/main/java/com/sportsvenue/booking/booking/service/BookingService.java#L793-L881)
